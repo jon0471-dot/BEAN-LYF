@@ -1,6 +1,6 @@
 # M1 desktop foundation — provisional development instructions
 
-The application in `app/` is a native Godot project. It is not the M0.2 benchmark project. M1 is **in progress**, not a release; the M0.2 technical gate remains **not passed**. The owner authorized starting M1 before that gate, without freezing the provisional stack. Creature Forge, persistent creature collections and the Life Engine are not implemented.
+The application in `app/` is a native Godot project. It is not the M0.2 benchmark project. M1 is **in progress**, not a release; the M0.2 technical gate remains **not passed**. The owner authorized starting M1 before that gate, without freezing the provisional stack. An initial Creature Forge draft workflow has since been started; persistent collection management and the Life Engine remain unimplemented. See [M2 status](M2_CREATURE_FORGE.md).
 
 ## Prerequisites and running
 

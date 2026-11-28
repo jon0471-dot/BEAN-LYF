@@ -1,12 +1,12 @@
 # BEAN LYF
 
-BEAN LYF is planned as a Windows-first, local-first digital-life platform. The Life Engine—not a chatbot or a creature editor—is the intended core. Core use must not require BEAN servers, cloud AI, a network listener, or an account. A provisional native desktop foundation is now in development; the Life Engine and creature creation are not implemented.
+BEAN LYF is planned as a Windows-first, local-first digital-life platform. The Life Engine—not a chatbot or a creature editor—is the intended core. Core use must not require BEAN servers, cloud AI, a network listener, or an account. A provisional native desktop foundation and an early Creature Forge are in development; the Life Engine is not implemented.
 
-## Current status: M1 provisional; M0.2 gate not passed
+## Current status: M2 started; M1 provisional; M0.2 gate not passed
 
-The owner has [authorized M1](docs/source/BEAN_LYF_M1_Start_Authorization.md) while M0.2 remains open. The native Godot [desktop foundation](app/) provides overview, an explicitly planned collection view, navigation, local preference snapshots and event-code logging. It is incomplete and is not a released application. See [M1 development and verification](docs/M1_DEVELOPMENT.md). No creature creation, Life Engine, SQLite integration, Windows build or release readiness is claimed.
+The owner has [authorized M1](docs/source/BEAN_LYF_M1_Start_Authorization.md) while M0.2 remains open. The native Godot [desktop foundation](app/) provides overview, an explicitly planned collection view, navigation, local preference snapshots and event-code logging. It is incomplete and is not a released application. See [M1 development and verification](docs/M1_DEVELOPMENT.md). An [early M2 Creature Forge](docs/M2_CREATURE_FORGE.md) provides structured 2D blueprint drafts and limited local keyword interpretation; it is not complete or graphically verified. No Life Engine, SQLite integration, Windows build or release readiness is claimed.
 
-Authoritative requirements are the unmodified [master directive v1.1](docs/source/BEAN_LYF_MASTER_BUILD_DIRECTIVE_v1.1.md), [M0.1 v1.1](docs/source/BEAN_LYF_M0.1_Final_Development_Specification_v1.1.md), and the later M1 authorization. Earlier v1.0 copies and reports remain for history. Where old M0.2-only language conflicts with the M1 authorization, the latter governs; no M0.2 gate is waived.
+Authoritative requirements are the unmodified [master directive v1.1](docs/source/BEAN_LYF_MASTER_BUILD_DIRECTIVE_v1.1.md), [M0.1 v1.1](docs/source/BEAN_LYF_M0.1_Final_Development_Specification_v1.1.md), the later M1 authorization, and the owner's subsequent M2 implementation authorization. Earlier v1.0 copies and reports remain for history. Where old M0.2-only language conflicts with the M1 authorization, the latter governs; no M0.2 gate is waived.
 
 ## M0.2 progress snapshot
 
