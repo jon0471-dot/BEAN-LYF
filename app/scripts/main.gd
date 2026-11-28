@@ -17,6 +17,7 @@ var store = Store.new()
 var logger = SessionLogScript.new()
 var settings: Dictionary = {}
 var settings_writable := true
+var settings_revision := 0
 var start_warning := ""
 var current_page := "home"
 var pages: Dictionary = {}
@@ -26,6 +27,9 @@ var scale_select: OptionButton
 var start_select: OptionButton
 var save_button: Button
 var save_message: Label
+var data_status: Label
+var refresh_data_button: Button
+var reload_button: Button
 var page_title: Label
 var page_index: Label
 
@@ -34,6 +38,7 @@ func _ready() -> void:
 	var loaded: Dictionary = store.load_settings()
 	settings = loaded["values"]
 	settings_writable = loaded["writable"]
+	settings_revision = loaded["revision"]
 	start_warning = loaded["warning"]
 	if not start_warning.is_empty():
 		logger.event("SETTINGS_RECOVERED")
@@ -134,7 +139,7 @@ func _build_interface() -> void:
 	space.custom_minimum_size.y = 35
 	rail_stack.add_child(space)
 	rail_stack.add_child(_label("WORKSPACE", 10, MUTED))
-	for entry in [["home", "01   Overview"], ["collection", "02   Collection"], ["settings", "03   Settings"]]:
+	for entry in [["home", "01   Overview"], ["collection", "02   Collection"], ["settings", "03   Settings"], ["data", "04   Local data"]]:
 		var button := _button(entry[1])
 		button.pressed.connect(_navigate.bind(entry[0]))
 		rail_stack.add_child(button)
@@ -170,7 +175,8 @@ func _build_interface() -> void:
 	pages["home"] = _home_page()
 	pages["collection"] = _collection_page()
 	pages["settings"] = _settings_page()
-	for key in ["home", "collection", "settings"]:
+	pages["data"] = _data_page()
+	for key in ["home", "collection", "settings", "data"]:
 		page_host.add_child(pages[key])
 	if not start_warning.is_empty():
 		var warning := _label(start_warning, 12, Color("ffcc7a"))
@@ -261,9 +267,60 @@ func _settings_page() -> VBoxContainer:
 	save_button.disabled = not settings_writable
 	save_button.pressed.connect(_save_settings)
 	v.add_child(save_button)
+	reload_button = _button("Discard unsaved edits & reload", false)
+	reload_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	reload_button.pressed.connect(_reload_settings)
+	v.add_child(reload_button)
 	save_message = _label("Settings are only changed when you save.", 12, MUTED)
 	v.add_child(save_message)
 	return page
+
+func _data_page() -> VBoxContainer:
+	var page := _stack(14)
+	page.add_child(_label("Your data stays yours.", 22, WHITE))
+	page.add_child(_label("Inspect the local settings and diagnostic files used by this foundation. No creature database is present yet.", 13, MUTED))
+	var card := _card()
+	page.add_child(card)
+	var v := _stack(15)
+	card.add_child(v)
+	v.add_child(_label("LOCAL USER-DATA DIRECTORY", 11, CYAN))
+	var location := LineEdit.new()
+	location.text = ProjectSettings.globalize_path("user://")
+	location.editable = false
+	location.tooltip_text = "Select and copy this path to locate your data."
+	location.set_meta("base_font_size", 14)
+	text_nodes.append(location)
+	v.add_child(location)
+	v.add_child(_label("STORAGE STATUS", 11, VIOLET))
+	data_status = _label("", 14, WHITE)
+	v.add_child(data_status)
+	refresh_data_button = _button("Refresh local status  ↻")
+	refresh_data_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	refresh_data_button.pressed.connect(_refresh_data)
+	v.add_child(refresh_data_button)
+	v.add_child(_label("Settings snapshots and diagnostic logs are separate from application binaries. Backup and restore are currently manual; see the development instructions.", 12, MUTED))
+	return page
+
+func _refresh_data() -> void:
+	var log_dir := DirAccess.open("user://logs")
+	var log_text := "%d local log file(s)" % log_dir.get_files().size() if log_dir != null else "Log directory unavailable"
+	var loaded: Dictionary = store.load_settings()
+	var state := "Settings loaded (write access not tested)" if loaded["writable"] else "Settings saving disabled"
+	data_status.text = "%s  ·  %d settings snapshot(s)\n%s" % [state, store._files().size(), log_text]
+	if not loaded["warning"].is_empty():
+		data_status.text += "\n" + loaded["warning"]
+
+func _reload_settings() -> void:
+	var loaded: Dictionary = store.load_settings()
+	settings = loaded["values"]
+	settings_revision = loaded["revision"]
+	settings_writable = loaded["writable"]
+	scale_select.select([100, 110, 125].find(settings["text_scale"]))
+	start_select.select(["home", "collection", "settings"].find(settings["start_page"]))
+	save_button.disabled = not settings_writable
+	_apply_scale()
+	save_message.text = loaded["warning"] if not loaded["warning"].is_empty() else "Saved settings reloaded. Unsaved edits were discarded."
+	save_message.add_theme_color_override("font_color", Color("ffcc7a") if not loaded["warning"].is_empty() else GREEN)
 
 func _navigate(id: String) -> void:
 	if not pages.has(id):
@@ -272,7 +329,9 @@ func _navigate(id: String) -> void:
 	for key in pages:
 		pages[key].visible = key == id
 		nav[key].modulate = Color.WHITE if key == id else Color("9cafbc")
-	var titles := {"home": ["YOUR WORKSPACE  /  01", "Overview"], "collection": ["YOUR WORKSPACE  /  02", "Collection"], "settings": ["YOUR WORKSPACE  /  03", "Settings"]}
+	if id == "data":
+		_refresh_data()
+	var titles := {"home": ["YOUR WORKSPACE  /  01", "Overview"], "collection": ["YOUR WORKSPACE  /  02", "Collection"], "settings": ["YOUR WORKSPACE  /  03", "Settings"], "data": ["YOUR WORKSPACE  /  04", "Local data"]}
 	page_index.text = titles[id][0]
 	page_title.text = titles[id][1]
 
@@ -283,14 +342,24 @@ func _apply_scale() -> void:
 
 func _save_settings() -> void:
 	var updated := {"text_scale": scale_select.get_selected_id(), "start_page": ["home", "collection", "settings"][start_select.selected]}
-	var err: Error = store.save_settings(updated)
+	var err: Error = store.save_settings(updated, settings_revision)
 	if err != OK:
 		logger.event("SETTINGS_ERROR")
-		save_message.text = "Could not save settings. Check the user-data folder and try again. Previous snapshots were retained."
+		if err == ERR_ALREADY_IN_USE:
+			save_message.text = "Settings changed in another instance. Reload saved settings before saving; your selections are still shown."
+		elif err == ERR_BUSY:
+			save_message.text = "A settings save is locked. Wait for the other instance, or see the recovery instructions if a previous save was interrupted."
+		else:
+			save_message.text = "Could not save settings. Check the user-data folder and try again. Previous snapshots were retained."
+		if store.lock_release_failed:
+			save_message.text += " The save lock could not be cleared; see the recovery instructions."
 		save_message.add_theme_color_override("font_color", Color("ffcc7a"))
 		return
 	settings = updated
+	settings_revision += 1
 	_apply_scale()
 	var logged: bool = logger.event("SETTINGS_SAVED")
 	save_message.text = "Saved locally. Your startup page will apply next time." if logged else "Settings saved, but the local log could not be written. Check user-data permissions."
-	save_message.add_theme_color_override("font_color", GREEN if logged else Color("ffcc7a"))
+	if store.lock_release_failed:
+		save_message.text += " The save lock could not be cleared; see the recovery instructions."
+	save_message.add_theme_color_override("font_color", GREEN if logged and not store.lock_release_failed else Color("ffcc7a"))
