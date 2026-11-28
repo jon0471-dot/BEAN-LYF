@@ -15,3 +15,8 @@ The owner explicitly identifies `jon0471-dot/BEAN-LYF` as authoritative. The cur
 ## 2026-11-28 — in-progress publication authorization
 
 The owner explicitly authorized committing and publishing the existing incomplete M0.2 snapshot for review, superseding the earlier publication restriction for this snapshot. This is not approval of the M0.2 exit gate or an exception to its technical requirements. Keep the PR unmerged. Arena requires using the existing `arena/d8173e66-bean-lyf` branch, rather than creating or renaming it. Updated source documents mentioned by the owner were not supplied in the available workspace; obtain them and reconcile their requirements before further implementation.
+
+
+## 2026-11-28 — owner-authorized M1 provisional start
+
+The [M1 Start Authorization](docs/source/BEAN_LYF_M1_Start_Authorization.md) supersedes earlier instructions requiring the M0.2 gate to pass before M1 begins. The gate itself remains **not passed**; Godot version, renderer, SQLite binding, Windows packaging, offline and hardware evidence remain provisional. M2 and later milestones, a root project license, public release and PR merge remain unauthorized. Preserve all source revisions and historical reports. This M1 foundation uses local preference snapshots only, not a replacement for the intended entity database.

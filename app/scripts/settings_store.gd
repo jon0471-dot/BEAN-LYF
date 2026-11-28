@@ -1,0 +1,88 @@
+extends RefCounted
+## Versioned, immutable local settings snapshots. Not an entity database.
+
+const SCHEMA_VERSION := 1
+const DEFAULTS := {"text_scale": 100, "start_page": "home"}
+const VALID_SCALES := [100, 110, 125]
+const VALID_PAGES := ["home", "collection", "settings"]
+var directory: String
+
+func _init(path: String = "user://settings") -> void:
+	directory = path
+
+func _ensure_directory() -> Error:
+	return DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(directory))
+
+func _files() -> PackedStringArray:
+	var dir := DirAccess.open(directory)
+	if dir == null:
+		return PackedStringArray()
+	var result := PackedStringArray()
+	for file in dir.get_files():
+		if file.begins_with("settings_") and file.ends_with(".cfg") and file.length() == 33:
+			var sequence := file.substr(9, 20)
+			if sequence.is_valid_int() and int(sequence) >= 1:
+				result.append(file)
+	result.sort()
+	return result
+
+func valid(values: Dictionary) -> bool:
+	return values.has("text_scale") and typeof(values["text_scale"]) == TYPE_INT and values["text_scale"] in VALID_SCALES and values.has("start_page") and typeof(values["start_page"]) == TYPE_STRING and values["start_page"] in VALID_PAGES
+
+func load_settings() -> Dictionary:
+	var err := _ensure_directory()
+	if err != OK:
+		return {"values": DEFAULTS.duplicate(), "warning": "Settings folder is unavailable. Changes cannot be saved.", "writable": false}
+	var files := _files()
+	files.reverse()
+	var damaged := false
+	for file in files:
+		var path := directory.path_join(file)
+		var input := FileAccess.open(path, FileAccess.READ)
+		if input == null or input.get_length() > 65536:
+			damaged = true
+			continue
+		input.close()
+		var config := ConfigFile.new()
+		if config.load(path) != OK:
+			damaged = true
+			continue
+		var schema = config.get_value("settings", "schema", 0)
+		if typeof(schema) != TYPE_INT or schema < 1:
+			damaged = true
+			continue
+		if schema > SCHEMA_VERSION:
+			return {"values": DEFAULTS.duplicate(), "warning": "Settings were created by a newer version. They remain untouched; saving is disabled.", "writable": false}
+		var values := {"text_scale": config.get_value("settings", "text_scale", null), "start_page": config.get_value("settings", "start_page", null)}
+		if not valid(values):
+			damaged = true
+			continue
+		return {"values": values, "warning": "A newer settings snapshot could not be read; the last valid snapshot was restored." if damaged else "", "writable": true}
+	return {"values": DEFAULTS.duplicate(), "warning": "Settings could not be read. Defaults are active; existing snapshots were preserved." if damaged else "", "writable": true}
+
+func save_settings(values: Dictionary) -> Error:
+	if not valid(values):
+		return ERR_INVALID_DATA
+	var current := load_settings()
+	if not current["writable"]:
+		return ERR_UNAVAILABLE
+	var files := _files()
+	var next := 1
+	if not files.is_empty():
+		next = int(files[files.size() - 1].substr(9, 20)) + 1
+	var target := directory.path_join("settings_%020d.cfg" % next)
+	if FileAccess.file_exists(target):
+		return ERR_ALREADY_EXISTS
+	var temporary := directory.path_join("pending_%020d_%08x.tmp" % [next, randi()])
+	if FileAccess.file_exists(temporary):
+		return ERR_ALREADY_EXISTS
+	var config := ConfigFile.new()
+	config.set_value("settings", "schema", SCHEMA_VERSION)
+	config.set_value("settings", "text_scale", values["text_scale"])
+	config.set_value("settings", "start_page", values["start_page"])
+	var err := config.save(temporary)
+	if err != OK:
+		return err
+	# A complete snapshot is promoted only after serialization succeeds. Older
+	# snapshots are retained; a failed promotion leaves the temporary file intact.
+	return DirAccess.rename_absolute(ProjectSettings.globalize_path(temporary), ProjectSettings.globalize_path(target))
