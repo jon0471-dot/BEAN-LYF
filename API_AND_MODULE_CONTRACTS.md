@@ -1,0 +1,3 @@
+# Internal module contracts — design constraints, not implemented APIs
+
+Modules communicate through explicit typed interfaces and validated commands/events within a modular monolith. Simulation owns authoritative state; renderers consume it and submit validated user interactions. A model adapter returns untrusted proposals, never direct database writes or OS commands. A deterministic policy engine validates action type, target, scope, quota, lifecycle state and permissions before execution and records a reason. Persistence owns transactions and migrations. Exact types, action schemas, error contracts and versioning are deferred to the relevant implementation milestones. No network API is implied.

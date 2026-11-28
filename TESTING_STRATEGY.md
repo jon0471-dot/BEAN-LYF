@@ -1,0 +1,7 @@
+# Testing strategy and current gate
+
+M0.2 must validate the actual candidate engine and renderer through minimal benchmark scenes, fixed-step physics and animation transition tests, SQLite binding, Windows export and clean launch, network-disconnected use with connection monitoring, and packaged-build measurements on the specified reference machines. See [Windows protocol](docs/WINDOWS_VERIFICATION.md). A separate feasibility project has been added; see the [continuation report](docs/reports/M0.2-continuation.md) for exact test results and limitations. Renderer, SQLite, Windows, offline and hardware gates remain open; a headless run is not proof of graphical output. No screenshot has been captured.
+
+The development-only frame summarizer is covered with deterministic synthetic input tests, including CLI and validation; those are arithmetic tests, not benchmark results. Re-run with `python3 -m unittest discover -s tests -v`. The future product needs the unit, integration, fuzz, recovery, physics, animation, security, privacy, offline, performance and packaging coverage in master directive §14, with actual commands and evidence recorded for each gate.
+
+Exit gate remains blocked: a passing utility test or this research is not evidence of Windows feasibility or application quality. Record failures, skipped work, test environment, commit SHA and actual artifacts; do not extrapolate Linux results to Windows.
