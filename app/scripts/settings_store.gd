@@ -6,6 +6,7 @@ const DEFAULTS := {"text_scale": 100, "start_page": "home"}
 const VALID_SCALES := [100, 110, 125]
 const VALID_PAGES := ["home", "collection", "settings"]
 var directory: String
+var lock_release_failed := false
 
 func _init(path: String = "user://settings") -> void:
 	directory = path
@@ -32,8 +33,9 @@ func valid(values: Dictionary) -> bool:
 func load_settings() -> Dictionary:
 	var err := _ensure_directory()
 	if err != OK:
-		return {"values": DEFAULTS.duplicate(), "warning": "Settings folder is unavailable. Changes cannot be saved.", "writable": false}
+		return {"values": DEFAULTS.duplicate(), "warning": "Settings folder is unavailable. Changes cannot be saved.", "writable": false, "revision": 0}
 	var files := _files()
+	var revision := int(files[files.size() - 1].substr(9, 20)) if not files.is_empty() else 0
 	files.reverse()
 	var damaged := false
 	for file in files:
@@ -52,24 +54,39 @@ func load_settings() -> Dictionary:
 			damaged = true
 			continue
 		if schema > SCHEMA_VERSION:
-			return {"values": DEFAULTS.duplicate(), "warning": "Settings were created by a newer version. They remain untouched; saving is disabled.", "writable": false}
+			return {"values": DEFAULTS.duplicate(), "warning": "Settings were created by a newer version. They remain untouched; saving is disabled.", "writable": false, "revision": revision}
 		var values := {"text_scale": config.get_value("settings", "text_scale", null), "start_page": config.get_value("settings", "start_page", null)}
 		if not valid(values):
 			damaged = true
 			continue
-		return {"values": values, "warning": "A newer settings snapshot could not be read; the last valid snapshot was restored." if damaged else "", "writable": true}
-	return {"values": DEFAULTS.duplicate(), "warning": "Settings could not be read. Defaults are active; existing snapshots were preserved." if damaged else "", "writable": true}
+		return {"values": values, "warning": "A newer settings snapshot could not be read; the last valid snapshot was restored." if damaged else "", "writable": true, "revision": revision}
+	return {"values": DEFAULTS.duplicate(), "warning": "Settings could not be read. Defaults are active; existing snapshots were preserved." if damaged else "", "writable": true, "revision": revision}
 
-func save_settings(values: Dictionary) -> Error:
-	if not valid(values):
+func save_settings(values: Dictionary, expected_revision: int) -> Error:
+	lock_release_failed = false
+	if not valid(values) or expected_revision < 0:
 		return ERR_INVALID_DATA
+	if _ensure_directory() != OK:
+		return ERR_UNAVAILABLE
+	# Atomic directory creation serializes writers on the same filesystem. A
+	# crash can leave the directory behind; never remove a lock we did not own.
+	var lock_path := ProjectSettings.globalize_path(directory.path_join(".settings-save-lock"))
+	var locked := DirAccess.make_dir_absolute(lock_path)
+	if locked != OK:
+		return ERR_BUSY if locked == ERR_ALREADY_EXISTS else locked
+	var result := _save_locked(values, expected_revision)
+	lock_release_failed = DirAccess.remove_absolute(lock_path) != OK
+	return result
+
+func _save_locked(values: Dictionary, expected_revision: int) -> Error:
 	var current := load_settings()
 	if not current["writable"]:
 		return ERR_UNAVAILABLE
-	var files := _files()
-	var next := 1
-	if not files.is_empty():
-		next = int(files[files.size() - 1].substr(9, 20)) + 1
+	if current["revision"] != expected_revision:
+		return ERR_ALREADY_IN_USE
+	if expected_revision >= 9223372036854775806:
+		return ERR_OUT_OF_MEMORY
+	var next := expected_revision + 1
 	var target := directory.path_join("settings_%020d.cfg" % next)
 	if FileAccess.file_exists(target):
 		return ERR_ALREADY_EXISTS
@@ -83,6 +100,6 @@ func save_settings(values: Dictionary) -> Error:
 	var err := config.save(temporary)
 	if err != OK:
 		return err
-	# A complete snapshot is promoted only after serialization succeeds. Older
-	# snapshots are retained; a failed promotion leaves the temporary file intact.
+	# A completed new snapshot is promoted while the writer lock is held.
+	# Older snapshots and interrupted temporary files are never deleted.
 	return DirAccess.rename_absolute(ProjectSettings.globalize_path(temporary), ProjectSettings.globalize_path(target))

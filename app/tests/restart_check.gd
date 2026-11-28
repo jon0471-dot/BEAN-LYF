@@ -10,14 +10,18 @@ func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
 	var store = Store.new("user://restart_test")
 	if args.size() == 1 and args[0] == "write":
-		var err: Error = store.save_settings({"text_scale": 125, "start_page": "settings"})
+		var err: Error = store.save_settings({"text_scale": 125, "start_page": "settings"}, 0)
 		print("RESTART_WRITE ", err)
 		quit(0 if err == OK else 1)
+	elif args.size() == 1 and args[0] == "stale":
+		var err: Error = store.save_settings({"text_scale": 100, "start_page": "home"}, 0)
+		print("RESTART_STALE ", "PASS" if err == ERR_ALREADY_IN_USE else "FAIL")
+		quit(0 if err == ERR_ALREADY_IN_USE else 1)
 	elif args.size() == 1 and args[0] == "read":
 		var result: Dictionary = store.load_settings()
 		var ok: bool = result["values"] == {"text_scale": 125, "start_page": "settings"}
 		print("RESTART_READ ", "PASS" if ok else "FAIL")
 		quit(0 if ok else 1)
 	else:
-		printerr("Expected write or read")
+		printerr("Expected write, stale or read")
 		quit(2)

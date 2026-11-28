@@ -42,6 +42,41 @@ def run(command, env):
     return result.returncode
 
 
+def concurrent_saves(base, env):
+    # Competing processes use the same initial revision and a fresh directory
+    # each round. This is a bounded local-filesystem exercise, not a proof for
+    # every filesystem or mixed-version clients.
+    for attempt in range(10):
+        processes = []
+        try:
+            for page in ('home', 'settings'):
+                command = base + ['--script', 'res://tests/concurrent_save.gd', '--', str(attempt), page]
+                processes.append(subprocess.Popen(command, env=env, stdout=subprocess.PIPE,
+                                                  stderr=subprocess.PIPE, text=True))
+            results = [p.communicate(timeout=90) for p in processes]
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            for process in processes:
+                if process.poll() is None:
+                    process.kill()
+                process.communicate()
+            print('ERROR: concurrent test could not complete:', exc, file=sys.stderr)
+            return 1
+        if sorted(p.returncode for p in processes) != [0, 3] or any(
+            'ERROR:' in out or 'ERROR:' in err for out, err in results
+        ):
+            print('ERROR: concurrent save outcomes:', results,
+                  [p.returncode for p in processes], file=sys.stderr)
+            return 1
+        winner = ('home', 'settings')[[p.returncode for p in processes].index(0)]
+        directory = pathlib.Path(env['BEAN_LYF_TEST_ROOT']) / 'BEAN LYF' / ('race_' + str(attempt))
+        snapshots = list(directory.glob('settings_*.cfg'))
+        if len(snapshots) != 1 or ('start_page="' + winner + '"') not in snapshots[0].read_text(encoding='utf-8') or (directory / '.settings-save-lock').exists():
+            print('ERROR: concurrent save inventory, contents, or lock invalid', file=sys.stderr)
+            return 1
+        print('CONCURRENT', attempt + 1, 'one saved, one rejected, snapshot verified', flush=True)
+    return 0
+
+
 def main():
     if len(sys.argv) != 2:
         print('Usage: python3 app/run_checks.py /path/to/godot', file=sys.stderr)
@@ -65,9 +100,11 @@ def main():
                 'res://scripts/main.gd', 'res://scripts/orbit_art.gd',
                 'res://scripts/session_log.gd', 'res://scripts/settings_store.gd',
                 'res://tests/foundation_checks.gd', 'res://tests/restart_check.gd',
+                'res://tests/concurrent_save.gd',
             )],
             base + ['--script', 'res://tests/foundation_checks.gd'],
             base + ['--script', 'res://tests/restart_check.gd', '--', 'write'],
+            base + ['--script', 'res://tests/restart_check.gd', '--', 'stale'],
             base + ['--script', 'res://tests/restart_check.gd', '--', 'read'],
             base + ['--quit-after', '10'],
         ]
@@ -79,6 +116,8 @@ def main():
                 import_failed = True
             elif result:
                 return result
+        if concurrent_saves(base, env):
+            return 1
         # Backup/restore exercise is limited to the disposable settings test data.
         source = live / 'BEAN LYF' / 'restart_test'
         target = restored / 'BEAN LYF' / 'restart_test'
