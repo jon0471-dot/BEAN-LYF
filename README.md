@@ -1,10 +1,12 @@
 # BEAN LYF
 
-BEAN LYF is planned as a Windows-first, local-first digital-life platform. The Life Engine—not a chatbot or a creature editor—is the intended core. Core use must not require BEAN servers, cloud AI, a network listener, or an account. It does not yet exist as an application in this repository.
+BEAN LYF is planned as a Windows-first, local-first digital-life platform. The Life Engine—not a chatbot or a creature editor—is the intended core. Core use must not require BEAN servers, cloud AI, a network listener, or an account. A provisional native desktop foundation is now in development; the Life Engine and creature creation are not implemented.
 
-## Current status: M0.2 in progress, exit gate blocked
+## Current status: M1 provisional; M0.2 gate not passed
 
-This branch contains the owner's unmodified [master directive](docs/source/BEAN_LYF_MASTER_BUILD_DIRECTIVE.md) and [M0.1 specification](docs/source/BEAN_LYF_M0.1_Final_Development_Specification.md), research, a benchmark-analysis utility, and a Windows verification plan. A separate M0.2-only [Godot spike](feasibility/godot/README.md) is in progress; it is not the product. No product UI, Life Engine, database integration, or Windows build has been implemented or tested. See the [continuation report](docs/reports/M0.2-continuation.md) for the current verification status. See [the feasibility report](docs/reports/M0.2-feasibility.md) and [decision log](DECISION_LOG.md) before starting further work.
+The owner has [authorized M1](docs/source/BEAN_LYF_M1_Start_Authorization.md) while M0.2 remains open. The native Godot [desktop foundation](app/) provides overview, an explicitly planned collection view, navigation, local preference snapshots and event-code logging. It is incomplete and is not a released application. See [M1 development and verification](docs/M1_DEVELOPMENT.md). No creature creation, Life Engine, SQLite integration, Windows build or release readiness is claimed.
+
+Authoritative requirements are the unmodified [master directive v1.1](docs/source/BEAN_LYF_MASTER_BUILD_DIRECTIVE_v1.1.md), [M0.1 v1.1](docs/source/BEAN_LYF_M0.1_Final_Development_Specification_v1.1.md), and the later M1 authorization. Earlier v1.0 copies and reports remain for history. Where old M0.2-only language conflicts with the M1 authorization, the latter governs; no M0.2 gate is waived.
 
 ## M0.2 progress snapshot
 
@@ -12,7 +14,16 @@ This branch contains the owner's unmodified [master directive](docs/source/BEAN_
 
 Official binaries and export templates have not been downloaded or checksum-verified. Windows export and clean launch, reference-hardware performance, offline/network monitoring, SQLite binding and license acceptance, graphical rendering and screenshots remain unverified. See the [latest test output](docs/reports/publication-tests-2026-11-28.txt), [requirement matrix and evidence](docs/reports/M0.2-continuation.md), [original feasibility report](docs/reports/M0.2-feasibility.md), [Windows verification and benchmark protocol](docs/WINDOWS_VERIFICATION.md), [official download and checksum instructions](docs/WINDOWS_OFFICIAL_DOWNLOAD.md), [stack and SQLite review](TECH_STACK_AND_LICENSES.md), and [custom headless build notes](docs/HEADLESS_BUILD.md).
 
-**Specification update pending:** The owner indicated both original documents were updated, but no revised files were available in the workspace or uploads at the last check. The copies here preserve the previously supplied originals, not confirmed updated versions. Obtain and compare the revised documents before continuing implementation; do not assume their requirements are unchanged.
+**Updated specifications:** Both v1.1 documents and the owner’s M1 authorization are included unchanged alongside the historical documents. M0.2 reports describe the state at the time recorded and do not imply that Windows or hardware checks have since passed.
+
+## Run the desktop project
+
+```sh
+godot --path app
+python3 app/run_checks.py /absolute/path/to/godot
+```
+
+Godot 4.7.2 standard is a provisional candidate. Check the exact toolchain and see [M1 instructions](docs/M1_DEVELOPMENT.md) before running. No graphical or Windows success is implied by these commands.
 
 ## Run the analysis tests
 

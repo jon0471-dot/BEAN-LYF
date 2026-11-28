@@ -1,0 +1,296 @@
+extends Control
+
+const Store = preload("res://scripts/settings_store.gd")
+const SessionLogScript = preload("res://scripts/session_log.gd")
+const Orbit = preload("res://scripts/orbit_art.gd")
+const BG := Color("080d16")
+const PANEL := Color("101c29")
+const PANEL_ALT := Color("142231")
+const BORDER := Color("263c4b")
+const CYAN := Color("39e6d0")
+const VIOLET := Color("9278ff")
+const GREEN := Color("c6f36a")
+const WHITE := Color("edf3f8")
+const MUTED := Color("93a8b8")
+
+var store = Store.new()
+var logger = SessionLogScript.new()
+var settings: Dictionary = {}
+var settings_writable := true
+var start_warning := ""
+var current_page := "home"
+var pages: Dictionary = {}
+var nav: Dictionary = {}
+var text_nodes: Array[Control] = []
+var scale_select: OptionButton
+var start_select: OptionButton
+var save_button: Button
+var save_message: Label
+var page_title: Label
+var page_index: Label
+
+func _ready() -> void:
+	var logging_ok: bool = logger.start()
+	var loaded: Dictionary = store.load_settings()
+	settings = loaded["values"]
+	settings_writable = loaded["writable"]
+	start_warning = loaded["warning"]
+	if not start_warning.is_empty():
+		logger.event("SETTINGS_RECOVERED")
+	if not logging_ok:
+		start_warning += ("  " if not start_warning.is_empty() else "") + "Local log unavailable. Check user-data folder permissions."
+	_build_interface()
+	_apply_scale()
+	_navigate(settings["start_page"])
+
+func _exit_tree() -> void:
+	logger.finish()
+
+func _box(color: Color, border: Color = BORDER, radius: int = 10, margin: int = 20) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = color
+	style.border_color = border
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(radius)
+	style.content_margin_left = margin
+	style.content_margin_right = margin
+	style.content_margin_top = margin
+	style.content_margin_bottom = margin
+	return style
+
+func _label(value: String, size: int = 14, color: Color = WHITE) -> Label:
+	var node := Label.new()
+	node.text = value
+	node.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	node.add_theme_color_override("font_color", color)
+	node.set_meta("base_font_size", size)
+	text_nodes.append(node)
+	return node
+
+func _button(value: String, accent: bool = false) -> Button:
+	var button := Button.new()
+	button.text = value
+	button.custom_minimum_size.y = 44
+	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	button.focus_mode = Control.FOCUS_ALL
+	button.set_meta("base_font_size", 14)
+	text_nodes.append(button)
+	button.add_theme_color_override("font_color", BG if accent else WHITE)
+	button.add_theme_color_override("font_hover_color", BG if accent else CYAN)
+	button.add_theme_color_override("font_focus_color", BG if accent else CYAN)
+	button.add_theme_stylebox_override("normal", _box(CYAN if accent else PANEL, CYAN if accent else BORDER, 6, 12))
+	button.add_theme_stylebox_override("hover", _box(Color("72f0df") if accent else PANEL_ALT, CYAN, 6, 12))
+	button.add_theme_stylebox_override("pressed", _box(Color("2ab9a8") if accent else PANEL_ALT, CYAN, 6, 12))
+	button.add_theme_stylebox_override("focus", _box(Color(0, 0, 0, 0), VIOLET, 6, 12))
+	return button
+
+func _option() -> OptionButton:
+	var option := OptionButton.new()
+	option.set_meta("base_font_size", 14)
+	text_nodes.append(option)
+	option.add_theme_color_override("font_color", WHITE)
+	option.add_theme_color_override("font_hover_color", CYAN)
+	option.add_theme_stylebox_override("normal", _box(PANEL_ALT, BORDER, 6, 10))
+	option.add_theme_stylebox_override("hover", _box(PANEL_ALT, CYAN, 6, 10))
+	option.add_theme_stylebox_override("pressed", _box(PANEL_ALT, CYAN, 6, 10))
+	option.add_theme_stylebox_override("focus", _box(Color(0, 0, 0, 0), VIOLET, 6, 10))
+	return option
+
+func _card() -> PanelContainer:
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", _box(PANEL))
+	return card
+
+func _stack(spacing: int = 12) -> VBoxContainer:
+	var node := VBoxContainer.new()
+	node.add_theme_constant_override("separation", spacing)
+	return node
+
+func _build_interface() -> void:
+	var background := ColorRect.new()
+	background.color = BG
+	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(background)
+	var outer := MarginContainer.new()
+	outer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	outer.add_theme_constant_override("margin_left", 20)
+	outer.add_theme_constant_override("margin_right", 20)
+	outer.add_theme_constant_override("margin_top", 20)
+	outer.add_theme_constant_override("margin_bottom", 20)
+	add_child(outer)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 18)
+	outer.add_child(row)
+	var rail := PanelContainer.new()
+	rail.custom_minimum_size.x = 220
+	rail.add_theme_stylebox_override("panel", _box(Color("0d1824"), BORDER, 10, 20))
+	row.add_child(rail)
+	var rail_stack := _stack(10)
+	rail.add_child(rail_stack)
+	rail_stack.add_child(_label("◈  BEAN LYF", 21, WHITE))
+	rail_stack.add_child(_label("DIGITAL LIFE  /  LOCAL", 10, CYAN))
+	var space := Control.new()
+	space.custom_minimum_size.y = 35
+	rail_stack.add_child(space)
+	rail_stack.add_child(_label("WORKSPACE", 10, MUTED))
+	for entry in [["home", "01   Overview"], ["collection", "02   Collection"], ["settings", "03   Settings"]]:
+		var button := _button(entry[1])
+		button.pressed.connect(_navigate.bind(entry[0]))
+		rail_stack.add_child(button)
+		nav[entry[0]] = button
+	var spacer := Control.new()
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	rail_stack.add_child(spacer)
+	rail_stack.add_child(_label("M1  /  FOUNDATION", 10, GREEN))
+	rail_stack.add_child(_label("A local-first beginning.\nMore capabilities arrive in later milestones.", 11, MUTED))
+	var main := _stack(16)
+	main.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(main)
+	var top := HBoxContainer.new()
+	main.add_child(top)
+	var titles := _stack(3)
+	titles.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(titles)
+	page_index = _label("YOUR WORKSPACE  /  01", 10, CYAN)
+	titles.add_child(page_index)
+	page_title = _label("Overview", 25, WHITE)
+	titles.add_child(page_title)
+	var badge := _label("●  LOCAL FOUNDATION", 11, GREEN)
+	badge.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	top.add_child(badge)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	main.add_child(scroll)
+	var page_host := _stack()
+	page_host.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(page_host)
+	pages["home"] = _home_page()
+	pages["collection"] = _collection_page()
+	pages["settings"] = _settings_page()
+	for key in ["home", "collection", "settings"]:
+		page_host.add_child(pages[key])
+	if not start_warning.is_empty():
+		var warning := _label(start_warning, 12, Color("ffcc7a"))
+		main.add_child(warning)
+	main.add_child(_label("BEAN LYF  /  M1 PROVISIONAL                         MADE FOR LOCAL LIFE", 10, MUTED))
+
+func _home_page() -> VBoxContainer:
+	var page := _stack(14)
+	var hero := _card()
+	page.add_child(hero)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 20)
+	hero.add_child(row)
+	var copy := _stack(14)
+	copy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(copy)
+	copy.add_child(_label("THE BEGINNING  /  01", 11, CYAN))
+	copy.add_child(_label("A space for\nlife to emerge.", 34, WHITE))
+	copy.add_child(_label("A considered foundation for the worlds and lifeforms you will create. Your workspace starts here, on your device.", 15, MUTED))
+	var open_settings := _button("Set up your workspace  →", true)
+	open_settings.pressed.connect(_navigate.bind("settings"))
+	copy.add_child(open_settings)
+	var art = Orbit.new()
+	art.custom_minimum_size = Vector2(200, 240)
+	art.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(art)
+	var header := HBoxContainer.new()
+	page.add_child(header)
+	var title := _label("Your foundation", 18, WHITE)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title)
+	header.add_child(_label("DESIGNED TO GROW  /  01—03", 10, MUTED))
+	var cards := HBoxContainer.new()
+	cards.add_theme_constant_override("separation", 12)
+	page.add_child(cards)
+	for entry in [["01 / SPACE", "Your collection", "A place for your future lifeforms. Creation arrives in Creature Forge.", CYAN], ["02 / CONTROL", "Your settings", "Choose your starting page and a comfortable text size.", VIOLET], ["03 / DIRECTION", "The Life Engine", "Memory, behaviour and autonomy are planned for later milestones.", GREEN]]:
+		var card := _card()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cards.add_child(card)
+		var v := _stack(12)
+		card.add_child(v)
+		v.add_child(_label(entry[0], 10, entry[3]))
+		v.add_child(_label(entry[1], 16, WHITE))
+		v.add_child(_label(entry[2], 12, MUTED))
+	return page
+
+func _collection_page() -> VBoxContainer:
+	var page := _stack(14)
+	var card := _card()
+	page.add_child(card)
+	var v := _stack(18)
+	card.add_child(v)
+	v.add_child(_label("YOUR LIFE / 02", 11, CYAN))
+	v.add_child(_label("A place for what comes next.", 28, WHITE))
+	v.add_child(_label("Creature creation and saved collections are not implemented yet. Creature Forge is planned for M2; this view does not create or store lifeforms.", 15, MUTED))
+	v.add_child(_label("PLANNED  /  CREATURE FORGE", 11, VIOLET))
+	return page
+
+func _settings_page() -> VBoxContainer:
+	var page := _stack(14)
+	page.add_child(_label("Make this workspace yours.", 22, WHITE))
+	page.add_child(_label("Changes are stored locally as settings snapshots, separate from application files. This is not a creature database.", 13, MUTED))
+	var card := _card()
+	page.add_child(card)
+	var v := _stack(16)
+	card.add_child(v)
+	v.add_child(_label("DISPLAY  /  TEXT SIZE", 11, CYAN))
+	v.add_child(_label("Choose a comfortable reading size.", 14, WHITE))
+	scale_select = _option()
+	for scale in [100, 110, 125]:
+		scale_select.add_item("%d%%" % scale, scale)
+	scale_select.select([100, 110, 125].find(settings["text_scale"]))
+	scale_select.custom_minimum_size = Vector2(180, 42)
+	scale_select.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	v.add_child(scale_select)
+	v.add_child(_label("STARTUP  /  FIRST PAGE", 11, VIOLET))
+	v.add_child(_label("Select the page shown when BEAN LYF opens.", 14, WHITE))
+	start_select = _option()
+	for item in ["Overview", "Collection", "Settings"]:
+		start_select.add_item(item)
+	start_select.select(["home", "collection", "settings"].find(settings["start_page"]))
+	start_select.custom_minimum_size = Vector2(180, 42)
+	start_select.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	v.add_child(start_select)
+	save_button = _button("Save settings  →", true)
+	save_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	save_button.disabled = not settings_writable
+	save_button.pressed.connect(_save_settings)
+	v.add_child(save_button)
+	save_message = _label("Settings are only changed when you save.", 12, MUTED)
+	v.add_child(save_message)
+	return page
+
+func _navigate(id: String) -> void:
+	if not pages.has(id):
+		return
+	current_page = id
+	for key in pages:
+		pages[key].visible = key == id
+		nav[key].modulate = Color.WHITE if key == id else Color("9cafbc")
+	var titles := {"home": ["YOUR WORKSPACE  /  01", "Overview"], "collection": ["YOUR WORKSPACE  /  02", "Collection"], "settings": ["YOUR WORKSPACE  /  03", "Settings"]}
+	page_index.text = titles[id][0]
+	page_title.text = titles[id][1]
+
+func _apply_scale() -> void:
+	for node in text_nodes:
+		if is_instance_valid(node):
+			node.add_theme_font_size_override("font_size", roundi(int(node.get_meta("base_font_size")) * int(settings["text_scale"]) / 100.0))
+
+func _save_settings() -> void:
+	var updated := {"text_scale": scale_select.get_selected_id(), "start_page": ["home", "collection", "settings"][start_select.selected]}
+	var err: Error = store.save_settings(updated)
+	if err != OK:
+		logger.event("SETTINGS_ERROR")
+		save_message.text = "Could not save settings. Check the user-data folder and try again. Previous snapshots were retained."
+		save_message.add_theme_color_override("font_color", Color("ffcc7a"))
+		return
+	settings = updated
+	_apply_scale()
+	var logged: bool = logger.event("SETTINGS_SAVED")
+	save_message.text = "Saved locally. Your startup page will apply next time." if logged else "Settings saved, but the local log could not be written. Check user-data permissions."
+	save_message.add_theme_color_override("font_color", GREEN if logged else Color("ffcc7a"))

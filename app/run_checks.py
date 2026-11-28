@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Run reproducible M1 headless checks with isolated, disposable user data."""
+import hashlib
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+
+PROJECT = pathlib.Path(__file__).resolve().parent
+
+
+def isolated_env(data):
+    env = os.environ.copy()
+    env.update(XDG_DATA_HOME=str(data), XDG_CONFIG_HOME=str(data), XDG_CACHE_HOME=str(data),
+               HOME=str(data), APPDATA=str(data), LOCALAPPDATA=str(data), BEAN_LYF_TEST_ROOT=str(data))
+    return env
+
+
+def run(command, env):
+    print('$', ' '.join(command), flush=True)
+    try:
+        result = subprocess.run(command, env=env, check=False, timeout=90, capture_output=True, text=True)
+    except subprocess.TimeoutExpired:
+        print('ERROR: check timed out after 90 seconds', file=sys.stderr, flush=True)
+        return 1
+    except OSError as exc:
+        print('ERROR: could not start Godot:', exc, file=sys.stderr, flush=True)
+        return 1
+    print(result.stdout, end='', flush=True)
+    print(result.stderr, end='', file=sys.stderr, flush=True)
+    errors = [line for line in (result.stdout + '\n' + result.stderr).splitlines()
+              if line.startswith('ERROR:') or line.startswith('SCRIPT ERROR:')]
+    if 'res://tests/foundation_checks.gd' in command:
+        # The directory-failure test intentionally triggers this exact engine diagnostic twice.
+        errors = [line for line in errors if not (line.startswith('ERROR: Could not create directory:') and 'not_a_directory/child' in line.replace('\\', '/'))]
+    print('EXIT', result.returncode, flush=True)
+    if errors:
+        print('CHECK FAILED: unexpected engine error output', file=sys.stderr, flush=True)
+        return 1
+    return result.returncode
+
+
+def main():
+    if len(sys.argv) != 2:
+        print('Usage: python3 app/run_checks.py /path/to/godot', file=sys.stderr)
+        return 2
+    if not (sys.platform.startswith('linux') or sys.platform == 'win32'):
+        print('Test user-data isolation has only been configured for Linux and Windows; refusing to run.', file=sys.stderr)
+        return 2
+    godot = str(pathlib.Path(sys.argv[1]).resolve())
+    with tempfile.TemporaryDirectory(prefix='bean-lyf-m1-tests-') as temporary:
+        root = pathlib.Path(temporary)
+        live = root / 'live'
+        restored = root / 'restored'
+        live.mkdir()
+        restored.mkdir()
+        env = isolated_env(live)
+        base = [godot, '--headless', '--path', str(PROJECT)]
+        checks = [
+            [godot, '--version'],
+            base + ['--editor', '--quit'],
+            *[base + ['--check-only', '--script', script] for script in (
+                'res://scripts/main.gd', 'res://scripts/orbit_art.gd',
+                'res://scripts/session_log.gd', 'res://scripts/settings_store.gd',
+                'res://tests/foundation_checks.gd', 'res://tests/restart_check.gd',
+            )],
+            base + ['--script', 'res://tests/foundation_checks.gd'],
+            base + ['--script', 'res://tests/restart_check.gd', '--', 'write'],
+            base + ['--script', 'res://tests/restart_check.gd', '--', 'read'],
+            base + ['--quit-after', '10'],
+        ]
+        import_failed = False
+        for command in checks:
+            result = run(command, env)
+            if result and '--editor' in command:
+                # Continue the independent tests but do not report a clean import.
+                import_failed = True
+            elif result:
+                return result
+        # Backup/restore exercise is limited to the disposable settings test data.
+        source = live / 'BEAN LYF' / 'restart_test'
+        target = restored / 'BEAN LYF' / 'restart_test'
+        if not source.is_dir():
+            print('ERROR: isolated settings source missing', file=sys.stderr)
+            return 1
+        shutil.copytree(source, target)
+        source_files = sorted(p.relative_to(source) for p in source.rglob('*') if p.is_file())
+        target_files = sorted(p.relative_to(target) for p in target.rglob('*') if p.is_file())
+        if not source_files or source_files != target_files or any(
+            hashlib.sha256((source / p).read_bytes()).digest() != hashlib.sha256((target / p).read_bytes()).digest()
+            for p in source_files
+        ):
+            print('ERROR: backup file inventory or SHA-256 mismatch', file=sys.stderr)
+            return 1
+        print('BACKUP/RESTORE: settings copy SHA-256 matched', len(source_files), 'file(s)', flush=True)
+        restored_result = run(base + ['--script', 'res://tests/restart_check.gd', '--', 'read'], isolated_env(restored))
+        return restored_result or (1 if import_failed else 0)
+
+
+if __name__ == '__main__':
+    sys.exit(main())
