@@ -1,0 +1,50 @@
+$ python3 --version
+Python 3.11.2
+$ python3 -m unittest discover -s tests -v
+test_cli_success_and_failure (test_summarize_frames.FrameSummaryTests.test_cli_success_and_failure) ... ok
+test_constant_frames (test_summarize_frames.FrameSummaryTests.test_constant_frames) ... ok
+test_extra_columns_and_bom_supported (test_summarize_frames.FrameSummaryTests.test_extra_columns_and_bom_supported) ... ok
+test_invalid_inputs_rejected (test_summarize_frames.FrameSummaryTests.test_invalid_inputs_rejected) ... ok
+test_partial_percent_rounds_up_and_single_frame (test_summarize_frames.FrameSummaryTests.test_partial_percent_rounds_up_and_single_frame) ... ok
+test_slowest_one_percent_is_mean_of_frame_times_not_fps (test_summarize_frames.FrameSummaryTests.test_slowest_one_percent_is_mean_of_frame_times_not_fps) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.074s
+
+OK
+$ custom Godot --version
+4.7.2.stable.custom_build.ed1daf0bf
+$ custom Godot --headless --path feasibility/godot --fixed-fps 60 --script res://tests/verify.gd
+Godot Engine v4.7.2.stable.custom_build.ed1daf0bf (2026-08-17 01:18:38 UTC) - https://godotengine.org
+
+PASS load both scenes
+PASS 2D has 16 static bodies and 3 actors
+PASS moving animation selected
+PASS move animation drives visual scale
+PASS idle transition
+PASS idle animation remains active
+PASS movement transition
+PASS actor bounces at left wall
+PASS actor remains inside left wall in test
+PASS 3D contains three moving meshes
+PASS 3D fixed-step update advances
+PASS 3D actor position changes
+RESULT 12 passed, 0 failed
+$ custom Godot --headless --path feasibility/godot --check-only --script res://scripts/actor_2d.gd
+Godot Engine v4.7.2.stable.custom_build.ed1daf0bf (2026-08-17 01:18:38 UTC) - https://godotengine.org
+
+$ custom Godot --headless --path feasibility/godot --check-only --script res://scripts/benchmark_2d.gd
+Godot Engine v4.7.2.stable.custom_build.ed1daf0bf (2026-08-17 01:18:38 UTC) - https://godotengine.org
+
+$ custom Godot --headless --path feasibility/godot --check-only --script res://scripts/benchmark_3d.gd
+Godot Engine v4.7.2.stable.custom_build.ed1daf0bf (2026-08-17 01:18:38 UTC) - https://godotengine.org
+
+$ custom Godot --headless --path feasibility/godot --check-only --script res://tests/verify.gd
+Godot Engine v4.7.2.stable.custom_build.ed1daf0bf (2026-08-17 01:18:38 UTC) - https://godotengine.org
+
+$ custom Godot --headless --path feasibility/godot --fixed-fps 60 --quit-after 120 res://scenes/benchmark_2d.tscn
+Godot Engine v4.7.2.stable.custom_build.ed1daf0bf (2026-08-17 01:18:38 UTC) - https://godotengine.org
+
+$ custom Godot --headless --path feasibility/godot --fixed-fps 60 --quit-after 120 res://scenes/benchmark_3d.tscn
+Godot Engine v4.7.2.stable.custom_build.ed1daf0bf (2026-08-17 01:18:38 UTC) - https://godotengine.org
+

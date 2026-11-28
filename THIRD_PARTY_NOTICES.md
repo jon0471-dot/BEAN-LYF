@@ -1,0 +1,3 @@
+# Third-party notices
+
+No Godot binary, addon, model or asset is bundled by these changes. Godot is a candidate only, not an installed or redistributed dependency. For a later distribution, include the exact version's Godot copyright and MIT license and audit all bundled third-party components: [Godot license and guidance](https://godotengine.org/license/) and [version-specific source notices](https://github.com/godotengine/godot/blob/4.7.2-stable/COPYRIGHT.txt). Independently audit and include notices for any chosen extension and SQLite, godot-cpp, models, weights, fonts and assets. Candidate licenses are listed in [the evaluation](TECH_STACK_AND_LICENSES.md); listing is not approval to redistribute.

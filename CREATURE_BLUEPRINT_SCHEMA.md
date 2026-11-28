@@ -1,0 +1,3 @@
+# Creature blueprint — requirements, no schema frozen
+
+An eventual versioned, validated blueprint should cover stable UUID, creator-defined name/description/purpose, extensible visual components, motion, personality, goals, capabilities, memory/learning policy, autonomy, permissions and habitat needs. No fixed species or humanoid skeleton is required. Description-assisted generation must disclose unsupported fields, be editable and preserve manual edits unless explicitly replaced. Manual creation works without a model. `.lyfpack` import is untrusted: specify size, path, type, checksum and schema validation, and never execute package content. No implementation or compatibility guarantee exists yet; see M0.1 §§7 and 15.

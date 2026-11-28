@@ -1,0 +1,3 @@
+# Database design — proposal only
+
+SQLite is the intended authoritative store, with binding and schema not selected or implemented. [M0.1 §15](docs/source/BEAN_LYF_M0.1_Final_Development_Specification.md) lists proposed tables. Persist stable creature/world UUIDs, ownership and lifecycle constraints; enable and verify foreign keys per connection, use transactions for multi-record operations, bound parameters for values, versioned migrations and a verified backup before destructive changes. Memory queries must scope by owner, not just rely on UI filtering. Separate application binaries from user data. Test interruption, recovery, restore and upgrades before adopting. JSON is a portable format, not a silent replacement for relational storage.

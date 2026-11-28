@@ -1,0 +1,13 @@
+# M0.2 stack evaluation (2026-11-28)
+
+No dependency is frozen or bundled. The evidence supports continued evaluation, not a Windows compatibility or production-readiness claim.
+
+| Candidate | Findings | Remaining gate |
+|---|---|---|
+| Godot 4.7.2 stable, standard, GDScript | [Official archive](https://godotengine.org/download/archive/) identifies 4.7.2 as stable and 4.8 as RC; [policy](https://docs.godotengine.org/en/stable/about/release_policy.html) lists 4.7 supported. [Release](https://github.com/godotengine/godot/releases/tag/4.7.2-stable) has Windows x64 and matching export templates. [MIT](https://godotengine.org/license/), including copyright notice; engine also includes third-party components. | Binary could not be downloaded here; matching templates, executable, graphics, Windows export/launch and offline behaviour untested. Re-audit bundled components and notices for the exact distribution. |
+| Compatibility renderer | Preferred for 2D and lightweight 3D candidate. | Must run real representative GPU/driver tests; 3D is separate and later in product. |
+| [godot-sqlite v4.9](https://github.com/2shady4u/godot-sqlite/releases/tag/v4.9), commit `9cbdb225823ee111342ce32fe451e066eb92cc6e` | Upstream release states Godot 4.7.1, SQLite 3.51.0, Windows support; source available, project reports MIT. Upstream was pushed 2026-09-19, so there is recent upstream activity; this is not a guarantee of support. The wrapper's README says foreign keys default to false. | Verify exact 4.7.2 compatibility, Windows x64 packaging, source/binary provenance, complete licenses including SQLite and godot-cpp, offline behavior, transactions, bound queries, foreign keys, backup, crash recovery, performance, and maintenance before selection. |
+| Direct SQLite native integration | SQLite remains the intended store if the wrapper fails. | Requires a separately reviewed native binding, build/packaging/security review and comparative tests; no flat-file substitution. |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp) | MIT-licensed upstream project and potential embedded/stdio candidate, not selected or installed. | Validate actual private-pipe/embedded integration, cancellation, Windows builds, CPU performance and per-model licenses; no server by default. Model weights are separate dependencies. |
+
+[Windows export documentation](https://docs.godotengine.org/en/stable/tutorials/export/exporting_for_windows.html) describes x86_64 export and template-based packaging. It does not prove an export works on this branch or on target hardware. Code signing is a later distribution requirement. No addon, model, font, icon, or asset is adopted here.
