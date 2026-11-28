@@ -1,6 +1,19 @@
 extends SceneTree
 
 const Store = preload("res://scripts/settings_store.gd")
+const SessionLogScript = preload("res://scripts/session_log.gd")
+class UnreadableStore extends Store:
+	func _open_directory() -> DirAccess:
+		return null
+
+class UnavailableLog extends SessionLogScript:
+	func start() -> bool:
+		return false
+
+class UnwritableStore extends Store:
+	func save_settings(_values: Dictionary, _expected_revision: int) -> Error:
+		return ERR_FILE_CANT_WRITE
+
 var passed := 0
 var failed := 0
 
@@ -59,6 +72,11 @@ func _run() -> void:
 	var blocked_store = Store.new(blocker_path.path_join("child"))
 	check(not blocked_store.load_settings()["writable"] and blocked_store.save_settings(Store.DEFAULTS, 0) == ERR_UNAVAILABLE, "unavailable settings directory disables saving")
 	check(FileAccess.get_file_as_string(blocker_path) == "untouched", "failed write preserves existing file")
+	var unreadable = UnreadableStore.new(path)
+	var unreadable_result: Dictionary = unreadable.load_settings()
+	check(not unreadable_result["writable"] and unreadable_result["warning"].contains("cannot be read"), "unreadable snapshot directory disables saving instead of reporting empty defaults")
+	check(unreadable.save_settings(Store.DEFAULTS, 0) == ERR_UNAVAILABLE, "unreadable snapshot directory cannot be overwritten")
+	check(FileAccess.file_exists(path.path_join("settings_%020d.cfg" % 1)), "unreadable directory failure preserves earlier snapshot")
 
 	var scene = load("res://scenes/main.tscn").instantiate()
 	root.add_child(scene)
@@ -92,6 +110,25 @@ func _run() -> void:
 	scene.start_select.select(1)
 	scene.save_button.pressed.emit()
 	check(scene.settings_revision == 3 and scene.settings["text_scale"] == 110, "reloaded UI can save a new snapshot")
+	var all_settings_ok := true
+	for scale_index in range(3):
+		for page_index in range(3):
+			scene.scale_select.select(scale_index)
+			scene.start_select.select(page_index)
+			scene.save_button.pressed.emit()
+			var expected := {"text_scale": [100, 110, 125][scale_index], "start_page": ["home", "collection", "settings"][page_index]}
+			all_settings_ok = all_settings_ok and scene.store.load_settings()["values"] == expected and scene.page_title.get_theme_font_size("font_size") == roundi(25 * expected["text_scale"] / 100.0)
+	check(all_settings_ok, "all nine settings combinations persist and apply their text scale")
+	scene.scale_select.select(1)
+	scene.start_select.select(1)
+	scene.save_button.pressed.emit()
+	scene.nav["home"].pressed.emit()
+	check(scene.current_page == "home" and scene.pages["home"].visible, "overview navigation returns to the home page")
+	var actual_store = scene.store
+	scene.store = UnreadableStore.new(path)
+	scene.nav["data"].pressed.emit()
+	check(scene.data_status.text.contains("Snapshot count unavailable") and scene.data_status.text.contains("saving disabled"), "local-data page reports unreadable settings without claiming an empty directory")
+	scene.store = actual_store
 	scene.queue_free()
 	await process_frame
 	var second = load("res://scenes/main.tscn").instantiate()
@@ -108,5 +145,27 @@ func _run() -> void:
 		if contents.contains("START") and contents.contains("SETTINGS_SAVED") and contents.contains("SHUTDOWN"):
 			found_session = true
 	check(found_session, "session log records fixed startup, save and shutdown events")
+	var degraded = load("res://scenes/main.tscn").instantiate()
+	degraded.logger = UnavailableLog.new()
+	root.add_child(degraded)
+	await process_frame
+	check(degraded.start_warning.contains("Local log unavailable"), "startup displays a simulated local log failure")
+	degraded.nav["settings"].pressed.emit()
+	degraded.save_button.pressed.emit()
+	check(degraded.save_message.text.contains("Settings saved, but the local log could not be written"), "save reports a simulated logging failure without denying saved settings")
+	var prior_values: Dictionary = degraded.settings.duplicate()
+	degraded.store = UnwritableStore.new()
+	degraded.scale_select.select(2)
+	degraded.save_button.pressed.emit()
+	check(degraded.settings == prior_values and degraded.save_message.text.contains("Could not save settings"), "simulated save failure preserves active settings and displays an error")
+	degraded.queue_free()
+	await process_frame
+	var future_scene = load("res://scenes/main.tscn").instantiate()
+	future_scene.store = Store.new(path)
+	root.add_child(future_scene)
+	await process_frame
+	check(future_scene.save_button.disabled and future_scene.start_warning.contains("newer version"), "future-schema settings disable the UI save control with a warning")
+	future_scene.queue_free()
+	await process_frame
 	print("RESULT ", passed, " passed, ", failed, " failed")
 	quit(1 if failed else 0)

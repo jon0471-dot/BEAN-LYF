@@ -306,7 +306,9 @@ func _refresh_data() -> void:
 	var log_text := "%d local log file(s)" % log_dir.get_files().size() if log_dir != null else "Log directory unavailable"
 	var loaded: Dictionary = store.load_settings()
 	var state := "Settings loaded (write access not tested)" if loaded["writable"] else "Settings saving disabled"
-	data_status.text = "%s  ·  %d settings snapshot(s)\n%s" % [state, store._files().size(), log_text]
+	var files = store._files()
+	var snapshot_text := "%d settings snapshot(s)" % files.size() if files != null else "Snapshot count unavailable"
+	data_status.text = "%s  ·  %s\n%s" % [state, snapshot_text, log_text]
 	if not loaded["warning"].is_empty():
 		data_status.text += "\n" + loaded["warning"]
 

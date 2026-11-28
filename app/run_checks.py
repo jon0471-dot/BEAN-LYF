@@ -32,9 +32,17 @@ def run(command, env):
     print(result.stderr, end='', file=sys.stderr, flush=True)
     errors = [line for line in (result.stdout + '\n' + result.stderr).splitlines()
               if line.startswith('ERROR:') or line.startswith('SCRIPT ERROR:')]
-    if 'res://tests/foundation_checks.gd' in command:
-        # The directory-failure test intentionally triggers this exact engine diagnostic twice.
-        errors = [line for line in errors if not (line.startswith('ERROR: Could not create directory:') and 'not_a_directory/child' in line.replace('\\', '/'))]
+    if 'res://tests/foundation_checks.gd' in command and '--check-only' not in command:
+        # The deliberate blocked-directory case triggers this exact diagnostic
+        # twice. Keep all output visible and fail on extra/missing diagnostics.
+        expected = [line for line in errors if line.startswith('ERROR: Could not create directory:')
+                    and "not_a_directory/child'." in line.replace('\\', '/')]
+        if len(expected) != 2:
+            print('CHECK FAILED: expected exactly two blocked-directory diagnostics, observed',
+                  len(expected), file=sys.stderr, flush=True)
+            return 1
+        errors = [line for line in errors if line not in expected]
+        print('EXPECTED DIAGNOSTICS: two blocked-directory errors (shown above)', flush=True)
     print('EXIT', result.returncode, flush=True)
     if errors:
         print('CHECK FAILED: unexpected engine error output', file=sys.stderr, flush=True)
@@ -116,6 +124,24 @@ def main():
                 import_failed = True
             elif result:
                 return result
+        if sys.platform.startswith('linux') and os.geteuid() != 0:
+            # Exercise actual POSIX permissions on disposable data. Restore
+            # directory permissions even when the check fails or times out.
+            permission_dir = live / 'BEAN LYF' / 'restart_test'
+            before = {p.name: hashlib.sha256(p.read_bytes()).digest() for p in permission_dir.iterdir() if p.is_file()}
+            original_mode = permission_dir.stat().st_mode & 0o777
+            try:
+                permission_dir.chmod(0)
+                permission_result = run(base + ['--script', 'res://tests/restart_check.gd', '--', 'unreadable'], env)
+            finally:
+                permission_dir.chmod(original_mode)
+            after = {p.name: hashlib.sha256(p.read_bytes()).digest() for p in permission_dir.iterdir() if p.is_file()}
+            if permission_result or before != after or not before:
+                print('ERROR: unreadable-directory check or snapshot preservation failed', file=sys.stderr)
+                return 1
+            print('PERMISSIONS: unreadable directory blocked saving; snapshot hashes preserved', flush=True)
+        else:
+            print('PERMISSIONS: actual chmod check skipped (requires unprivileged Linux)', flush=True)
         if concurrent_saves(base, env):
             return 1
         # Backup/restore exercise is limited to the disposable settings test data.

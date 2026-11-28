@@ -1,0 +1,159 @@
+Sanitized full runner output; runner exit status: 0.
+Custom graphics-disabled source build; NOT an official release binary.
+Paths and terminal escapes sanitized; warnings and errors retained.
+
+$ <custom-font-enabled-godot> --version
+4.7.2.stable.custom_build.ed1daf0bf
+EXIT 0
+$ <custom-font-enabled-godot> --headless --path <checkout>/app --editor --quit
+Godot Engine v4.7.2.stable.custom_build.ed1daf0bf (2026-08-17 01:18:38 UTC) - https://godotengine.org
+
+[   0% ] first_scan_filesystem | Started Project initialization (5 steps)
+[   0% ] first_scan_filesystem | Scanning file structure...
+[  16% ] first_scan_filesystem | Loading global class names...
+[  33% ] first_scan_filesystem | Verifying GDExtensions...
+[  50% ] first_scan_filesystem | Creating autoload scripts...
+[  66% ] first_scan_filesystem | Initializing plugins...
+[  83% ] first_scan_filesystem | Starting file scan...
+[ DONE ] first_scan_filesystem
+
+[   0% ] loading_editor_layout | Started Loading editor (5 steps)
+[   0% ] loading_editor_layout | Loading editor layout...
+[  16% ] loading_editor_layout | Loading docks...
+[ DONE ] loading_editor_layout
+
+WARNING: Trying to access a non-existing editor theme color '<null>_color' in 'Editor'.
+     at: get_color (editor/themes/editor_theme.cpp:46)
+WARNING: Trying to access a non-existing editor theme color '<null>_color' in 'Editor'.
+     at: get_color (editor/themes/editor_theme.cpp:46)
+EXIT 0
+$ <custom-font-enabled-godot> --headless --path <checkout>/app --check-only --script res://scripts/main.gd
+Godot Engine v4.7.2.stable.custom_build.ed1daf0bf (2026-08-17 01:18:38 UTC) - https://godotengine.org
+
+EXIT 0
+$ <custom-font-enabled-godot> --headless --path <checkout>/app --check-only --script res://scripts/orbit_art.gd
+Godot Engine v4.7.2.stable.custom_build.ed1daf0bf (2026-08-17 01:18:38 UTC) - https://godotengine.org
+
+EXIT 0
+$ <custom-font-enabled-godot> --headless --path <checkout>/app --check-only --script res://scripts/session_log.gd
+Godot Engine v4.7.2.stable.custom_build.ed1daf0bf (2026-08-17 01:18:38 UTC) - https://godotengine.org
+
+EXIT 0
+$ <custom-font-enabled-godot> --headless --path <checkout>/app --check-only --script res://scripts/settings_store.gd
+Godot Engine v4.7.2.stable.custom_build.ed1daf0bf (2026-08-17 01:18:38 UTC) - https://godotengine.org
+
+EXIT 0
+$ <custom-font-enabled-godot> --headless --path <checkout>/app --check-only --script res://tests/foundation_checks.gd
+Godot Engine v4.7.2.stable.custom_build.ed1daf0bf (2026-08-17 01:18:38 UTC) - https://godotengine.org
+
+EXIT 0
+$ <custom-font-enabled-godot> --headless --path <checkout>/app --check-only --script res://tests/restart_check.gd
+Godot Engine v4.7.2.stable.custom_build.ed1daf0bf (2026-08-17 01:18:38 UTC) - https://godotengine.org
+
+EXIT 0
+$ <custom-font-enabled-godot> --headless --path <checkout>/app --check-only --script res://tests/concurrent_save.gd
+Godot Engine v4.7.2.stable.custom_build.ed1daf0bf (2026-08-17 01:18:38 UTC) - https://godotengine.org
+
+EXIT 0
+$ <custom-font-enabled-godot> --headless --path <checkout>/app --script res://tests/foundation_checks.gd
+Godot Engine v4.7.2.stable.custom_build.ed1daf0bf (2026-08-17 01:18:38 UTC) - https://godotengine.org
+
+PASS fresh settings default safely
+PASS invalid text scale is rejected
+PASS invalid start page is rejected
+PASS valid settings snapshot saves
+PASS new store instance reads saved values
+PASS damaged latest snapshot falls back without overwriting
+PASS damaged snapshot remains intact
+PASS save after recovery creates a new snapshot
+PASS recovery save preserves earlier snapshots
+PASS stale revision cannot overwrite newer settings
+PASS stale save preserves latest values
+PASS test acquires writer lock
+PASS another writer or interrupted lock blocks saving
+PASS store does not remove another writer lock
+PASS test releases its own lock
+PASS future schema blocks writes
+PASS unavailable settings directory disables saving
+PASS failed write preserves existing file
+PASS unreadable snapshot directory disables saving instead of reporting empty defaults
+PASS unreadable snapshot directory cannot be overwritten
+PASS unreadable directory failure preserves earlier snapshot
+PASS native shell starts on overview by default
+PASS collection navigation switches the visible page
+PASS settings navigation switches the visible page
+PASS unknown navigation target is ignored
+PASS settings UI saves selected values
+PASS settings UI saved a readable snapshot
+PASS local data navigation shows actual snapshot count
+PASS refresh reads actual local log status
+PASS another instance saves newer settings
+PASS UI reports stale settings without discarding edits
+PASS stale UI save does not overwrite newer settings
+PASS explicit reload refreshes settings and revision
+PASS reloaded UI can save a new snapshot
+PASS all nine settings combinations persist and apply their text scale
+PASS overview navigation returns to the home page
+PASS local-data page reports unreadable settings without claiming an empty directory
+PASS new shell instance restores settings and startup navigation
+PASS session log records fixed startup, save and shutdown events
+PASS startup displays a simulated local log failure
+PASS save reports a simulated logging failure without denying saved settings
+PASS simulated save failure preserves active settings and displays an error
+PASS future-schema settings disable the UI save control with a warning
+RESULT 43 passed, 0 failed
+ERROR: Could not create directory: '<isolated-test-root>/live/BEAN LYF/test_snapshot_1795867372_e8cc4e96/not_a_directory/child'.
+   at: make_dir_recursive (core/io/dir_access.cpp:179)
+   GDScript backtrace (most recent call first):
+       [0] _ensure_directory (res://scripts/settings_store.gd:15)
+       [1] load_settings (res://scripts/settings_store.gd:37)
+       [2] _run (res://tests/foundation_checks.gd:73)
+ERROR: Could not create directory: '<isolated-test-root>/live/BEAN LYF/test_snapshot_1795867372_e8cc4e96/not_a_directory/child'.
+   at: make_dir_recursive (core/io/dir_access.cpp:179)
+   GDScript backtrace (most recent call first):
+       [0] _ensure_directory (res://scripts/settings_store.gd:15)
+       [1] save_settings (res://scripts/settings_store.gd:74)
+       [2] _run (res://tests/foundation_checks.gd:73)
+EXPECTED DIAGNOSTICS: two blocked-directory errors (shown above)
+EXIT 0
+$ <custom-font-enabled-godot> --headless --path <checkout>/app --script res://tests/restart_check.gd -- write
+Godot Engine v4.7.2.stable.custom_build.ed1daf0bf (2026-08-17 01:18:38 UTC) - https://godotengine.org
+
+RESTART_WRITE 0
+EXIT 0
+$ <custom-font-enabled-godot> --headless --path <checkout>/app --script res://tests/restart_check.gd -- stale
+Godot Engine v4.7.2.stable.custom_build.ed1daf0bf (2026-08-17 01:18:38 UTC) - https://godotengine.org
+
+RESTART_STALE PASS
+EXIT 0
+$ <custom-font-enabled-godot> --headless --path <checkout>/app --script res://tests/restart_check.gd -- read
+Godot Engine v4.7.2.stable.custom_build.ed1daf0bf (2026-08-17 01:18:38 UTC) - https://godotengine.org
+
+RESTART_READ PASS
+EXIT 0
+$ <custom-font-enabled-godot> --headless --path <checkout>/app --quit-after 10
+Godot Engine v4.7.2.stable.custom_build.ed1daf0bf (2026-08-17 01:18:38 UTC) - https://godotengine.org
+
+EXIT 0
+$ <custom-font-enabled-godot> --headless --path <checkout>/app --script res://tests/restart_check.gd -- unreadable
+Godot Engine v4.7.2.stable.custom_build.ed1daf0bf (2026-08-17 01:18:38 UTC) - https://godotengine.org
+
+RESTART_UNREADABLE PASS writable=false error=20 warning=Settings folder cannot be read. Existing snapshots were preserved; saving is disabled.
+EXIT 0
+PERMISSIONS: unreadable directory blocked saving; snapshot hashes preserved
+CONCURRENT 1 one saved, one rejected, snapshot verified
+CONCURRENT 2 one saved, one rejected, snapshot verified
+CONCURRENT 3 one saved, one rejected, snapshot verified
+CONCURRENT 4 one saved, one rejected, snapshot verified
+CONCURRENT 5 one saved, one rejected, snapshot verified
+CONCURRENT 6 one saved, one rejected, snapshot verified
+CONCURRENT 7 one saved, one rejected, snapshot verified
+CONCURRENT 8 one saved, one rejected, snapshot verified
+CONCURRENT 9 one saved, one rejected, snapshot verified
+CONCURRENT 10 one saved, one rejected, snapshot verified
+BACKUP/RESTORE: settings copy SHA-256 matched 1 file(s)
+$ <custom-font-enabled-godot> --headless --path <checkout>/app --script res://tests/restart_check.gd -- read
+Godot Engine v4.7.2.stable.custom_build.ed1daf0bf (2026-08-17 01:18:38 UTC) - https://godotengine.org
+
+RESTART_READ PASS
+EXIT 0

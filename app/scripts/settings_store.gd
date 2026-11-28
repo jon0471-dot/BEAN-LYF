@@ -14,10 +14,13 @@ func _init(path: String = "user://settings") -> void:
 func _ensure_directory() -> Error:
 	return DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(directory))
 
-func _files() -> PackedStringArray:
-	var dir := DirAccess.open(directory)
+func _open_directory() -> DirAccess:
+	return DirAccess.open(directory)
+
+func _files():
+	var dir := _open_directory()
 	if dir == null:
-		return PackedStringArray()
+		return null
 	var result := PackedStringArray()
 	for file in dir.get_files():
 		if file.begins_with("settings_") and file.ends_with(".cfg") and file.length() == 33:
@@ -34,7 +37,9 @@ func load_settings() -> Dictionary:
 	var err := _ensure_directory()
 	if err != OK:
 		return {"values": DEFAULTS.duplicate(), "warning": "Settings folder is unavailable. Changes cannot be saved.", "writable": false, "revision": 0}
-	var files := _files()
+	var files = _files()
+	if files == null:
+		return {"values": DEFAULTS.duplicate(), "warning": "Settings folder cannot be read. Existing snapshots were preserved; saving is disabled.", "writable": false, "revision": 0}
 	var revision := int(files[files.size() - 1].substr(9, 20)) if not files.is_empty() else 0
 	files.reverse()
 	var damaged := false
