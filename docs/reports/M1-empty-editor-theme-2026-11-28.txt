@@ -1,0 +1,26 @@
+Empty-project editor probe on Debian 12, custom graphics-disabled font-enabled Godot, exit 0.
+Binary SHA-256 9bfd979551f8d7e17de67f8abece610ace2edb201820389579190bc60b5539eb.
+Disposable project contained config_version=5, application name Empty diagnostic, and gl_compatibility rendering setting; no BEAN LYF files.
+Command: <custom-godot> --headless --path <empty-project> --editor --quit
+HOME, XDG_DATA_HOME, XDG_CONFIG_HOME, XDG_CACHE_HOME used a fresh disposable directory.
+ANSI escapes removed; all errors and warnings retained.
+
+Godot Engine v4.7.2.stable.custom_build.ed1daf0bf (2026-08-17 01:18:38 UTC) - https://godotengine.org
+
+WARNING: Trying to access a non-existing editor theme color '<null>_color' in 'Editor'.
+     at: get_color (editor/themes/editor_theme.cpp:46)
+WARNING: Trying to access a non-existing editor theme color '<null>_color' in 'Editor'.
+     at: get_color (editor/themes/editor_theme.cpp:46)
+[   0% ] first_scan_filesystem | Started Project initialization (5 steps)
+[   0% ] first_scan_filesystem | Scanning file structure...
+[  16% ] first_scan_filesystem | Loading global class names...
+[  33% ] first_scan_filesystem | Verifying GDExtensions...
+[  50% ] first_scan_filesystem | Creating autoload scripts...
+[  66% ] first_scan_filesystem | Initializing plugins...
+[  83% ] first_scan_filesystem | Starting file scan...
+[ DONE ] first_scan_filesystem
+
+[   0% ] loading_editor_layout | Started Loading editor (5 steps)
+[   0% ] loading_editor_layout | Loading editor layout...
+[  16% ] loading_editor_layout | Loading docks...
+[ DONE ] loading_editor_layout

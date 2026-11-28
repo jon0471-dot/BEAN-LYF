@@ -14,10 +14,13 @@ func _init(path: String = "user://settings") -> void:
 func _ensure_directory() -> Error:
 	return DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(directory))
 
-func _files() -> PackedStringArray:
-	var dir := DirAccess.open(directory)
+func _open_directory() -> DirAccess:
+	return DirAccess.open(directory)
+
+func _files():
+	var dir := _open_directory()
 	if dir == null:
-		return PackedStringArray()
+		return null
 	var result := PackedStringArray()
 	for file in dir.get_files():
 		if file.begins_with("settings_") and file.ends_with(".cfg") and file.length() == 33:
@@ -34,7 +37,9 @@ func load_settings() -> Dictionary:
 	var err := _ensure_directory()
 	if err != OK:
 		return {"values": DEFAULTS.duplicate(), "warning": "Settings folder is unavailable. Changes cannot be saved.", "writable": false, "revision": 0}
-	var files := _files()
+	var files = _files()
+	if files == null:
+		return {"values": DEFAULTS.duplicate(), "warning": "Settings folder cannot be read. Existing snapshots were preserved; saving is disabled.", "writable": false, "revision": 0}
 	var revision := int(files[files.size() - 1].substr(9, 20)) if not files.is_empty() else 0
 	files.reverse()
 	var damaged := false
@@ -61,6 +66,32 @@ func load_settings() -> Dictionary:
 			continue
 		return {"values": values, "warning": "A newer settings snapshot could not be read; the last valid snapshot was restored." if damaged else "", "writable": true, "revision": revision}
 	return {"values": DEFAULTS.duplicate(), "warning": "Settings could not be read. Defaults are active; existing snapshots were preserved." if damaged else "", "writable": true, "revision": revision}
+
+func recovery_points() -> Array[Dictionary]:
+	# Only offer complete, supported snapshots. Never delete or edit originals.
+	var points: Array[Dictionary] = []
+	if _ensure_directory() != OK:
+		return points
+	var files = _files()
+	if files == null:
+		return points
+	files.reverse()
+	for file in files:
+		var path := directory.path_join(file)
+		var input := FileAccess.open(path, FileAccess.READ)
+		if input == null or input.get_length() > 65536:
+			continue
+		input.close()
+		var config := ConfigFile.new()
+		if config.load(path) != OK:
+			continue
+		var schema = config.get_value("settings", "schema", 0)
+		if typeof(schema) != TYPE_INT or schema != SCHEMA_VERSION:
+			continue
+		var values := {"text_scale": config.get_value("settings", "text_scale", null), "start_page": config.get_value("settings", "start_page", null)}
+		if valid(values):
+			points.append({"file": file, "revision": int(file.substr(9, 20)), "values": values})
+	return points
 
 func save_settings(values: Dictionary, expected_revision: int) -> Error:
 	lock_release_failed = false

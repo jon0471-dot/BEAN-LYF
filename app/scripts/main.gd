@@ -30,6 +30,14 @@ var save_message: Label
 var data_status: Label
 var refresh_data_button: Button
 var reload_button: Button
+var recovery_select: OptionButton
+var recovery_refresh: Button
+var recovery_button: Button
+var recovery_confirm: ConfirmationDialog
+var recovery_message: Label
+var recovery_points: Array[Dictionary] = []
+var recovery_revision := 0
+var pending_recovery: Dictionary = {}
 var page_title: Label
 var page_index: Label
 
@@ -273,6 +281,33 @@ func _settings_page() -> VBoxContainer:
 	v.add_child(reload_button)
 	save_message = _label("Settings are only changed when you save.", 12, MUTED)
 	v.add_child(save_message)
+	var recovery := _card()
+	page.add_child(recovery)
+	var r := _stack(14)
+	recovery.add_child(r)
+	r.add_child(_label("RECOVERY  /  SETTINGS SNAPSHOTS", 11, VIOLET))
+	r.add_child(_label("Restore an earlier saved preference as a new snapshot. Existing snapshots are kept.", 14, WHITE))
+	recovery_select = _option()
+	recovery_select.custom_minimum_size.y = 42
+	r.add_child(recovery_select)
+	var recovery_actions := HBoxContainer.new()
+	recovery_actions.add_theme_constant_override("separation", 10)
+	r.add_child(recovery_actions)
+	recovery_refresh = _button("Refresh snapshots")
+	recovery_refresh.pressed.connect(_refresh_recovery)
+	recovery_actions.add_child(recovery_refresh)
+	recovery_button = _button("Restore selected  →", true)
+	recovery_button.pressed.connect(_confirm_recovery)
+	recovery_actions.add_child(recovery_button)
+	recovery_message = _label("", 12, MUTED)
+	r.add_child(recovery_message)
+	recovery_confirm = ConfirmationDialog.new()
+	recovery_confirm.title = "Restore saved settings?"
+	recovery_confirm.dialog_text = "This discards unsaved settings selections and creates a new snapshot from the selected version. Earlier snapshots are retained."
+	recovery_confirm.ok_button_text = "Restore settings"
+	recovery_confirm.confirmed.connect(_restore_recovery)
+	recovery_confirm.canceled.connect(_cancel_recovery)
+	page.add_child(recovery_confirm)
 	return page
 
 func _data_page() -> VBoxContainer:
@@ -306,7 +341,9 @@ func _refresh_data() -> void:
 	var log_text := "%d local log file(s)" % log_dir.get_files().size() if log_dir != null else "Log directory unavailable"
 	var loaded: Dictionary = store.load_settings()
 	var state := "Settings loaded (write access not tested)" if loaded["writable"] else "Settings saving disabled"
-	data_status.text = "%s  ·  %d settings snapshot(s)\n%s" % [state, store._files().size(), log_text]
+	var files = store._files()
+	var snapshot_text := "%d settings snapshot(s)" % files.size() if files != null else "Snapshot count unavailable"
+	data_status.text = "%s  ·  %s\n%s" % [state, snapshot_text, log_text]
 	if not loaded["warning"].is_empty():
 		data_status.text += "\n" + loaded["warning"]
 
@@ -322,6 +359,80 @@ func _reload_settings() -> void:
 	save_message.text = loaded["warning"] if not loaded["warning"].is_empty() else "Saved settings reloaded. Unsaved edits were discarded."
 	save_message.add_theme_color_override("font_color", Color("ffcc7a") if not loaded["warning"].is_empty() else GREEN)
 
+func _refresh_recovery() -> void:
+	var loaded: Dictionary = store.load_settings()
+	recovery_revision = loaded["revision"]
+	recovery_points.clear()
+	if loaded["writable"]:
+		recovery_points = store.recovery_points()
+	recovery_select.clear()
+	for point in recovery_points:
+		recovery_select.add_item("Snapshot %d  ·  %d%% text  ·  %s" % [point["revision"], point["values"]["text_scale"], point["values"]["start_page"].capitalize()])
+	recovery_select.disabled = recovery_points.is_empty()
+	recovery_button.disabled = recovery_points.is_empty()
+	if not loaded["writable"]:
+		recovery_message.text = loaded["warning"]
+	elif recovery_points.is_empty():
+		recovery_message.text = "No readable settings snapshots are available yet."
+	else:
+		recovery_message.text = "Select a snapshot, then confirm before restoring."
+
+func _confirm_recovery() -> void:
+	var index := recovery_select.selected
+	if index < 0 or index >= recovery_points.size():
+		return
+	pending_recovery = recovery_points[index].duplicate(true)
+	pending_recovery["expected_revision"] = recovery_revision
+	recovery_confirm.dialog_text = "Restore snapshot %d (%d%% text, %s startup)? This discards unsaved selections and creates a new snapshot; all earlier snapshots are retained." % [pending_recovery["revision"], pending_recovery["values"]["text_scale"], pending_recovery["values"]["start_page"].capitalize()]
+	recovery_confirm.popup_centered()
+
+func _cancel_recovery() -> void:
+	pending_recovery = {}
+
+func _restore_recovery() -> void:
+	if pending_recovery.is_empty():
+		return
+	var selected := pending_recovery
+	pending_recovery = {}
+	# An external edit to the selected file must not silently change the
+	# values approved in the confirmation dialog.
+	var still_present := false
+	for point in store.recovery_points():
+		if point["file"] == selected["file"] and point["values"] == selected["values"]:
+			still_present = true
+			break
+	if not still_present:
+		recovery_message.text = "The selected snapshot changed or is unavailable. Refresh and review it again."
+		return
+	var err: Error = store.save_settings(selected["values"], selected["expected_revision"])
+	if err != OK:
+		logger.event("SETTINGS_ERROR")
+		if err == ERR_ALREADY_IN_USE:
+			recovery_message.text = "Settings changed in another instance. Refresh snapshots and review them again."
+		elif err == ERR_BUSY:
+			recovery_message.text = "A settings save is locked. Wait, or see the recovery instructions if interrupted."
+		else:
+			recovery_message.text = "Could not restore settings. Existing snapshots were retained."
+		if store.lock_release_failed:
+			recovery_message.text += " The save lock could not be cleared; see recovery instructions."
+		return
+	settings = selected["values"].duplicate()
+	settings_revision = selected["expected_revision"] + 1
+	settings_writable = true
+	save_button.disabled = false
+	scale_select.select([100, 110, 125].find(settings["text_scale"]))
+	start_select.select(["home", "collection", "settings"].find(settings["start_page"]))
+	_apply_scale()
+	var logged: bool = logger.event("SETTINGS_SAVED")
+	_refresh_recovery()
+	recovery_message.text = "Settings restored as a new snapshot. The startup page applies next time."
+	if not logged:
+		recovery_message.text += " The local log could not be written."
+	if store.lock_release_failed:
+		recovery_message.text += " The save lock could not be cleared; see recovery instructions."
+	save_message.text = "Restored settings are active; previous snapshots were retained."
+	save_message.add_theme_color_override("font_color", GREEN if logged and not store.lock_release_failed else Color("ffcc7a"))
+
 func _navigate(id: String) -> void:
 	if not pages.has(id):
 		return
@@ -331,6 +442,8 @@ func _navigate(id: String) -> void:
 		nav[key].modulate = Color.WHITE if key == id else Color("9cafbc")
 	if id == "data":
 		_refresh_data()
+	elif id == "settings":
+		_refresh_recovery()
 	var titles := {"home": ["YOUR WORKSPACE  /  01", "Overview"], "collection": ["YOUR WORKSPACE  /  02", "Collection"], "settings": ["YOUR WORKSPACE  /  03", "Settings"], "data": ["YOUR WORKSPACE  /  04", "Local data"]}
 	page_index.text = titles[id][0]
 	page_title.text = titles[id][1]

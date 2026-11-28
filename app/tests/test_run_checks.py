@@ -29,9 +29,14 @@ class RunnerTests(unittest.TestCase):
     def test_expected_failure_only_is_excluded(self):
         command = ['godot', '--script', 'res://tests/foundation_checks.gd']
         expected = "ERROR: Could not create directory: 'test/not_a_directory/child'.\n"
-        self.assertEqual(self.invoke(command, error=expected), 0)
-        self.assertEqual(self.invoke(command, error=expected + 'ERROR: other failure\n'), 1)
+        self.assertEqual(self.invoke(command, error=expected * 2), 0)
+        self.assertEqual(self.invoke(command, error=expected), 1)
+        self.assertEqual(self.invoke(command, error=expected * 3), 1)
+        self.assertEqual(self.invoke(command, error=expected * 2 + 'ERROR: other failure\n'), 1)
         self.assertEqual(self.invoke(['godot'], error=expected), 1)
+
+    def test_check_only_does_not_expect_runtime_diagnostics(self):
+        self.assertEqual(self.invoke(['godot', '--check-only', '--script', 'res://tests/foundation_checks.gd']), 0)
 
     def test_nonzero_exit_propagates(self):
         self.assertEqual(self.invoke(['godot'], code=7), 7)
