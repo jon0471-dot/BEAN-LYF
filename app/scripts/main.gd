@@ -3,6 +3,7 @@ extends Control
 const Store = preload("res://scripts/settings_store.gd")
 const SessionLogScript = preload("res://scripts/session_log.gd")
 const Orbit = preload("res://scripts/orbit_art.gd")
+const Forge = preload("res://scripts/forge/forge.gd")
 const BG := Color("080d16")
 const PANEL := Color("101c29")
 const PANEL_ALT := Color("142231")
@@ -147,7 +148,7 @@ func _build_interface() -> void:
 	space.custom_minimum_size.y = 35
 	rail_stack.add_child(space)
 	rail_stack.add_child(_label("WORKSPACE", 10, MUTED))
-	for entry in [["home", "01   Overview"], ["collection", "02   Collection"], ["settings", "03   Settings"], ["data", "04   Local data"]]:
+	for entry in [["home", "01   Overview"], ["collection", "02   Collection"], ["settings", "03   Settings"], ["data", "04   Local data"], ["forge", "05   Creature Forge"]]:
 		var button := _button(entry[1])
 		button.pressed.connect(_navigate.bind(entry[0]))
 		rail_stack.add_child(button)
@@ -184,7 +185,8 @@ func _build_interface() -> void:
 	pages["collection"] = _collection_page()
 	pages["settings"] = _settings_page()
 	pages["data"] = _data_page()
-	for key in ["home", "collection", "settings", "data"]:
+	pages["forge"] = Forge.new()
+	for key in ["home", "collection", "settings", "data", "forge"]:
 		page_host.add_child(pages[key])
 	if not start_warning.is_empty():
 		var warning := _label(start_warning, 12, Color("ffcc7a"))
@@ -221,7 +223,7 @@ func _home_page() -> VBoxContainer:
 	var cards := HBoxContainer.new()
 	cards.add_theme_constant_override("separation", 12)
 	page.add_child(cards)
-	for entry in [["01 / SPACE", "Your collection", "A place for your future lifeforms. Creation arrives in Creature Forge.", CYAN], ["02 / CONTROL", "Your settings", "Choose your starting page and a comfortable text size.", VIOLET], ["03 / DIRECTION", "The Life Engine", "Memory, behaviour and autonomy are planned for later milestones.", GREEN]]:
+	for entry in [["01 / SPACE", "Your collection", "Open Creature Forge to create an editable local draft.", CYAN], ["02 / CONTROL", "Your settings", "Choose your starting page and a comfortable text size.", VIOLET], ["03 / DIRECTION", "The Life Engine", "Memory, behaviour and autonomy are planned for later milestones.", GREEN]]:
 		var card := _card()
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		cards.add_child(card)
@@ -240,8 +242,8 @@ func _collection_page() -> VBoxContainer:
 	card.add_child(v)
 	v.add_child(_label("YOUR LIFE / 02", 11, CYAN))
 	v.add_child(_label("A place for what comes next.", 28, WHITE))
-	v.add_child(_label("Creature creation and saved collections are not implemented yet. Creature Forge is planned for M2; this view does not create or store lifeforms.", 15, MUTED))
-	v.add_child(_label("PLANNED  /  CREATURE FORGE", 11, VIOLET))
+	v.add_child(_label("Creature Forge can create and save provisional blueprint drafts. This collection view does not yet manage entities.", 15, MUTED))
+	v.add_child(_label("EARLY M2  /  CREATURE FORGE", 11, VIOLET))
 	return page
 
 func _settings_page() -> VBoxContainer:
@@ -444,7 +446,7 @@ func _navigate(id: String) -> void:
 		_refresh_data()
 	elif id == "settings":
 		_refresh_recovery()
-	var titles := {"home": ["YOUR WORKSPACE  /  01", "Overview"], "collection": ["YOUR WORKSPACE  /  02", "Collection"], "settings": ["YOUR WORKSPACE  /  03", "Settings"], "data": ["YOUR WORKSPACE  /  04", "Local data"]}
+	var titles := {"home": ["YOUR WORKSPACE  /  01", "Overview"], "collection": ["YOUR WORKSPACE  /  02", "Collection"], "settings": ["YOUR WORKSPACE  /  03", "Settings"], "data": ["YOUR WORKSPACE  /  04", "Local data"], "forge": ["YOUR WORKSPACE  /  05", "Creature Forge"]}
 	page_index.text = titles[id][0]
 	page_title.text = titles[id][1]
 
@@ -452,6 +454,8 @@ func _apply_scale() -> void:
 	for node in text_nodes:
 		if is_instance_valid(node):
 			node.add_theme_font_size_override("font_size", roundi(int(node.get_meta("base_font_size")) * int(settings["text_scale"]) / 100.0))
+	if pages.has("forge"):
+		pages["forge"].set_text_scale(settings["text_scale"])
 
 func _save_settings() -> void:
 	var updated := {"text_scale": scale_select.get_selected_id(), "start_page": ["home", "collection", "settings"][start_select.selected]}

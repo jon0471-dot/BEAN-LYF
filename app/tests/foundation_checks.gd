@@ -84,6 +84,8 @@ func _run() -> void:
 	root.add_child(scene)
 	await process_frame
 	check(scene.current_page == "home", "native shell starts on overview by default")
+	scene.nav["forge"].pressed.emit()
+	check(scene.current_page == "forge" and scene.pages["forge"].visible and not scene.pages["home"].visible, "Creature Forge navigation switches the visible page")
 	scene.nav["collection"].pressed.emit()
 	check(scene.current_page == "collection" and scene.pages["collection"].visible and not scene.pages["home"].visible, "collection navigation switches the visible page")
 	scene.nav["settings"].pressed.emit()
