@@ -4,6 +4,7 @@ const Store = preload("res://scripts/settings_store.gd")
 const SessionLogScript = preload("res://scripts/session_log.gd")
 const Orbit = preload("res://scripts/orbit_art.gd")
 const Forge = preload("res://scripts/forge/forge.gd")
+const BlueprintStore = preload("res://scripts/forge/blueprint_store.gd")
 const BG := Color("080d16")
 const PANEL := Color("101c29")
 const PANEL_ALT := Color("142231")
@@ -41,6 +42,9 @@ var recovery_revision := 0
 var pending_recovery: Dictionary = {}
 var page_title: Label
 var page_index: Label
+var collection_list: ItemList
+var collection_status: Label
+var collection_store = BlueprintStore.new()
 
 func _ready() -> void:
 	var logging_ok: bool = logger.start()
@@ -238,13 +242,58 @@ func _collection_page() -> VBoxContainer:
 	var page := _stack(14)
 	var card := _card()
 	page.add_child(card)
-	var v := _stack(18)
+	var v := _stack(14)
 	card.add_child(v)
 	v.add_child(_label("YOUR LIFE / 02", 11, CYAN))
-	v.add_child(_label("A place for what comes next.", 28, WHITE))
-	v.add_child(_label("Creature Forge can create and save provisional blueprint drafts. This collection view does not yet manage entities.", 15, MUTED))
-	v.add_child(_label("EARLY M2  /  CREATURE FORGE", 11, VIOLET))
+	v.add_child(_label("Your saved creatures.", 28, WHITE))
+	v.add_child(_label("Local blueprint drafts saved from Creature Forge. Select one and open it in the Forge to edit. No Life Engine simulation is running yet.", 15, MUTED))
+	collection_list = ItemList.new()
+	collection_list.custom_minimum_size = Vector2(400, 160)
+	v.add_child(collection_list)
+	collection_status = _label("No saved creatures yet. Open Creature Forge to create one.", 12, MUTED)
+	v.add_child(collection_status)
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 10)
+	v.add_child(actions)
+	var refresh := _button("Refresh list  ↻")
+	refresh.pressed.connect(_refresh_collection)
+	actions.add_child(refresh)
+	var open := _button("Open in Creature Forge  →", true)
+	open.pressed.connect(_open_collection_selection)
+	actions.add_child(open)
+	var forge_button := _button("Go to Creature Forge")
+	forge_button.pressed.connect(_navigate.bind("forge"))
+	actions.add_child(forge_button)
 	return page
+
+func _refresh_collection() -> void:
+	collection_list.clear()
+	var ids: PackedStringArray = collection_store.list_ids()
+	if ids.is_empty():
+		collection_status.text = "No saved creatures yet. Open Creature Forge to create one."
+		return
+	var readable := 0
+	for id in ids:
+		var loaded: Dictionary = collection_store.load_latest(id)
+		if loaded.error.is_empty():
+			readable += 1
+			collection_list.add_item("%s  ·  %d components  ·  rev %d" % [loaded.blueprint.name, loaded.blueprint.components.size(), loaded.revision])
+		else:
+			collection_list.add_item("Unreadable draft  ·  %s" % id.substr(0, 8))
+		collection_list.set_item_metadata(collection_list.item_count - 1, id)
+	collection_status.text = "%d saved creature(s). Select one, then open it in the Forge." % readable
+
+func _open_collection_selection() -> void:
+	var index := collection_list.selected
+	if index < 0:
+		collection_status.text = "Select a creature first."
+		return
+	var id: String = collection_list.get_item_metadata(index)
+	var forge = pages["forge"]
+	if forge.open_draft(id):
+		_navigate("forge")
+	else:
+		collection_status.text = forge.notice.text
 
 func _settings_page() -> VBoxContainer:
 	var page := _stack(14)
@@ -446,6 +495,8 @@ func _navigate(id: String) -> void:
 		_refresh_data()
 	elif id == "settings":
 		_refresh_recovery()
+	elif id == "collection":
+		_refresh_collection()
 	var titles := {"home": ["YOUR WORKSPACE  /  01", "Overview"], "collection": ["YOUR WORKSPACE  /  02", "Collection"], "settings": ["YOUR WORKSPACE  /  03", "Settings"], "data": ["YOUR WORKSPACE  /  04", "Local data"], "forge": ["YOUR WORKSPACE  /  05", "Creature Forge"]}
 	page_index.text = titles[id][0]
 	page_title.text = titles[id][1]

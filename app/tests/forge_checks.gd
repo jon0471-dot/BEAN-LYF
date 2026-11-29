@@ -23,7 +23,7 @@ func _run() -> void:
 	model.properties["role"] = "explorer"
 	check(Blueprint.validate(model).is_empty(), "component and custom property validate")
 	var bad := model.duplicate(true)
-	bad.schema = 2
+	bad.schema = 99
 	check(not Blueprint.validate(bad).is_empty(), "future schema rejected")
 	bad = model.duplicate(true); bad.components.append(bad.components[0].duplicate(true))
 	check(not Blueprint.validate(bad).is_empty(), "duplicate component IDs rejected")
@@ -56,6 +56,38 @@ func _run() -> void:
 	check(Blueprint.validate(complex).is_empty(), "64-component abstract creature validates")
 	complex.components.append(Blueprint.component("custom"))
 	check(not Blueprint.validate(complex).is_empty(), "component limit enforced")
+	# Hierarchy: parent links, rotation, cycles and migration.
+	var hier := Blueprint.fresh()
+	hier.components.append(Blueprint.component("body"))
+	hier.components.append(Blueprint.component("eye"))
+	hier.components[1].parent_id = hier.components[0].id
+	hier.components[1].rotation = 30.0
+	check(Blueprint.validate(hier).is_empty(), "parent-child hierarchy validates")
+	check(Blueprint.children_of(hier, hier.components[0].id) == [1], "children lookup finds nested component")
+	check(Blueprint.find_component(hier, hier.components[1].id) == 1, "component lookup by ID")
+	var bad_hier := hier.duplicate(true)
+	bad_hier.components[0].parent_id = bad_hier.components[1].id
+	check(not Blueprint.validate(bad_hier).is_empty(), "hierarchy cycle rejected")
+	bad_hier = hier.duplicate(true)
+	bad_hier.components[1].parent_id = bad_hier.components[1].id
+	check(not Blueprint.validate(bad_hier).is_empty(), "self-parent rejected")
+	bad_hier = hier.duplicate(true)
+	bad_hier.components[1].parent_id = Blueprint.uuid()
+	check(not Blueprint.validate(bad_hier).is_empty(), "missing parent rejected")
+	bad_hier = hier.duplicate(true)
+	bad_hier.components[0].rotation = 999.0
+	check(not Blueprint.validate(bad_hier).is_empty(), "out-of-range rotation rejected")
+	var legacy := Blueprint.fresh()
+	legacy.schema = 1
+	legacy.components.append(Blueprint.component("body"))
+	legacy.components[0].erase("parent_id")
+	legacy.components[0].erase("rotation")
+	legacy.erase("animations")
+	check(Blueprint.validate(legacy).is_empty(), "legacy v1 blueprint validates")
+	var migrated: Dictionary = Blueprint.migrate(legacy)
+	check(migrated.schema == 2 and migrated.id == legacy.id and migrated.components[0].id == legacy.components[0].id, "migration preserves entity and component UUIDs")
+	check(migrated.components[0].parent_id == "" and migrated.components[0].rotation == 0.0 and migrated.animations.is_empty(), "migration fills hierarchy and animation defaults")
+	check(Blueprint.validate(migrated).is_empty(), "migrated blueprint validates")
 	var store = Store.new("user://forge_test")
 	var saved: Dictionary = store.save(model, 0)
 	check(saved.error.is_empty(), "save structured draft")
@@ -126,6 +158,35 @@ func _run() -> void:
 	ui.prompt.text = "red body and 3 eyes with impossible telepathy"
 	ui._ask_interpret(); ui._confirmed(); ui.confirm.hide()
 	check(ui.model.components.size() == 4 and ui.notice.text.contains("telepathy"), "UI exposes interpreter output and unsupported terms")
+	# Hierarchy and animation editing through the Forge UI.
+	ui._ask_new(); ui._confirmed(); ui.confirm.hide()
+	ui._add_part()
+	ui.kind.select(1); ui._add_part()
+	ui.selected = 1
+	ui.parent_select.select(1)
+	ui._parent_changed(1)
+	check(ui.model.components[1].parent_id == ui.model.components[0].id, "UI sets parent component")
+	ui._rotation_changed(45.0)
+	check(ui.model.components[1].rotation == 45.0, "UI edits rotation")
+	ui._undo()
+	check(ui.model.components[1].rotation == 0.0, "UI undo restores rotation")
+	ui._redo()
+	check(ui.model.components[1].rotation == 45.0, "UI redo reapplies rotation")
+	ui._canvas_moved(1, 10.0, 20.0)
+	check(ui.model.components[1].x == 10.0 and ui.model.components[1].y == 20.0, "canvas drag moves component")
+	ui._undo()
+	check(ui.model.components[1].x == 0.0, "canvas drag undo restores position")
+	ui._anim_selected(3)
+	check(ui.model.animations.size() == 1 and ui.model.animations[0].name == "Bob", "UI creates Bob animation preset")
+	check(Blueprint.validate(ui.model).is_empty(), "blueprint with animation validates")
+	ui._anim_play_toggled()
+	check(ui.anim_playing, "UI toggles animation playback")
+	ui._anim_play_toggled()
+	ui._undo()
+	check(ui.model.animations.is_empty(), "UI undo removes created animation")
+	ui._save()
+	check(Blueprint.validate(ui.store.load_latest(ui.model.id).blueprint).is_empty(), "saved hierarchical blueprint reloads")
+	check(ui.open_draft(ui.model.id), "Forge open_draft reloads saved creature")
 	ui.queue_free()
 	await process_frame
 	print("FORGE RESULT ", passed, " passed, ", failed, " failed")
