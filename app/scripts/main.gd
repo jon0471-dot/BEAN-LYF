@@ -4,6 +4,7 @@ const Store = preload("res://scripts/settings_store.gd")
 const SessionLogScript = preload("res://scripts/session_log.gd")
 const Orbit = preload("res://scripts/orbit_art.gd")
 const Forge = preload("res://scripts/forge/forge.gd")
+const CreatureStudio = preload("res://scripts/forge/creature_studio.gd")
 const BlueprintStore = preload("res://scripts/forge/blueprint_store.gd")
 const Config = preload("res://scripts/core/config.gd")
 const AppState = preload("res://scripts/core/app_state.gd")
@@ -186,7 +187,7 @@ func _build_interface() -> void:
 	space.custom_minimum_size.y = 35
 	rail_stack.add_child(space)
 	rail_stack.add_child(_label("WORKSPACE", 10, MUTED))
-	for entry in [["home", "01   Overview"], ["collection", "02   Collection"], ["forge", "03   Creature Forge"], ["environment", "04   Environment"], ["life", "05   Life Core"], ["memory", "06   Memory"], ["assets", "07   Assets"], ["settings", "08   Settings"], ["data", "09   Local data"]]:
+	for entry in [["home", "01   Overview"], ["collection", "02   Collection"], ["forge", "03   Creature Forge"], ["studio", "04   Creature Studio"], ["environment", "05   Environment"], ["life", "06   Life Core"], ["memory", "07   Memory"], ["assets", "08   Assets"], ["settings", "09   Settings"], ["data", "10   Local data"]]:
 		var button := _button(entry[1])
 		button.pressed.connect(_navigate.bind(entry[0]))
 		rail_stack.add_child(button)
@@ -194,8 +195,8 @@ func _build_interface() -> void:
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	rail_stack.add_child(spacer)
-	rail_stack.add_child(_label("M1  /  FOUNDATION", 10, GREEN))
-	rail_stack.add_child(_label("A local-first beginning.\nMore capabilities arrive in later milestones.", 11, MUTED))
+	rail_stack.add_child(_label("M3  /  PROCEDURAL STUDIO", 10, GREEN))
+	rail_stack.add_child(_label("Local construction works offline.\nBEAN AI service jobs are not connected.", 11, MUTED))
 	var main := _stack(16)
 	main.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(main)
@@ -222,20 +223,23 @@ func _build_interface() -> void:
 	pages["home"] = _home_page()
 	pages["collection"] = _collection_page()
 	pages["forge"] = Forge.new()
+	var creature_studio = CreatureStudio.new()
+	creature_studio.configure(services.creature_projects)
+	pages["studio"] = creature_studio
 	pages["environment"] = _environment_page()
 	pages["life"] = _life_page()
 	pages["memory"] = _memory_page()
 	pages["assets"] = _assets_page()
 	pages["settings"] = _settings_page()
 	pages["data"] = _data_page()
-	for key in ["home", "collection", "forge", "environment", "life", "memory", "assets", "settings", "data"]:
+	for key in ["home", "collection", "forge", "studio", "environment", "life", "memory", "assets", "settings", "data"]:
 		page_host.add_child(pages[key])
 	notify_label = _label("", 12, GREEN)
 	main.add_child(notify_label)
 	if not start_warning.is_empty():
 		var warning := _label(start_warning, 12, Color("ffcc7a"))
 		main.add_child(warning)
-	main.add_child(_label("BEAN LYF  /  M1 PROVISIONAL                         MADE FOR LOCAL LIFE", 10, MUTED))
+	main.add_child(_label("BEAN LYF  /  FOUNDATION + LOCAL PROCEDURAL STUDIO                         MADE FOR LOCAL LIFE", 10, MUTED))
 
 func _home_page() -> VBoxContainer:
 	var page := _stack(14)
@@ -287,6 +291,9 @@ func _home_page() -> VBoxContainer:
 	var new_creature := _button("New creature in Forge  →", true)
 	new_creature.pressed.connect(_navigate.bind("forge"))
 	quick_row.add_child(new_creature)
+	var studio_button := _button("Open Creature Studio")
+	studio_button.pressed.connect(_navigate.bind("studio"))
+	quick_row.add_child(studio_button)
 	var new_env := _button("New environment")
 	new_env.pressed.connect(_navigate.bind("environment"))
 	quick_row.add_child(new_env)
@@ -923,7 +930,7 @@ func _navigate(id: String) -> void:
 		_refresh_memory()
 	elif id == "assets":
 		_refresh_assets()
-	var titles := {"home": ["YOUR WORKSPACE  /  01", "Overview"], "collection": ["YOUR WORKSPACE  /  02", "Collection"], "forge": ["YOUR WORKSPACE  /  03", "Creature Forge"], "environment": ["YOUR WORKSPACE  /  04", "Environment Studio"], "life": ["YOUR WORKSPACE  /  05", "Life Core"], "memory": ["YOUR WORKSPACE  /  06", "Memory & Learning"], "assets": ["YOUR WORKSPACE  /  07", "Asset Library"], "settings": ["YOUR WORKSPACE  /  08", "Settings"], "data": ["YOUR WORKSPACE  /  09", "Local data"]}
+	var titles := {"home": ["YOUR WORKSPACE  /  01", "Overview"], "collection": ["YOUR WORKSPACE  /  02", "Collection"], "forge": ["YOUR WORKSPACE  /  03", "Creature Forge"], "studio": ["YOUR WORKSPACE  /  04", "Creature Studio"], "environment": ["YOUR WORKSPACE  /  05", "Environment Studio"], "life": ["YOUR WORKSPACE  /  06", "Life Core"], "memory": ["YOUR WORKSPACE  /  07", "Memory & Learning"], "assets": ["YOUR WORKSPACE  /  08", "Asset Library"], "settings": ["YOUR WORKSPACE  /  09", "Settings"], "data": ["YOUR WORKSPACE  /  10", "Local data"]}
 	page_index.text = titles[id][0]
 	page_title.text = titles[id][1]
 
@@ -936,6 +943,8 @@ func _apply_scale() -> void:
 			node.add_theme_font_size_override("font_size", roundi(int(node.get_meta("base_font_size")) * int(settings["text_scale"]) / 100.0))
 	if pages.has("forge"):
 		pages["forge"].set_text_scale(settings["text_scale"])
+	if pages.has("studio"):
+		pages["studio"].set_text_scale(settings["text_scale"])
 
 func _save_settings() -> void:
 	var updated := {"text_scale": scale_select.get_selected_id(), "start_page": ["home", "collection", "settings"][start_select.selected]}

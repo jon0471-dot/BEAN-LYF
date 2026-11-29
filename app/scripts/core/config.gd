@@ -12,6 +12,8 @@ const CREATURE_DIR := "user://creature_drafts"
 const LIFE_DIR := "user://life_profiles"
 const ENVIRONMENT_DIR := "user://environments"
 const ASSET_DIR := "user://assets"
+const CREATURE_PROJECT_DIR := "user://creature_projects"
+const CREATURE_PROJECT_SCHEMA := 1
 const TRASH_DIR := "user://creature_trash"
 
 static func user_path(relative: String) -> String:
