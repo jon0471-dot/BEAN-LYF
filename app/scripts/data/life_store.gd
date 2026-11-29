@@ -4,18 +4,21 @@ extends RefCounted
 const LifeCore = preload("res://scripts/life/life_core.gd")
 const Blueprint = preload("res://scripts/forge/blueprint.gd")
 const LIMIT := 262144
+const CURRENT_SCHEMA := 2
 var directory: String
 
 func _init(path: String = "user://life_profiles") -> void:
 	directory = path
 
-func fresh_profile(creature_id: String) -> Dictionary:
+func fresh_profile(creature_id: String, creature_name: String = "Untitled", description: String = "") -> Dictionary:
 	return {
-		"schema": 1,
+		"schema": CURRENT_SCHEMA,
 		"creature_id": creature_id,
+		"identity": {"id": creature_id, "name": creature_name, "description": description, "attributes": {}},
 		"instincts": LifeCore.instincts(),
 		"goals": [],
 		"memory": {"identity_id": creature_id, "entries": [], "autonomy": "supervised"},
+		"simulation": LifeCore.fresh_simulation(creature_id, creature_name),
 	}
 
 func validate(value: Dictionary) -> String:
@@ -23,13 +26,19 @@ func validate(value: Dictionary) -> String:
 		return "Life profile must be an object."
 	if not value.has_all(["schema", "creature_id", "instincts", "goals", "memory"]):
 		return "Missing life profile fields."
-	for key in value:
-		if key not in ["schema", "creature_id", "instincts", "goals", "memory"]:
-			return "Unsupported life profile field."
-	if not Blueprint.numeric(value.schema, 1, 1):
+	if not Blueprint.numeric(value.schema, 1, CURRENT_SCHEMA):
 		return "Unsupported life schema."
+	var schema := int(value.schema)
+	var allowed := ["schema", "creature_id", "instincts", "goals", "memory"]
+	if schema >= 2:
+		allowed.append_array(["identity", "simulation"])
+	for key in value:
+		if key not in allowed:
+			return "Unsupported life profile field."
 	if not Blueprint.valid_id(value.creature_id):
 		return "Invalid creature reference."
+	if typeof(value.instincts) != TYPE_DICTIONARY or typeof(value.goals) != TYPE_ARRAY or typeof(value.memory) != TYPE_DICTIONARY:
+		return "Life profile instincts, goals, or memory have invalid types."
 	var instinct_problem: String = LifeCore.validate_instincts(value.instincts)
 	if not instinct_problem.is_empty():
 		return instinct_problem
@@ -41,6 +50,29 @@ func validate(value: Dictionary) -> String:
 		return memory_problem
 	if value.memory.identity_id != value.creature_id:
 		return "Memory identity does not match profile creature."
+	if schema >= 2:
+		if not value.has_all(["identity", "simulation"]) or typeof(value.identity) != TYPE_DICTIONARY:
+			return "Life profile identity or simulation state is missing."
+		if not value.identity.has_all(["id", "name", "description", "attributes"]):
+			return "Life profile identity is incomplete."
+		if typeof(value.simulation) != TYPE_DICTIONARY:
+			return "Life profile simulation state is invalid."
+		if value.identity.id != value.creature_id or typeof(value.identity.name) != TYPE_STRING or value.identity.name.strip_edges().is_empty() or value.identity.name.length() > 100:
+			return "Life profile identity is invalid."
+		if typeof(value.identity.description) != TYPE_STRING or value.identity.description.length() > 4000 or typeof(value.identity.attributes) != TYPE_DICTIONARY or value.identity.attributes.size() > 32:
+			return "Life profile identity attributes are invalid."
+		for attribute in value.identity.attributes:
+			var attribute_value = value.identity.attributes[attribute]
+			if typeof(attribute) != TYPE_STRING or attribute.is_empty() or attribute.length() > 64:
+				return "Life profile identity attribute name is invalid."
+			if typeof(attribute_value) == TYPE_STRING and attribute_value.length() <= 256:
+				continue
+			if typeof(attribute_value) in [TYPE_BOOL] or Blueprint.numeric(attribute_value, -1000000.0, 1000000.0):
+				continue
+			return "Life profile identity attributes must be bounded text, number, or boolean values."
+		var simulation_problem: String = LifeCore.validate_simulation(value.simulation, value.creature_id)
+		if not simulation_problem.is_empty():
+			return simulation_problem
 	return ""
 
 func read_json(path: String) -> Dictionary:
@@ -51,10 +83,16 @@ func read_json(path: String) -> Dictionary:
 	input.close()
 	var parser := JSON.new()
 	if parser.parse(text) != OK: return {"error": "Invalid JSON."}
-	var value = parser.data
+	if typeof(parser.data) != TYPE_DICTIONARY:
+		return {"error": "Life profile JSON must contain an object."}
+	var value: Dictionary = parser.data
 	var problem: String = validate(value)
 	if not problem.is_empty(): return {"error": problem}
 	value.schema = int(value.schema)
+	if int(value.schema) < CURRENT_SCHEMA:
+		value = LifeCore.migrate_profile(value)
+		problem = validate(value)
+		if not problem.is_empty(): return {"error": "Migrated life profile is invalid: " + problem}
 	return {"profile": value, "error": ""}
 
 func list_ids() -> PackedStringArray:
@@ -87,6 +125,8 @@ func load_latest(id: String) -> Dictionary:
 	return loaded
 
 func save(value: Dictionary, expected_revision: int) -> Dictionary:
+	if typeof(value) == TYPE_DICTIONARY and value.has("schema") and int(value.schema) < CURRENT_SCHEMA:
+		value = LifeCore.migrate_profile(value)
 	var problem: String = validate(value)
 	if not problem.is_empty(): return {"error": problem}
 	if expected_revision < 0 or expected_revision >= 9223372036854775806: return {"error": "Invalid revision."}

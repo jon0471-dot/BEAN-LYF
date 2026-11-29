@@ -4,7 +4,7 @@ extends RefCounted
 const APP_NAME := "BEAN LYF"
 const APP_VERSION := "0.2.0-foundation"
 const BLUEPRINT_SCHEMA := 2
-const LIFE_SCHEMA := 1
+const LIFE_SCHEMA := 2
 const ENVIRONMENT_SCHEMA := 1
 const MAX_SNAPSHOT_BYTES := 262144
 const USER_ROOT := "user://"
