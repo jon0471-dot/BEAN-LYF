@@ -70,6 +70,36 @@ static func validate_goals(goals: Array) -> String:
 			return "Invalid goal status."
 	return ""
 
+## Perception contract: what an entity can sense. Data shape only.
+static func perception() -> Dictionary:
+	return {"visible_objects": [], "nearby_entities": [], "conditions": {"light": 0.5, "temperature": 0.5, "humidity": 0.5}}
+
+static func validate_perception(value: Dictionary) -> String:
+	if typeof(value) != TYPE_DICTIONARY or not value.has_all(["visible_objects", "nearby_entities", "conditions"]):
+		return "Invalid perception."
+	if typeof(value.visible_objects) != TYPE_ARRAY or typeof(value.nearby_entities) != TYPE_ARRAY:
+		return "Invalid perception lists."
+	if typeof(value.conditions) != TYPE_DICTIONARY:
+		return "Invalid perception conditions."
+	return ""
+
+## Behaviour contract: a single proposed action. Never executed here.
+const BEHAVIOUR_ACTIONS := ["idle", "move_to", "interact", "rest", "explore"]
+
+static func behaviour(action: String, target_id: String = "") -> Dictionary:
+	return {"action": action, "target_id": target_id, "tick": 0}
+
+static func validate_behaviour(value: Dictionary) -> String:
+	if typeof(value) != TYPE_DICTIONARY or not value.has_all(["action", "target_id", "tick"]):
+		return "Invalid behaviour."
+	if value.action not in BEHAVIOUR_ACTIONS:
+		return "Invalid behaviour action."
+	if typeof(value.target_id) != TYPE_STRING:
+		return "Invalid behaviour target."
+	if typeof(value.tick) != TYPE_INT or value.tick < 0:
+		return "Invalid behaviour tick."
+	return ""
+
 ## Explicitly unimplemented simulation hooks. They never claim learning or
 ## autonomy; callers must handle the error rather than treating it as success.
 static func observe(_identity: Dictionary, _world: Dictionary) -> Dictionary:
