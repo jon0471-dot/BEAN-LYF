@@ -5,6 +5,12 @@ const SessionLogScript = preload("res://scripts/session_log.gd")
 const Orbit = preload("res://scripts/orbit_art.gd")
 const Forge = preload("res://scripts/forge/forge.gd")
 const BlueprintStore = preload("res://scripts/forge/blueprint_store.gd")
+const Config = preload("res://scripts/core/config.gd")
+const AppState = preload("res://scripts/core/app_state.gd")
+const AppServices = preload("res://scripts/core/app_services.gd")
+const Repository = preload("res://scripts/data/repository.gd")
+const LifeCore = preload("res://scripts/life/life_core.gd")
+const Environment = preload("res://scripts/world/environment.gd")
 const BG := Color("080d16")
 const PANEL := Color("101c29")
 const PANEL_ALT := Color("142231")
@@ -45,8 +51,35 @@ var page_index: Label
 var collection_list: ItemList
 var collection_status: Label
 var collection_store = BlueprintStore.new()
+var state = AppState.new()
+var services = AppServices.new()
+var repo = Repository.new()
+var collection_search: LineEdit
+var collection_sort: OptionButton
+var collection_rename: LineEdit
+var home_recent: Label
+var home_status: Label
+var env_list: ItemList
+var env_status: Label
+var env_name: LineEdit
+var env_store = null
+var life_select: OptionButton
+var life_status: Label
+var life_instincts: Dictionary = {}
+var life_goals_text: TextEdit
+var life_autonomy: OptionButton
+var life_profile: Dictionary = {}
+var life_revision := 0
+var memory_status: Label
+var memory_list: ItemList
+var asset_list: ItemList
+var asset_status: Label
+var asset_dialog: FileDialog
+var notify_label: Label
 
 func _ready() -> void:
+	services.start()
+	env_store = services.environments
 	var logging_ok: bool = logger.start()
 	var loaded: Dictionary = store.load_settings()
 	settings = loaded["values"]
@@ -63,6 +96,7 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	logger.finish()
+	services.shutdown()
 
 func _box(color: Color, border: Color = BORDER, radius: int = 10, margin: int = 20) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
@@ -152,7 +186,7 @@ func _build_interface() -> void:
 	space.custom_minimum_size.y = 35
 	rail_stack.add_child(space)
 	rail_stack.add_child(_label("WORKSPACE", 10, MUTED))
-	for entry in [["home", "01   Overview"], ["collection", "02   Collection"], ["settings", "03   Settings"], ["data", "04   Local data"], ["forge", "05   Creature Forge"]]:
+	for entry in [["home", "01   Overview"], ["collection", "02   Collection"], ["forge", "03   Creature Forge"], ["environment", "04   Environment"], ["life", "05   Life Core"], ["memory", "06   Memory"], ["assets", "07   Assets"], ["settings", "08   Settings"], ["data", "09   Local data"]]:
 		var button := _button(entry[1])
 		button.pressed.connect(_navigate.bind(entry[0]))
 		rail_stack.add_child(button)
@@ -187,11 +221,17 @@ func _build_interface() -> void:
 	scroll.add_child(page_host)
 	pages["home"] = _home_page()
 	pages["collection"] = _collection_page()
+	pages["forge"] = Forge.new()
+	pages["environment"] = _environment_page()
+	pages["life"] = _life_page()
+	pages["memory"] = _memory_page()
+	pages["assets"] = _assets_page()
 	pages["settings"] = _settings_page()
 	pages["data"] = _data_page()
-	pages["forge"] = Forge.new()
-	for key in ["home", "collection", "settings", "data", "forge"]:
+	for key in ["home", "collection", "forge", "environment", "life", "memory", "assets", "settings", "data"]:
 		page_host.add_child(pages[key])
+	notify_label = _label("", 12, GREEN)
+	main.add_child(notify_label)
 	if not start_warning.is_empty():
 		var warning := _label(start_warning, 12, Color("ffcc7a"))
 		main.add_child(warning)
@@ -236,7 +276,42 @@ func _home_page() -> VBoxContainer:
 		v.add_child(_label(entry[0], 10, entry[3]))
 		v.add_child(_label(entry[1], 16, WHITE))
 		v.add_child(_label(entry[2], 12, MUTED))
+	var quick := _card()
+	page.add_child(quick)
+	var qv := _stack(10)
+	quick.add_child(qv)
+	qv.add_child(_label("QUICK CREATION  /  LOCAL", 11, CYAN))
+	var quick_row := HBoxContainer.new()
+	quick_row.add_theme_constant_override("separation", 10)
+	qv.add_child(quick_row)
+	var new_creature := _button("New creature in Forge  →", true)
+	new_creature.pressed.connect(_navigate.bind("forge"))
+	quick_row.add_child(new_creature)
+	var new_env := _button("New environment")
+	new_env.pressed.connect(_navigate.bind("environment"))
+	quick_row.add_child(new_env)
+	home_recent = _label("Recently opened: none yet.", 13, MUTED)
+	qv.add_child(home_recent)
+	home_status = _label("", 12, MUTED)
+	qv.add_child(home_status)
 	return page
+
+func _refresh_home() -> void:
+	var creatures: Array[Dictionary] = repo.list_creatures()
+	var readable := 0
+	for entry in creatures:
+		if not entry.has("error"):
+			readable += 1
+	home_status.text = "%d saved creature(s)  ·  %d environment(s)  ·  %d asset(s)" % [readable, repo.list_environments().size(), repo.list_assets().size()]
+	if state.recent_entities.is_empty():
+		home_recent.text = "Recently opened: none yet. Open a creature from Collection."
+	else:
+		var names: Array[String] = []
+		for id in state.recent_entities:
+			for entry in creatures:
+				if entry.id == id:
+					names.append(entry.name)
+		home_recent.text = "Recently opened: " + (", ".join(names) if not names.is_empty() else "none yet.")
 
 func _collection_page() -> VBoxContainer:
 	var page := _stack(14)
@@ -264,24 +339,94 @@ func _collection_page() -> VBoxContainer:
 	var forge_button := _button("Go to Creature Forge")
 	forge_button.pressed.connect(_navigate.bind("forge"))
 	actions.add_child(forge_button)
+	var tools := HBoxContainer.new()
+	tools.add_theme_constant_override("separation", 10)
+	v.add_child(tools)
+	collection_search = LineEdit.new()
+	collection_search.placeholder_text = "Search by name..."
+	collection_search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	collection_search.text_changed.connect(_refresh_collection)
+	tools.add_child(collection_search)
+	collection_sort = _option()
+	collection_sort.add_item("Name A–Z")
+	collection_sort.add_item("Name Z–A")
+	collection_sort.add_item("Most components")
+	collection_sort.item_selected.connect(_refresh_collection)
+	tools.add_child(collection_sort)
+	var manage := HBoxContainer.new()
+	manage.add_theme_constant_override("separation", 10)
+	v.add_child(manage)
+	collection_rename = LineEdit.new()
+	collection_rename.placeholder_text = "New name for selected..."
+	collection_rename.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	manage.add_child(collection_rename)
+	var rename_button := _button("Rename selected")
+	rename_button.pressed.connect(_rename_collection_selection)
+	manage.add_child(rename_button)
+	var trash_button := _button("Move selected to trash")
+	trash_button.pressed.connect(_trash_collection_selection)
+	manage.add_child(trash_button)
 	return page
 
-func _refresh_collection() -> void:
+func _refresh_collection(_arg = null) -> void:
 	collection_list.clear()
-	var ids: PackedStringArray = collection_store.list_ids()
-	if ids.is_empty():
-		collection_status.text = "No saved creatures yet. Open Creature Forge to create one."
+	var entries: Array[Dictionary] = repo.list_creatures()
+	var query := ""
+	if collection_search != null:
+		query = collection_search.text.strip_edges().to_lower()
+	var sort_mode := 0
+	if collection_sort != null:
+		sort_mode = collection_sort.selected
+	var filtered: Array[Dictionary] = []
+	for entry in entries:
+		if query.is_empty() or entry.name.to_lower().contains(query):
+			filtered.append(entry)
+	filtered.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if sort_mode == 1:
+			return a.name > b.name
+		if sort_mode == 2:
+			return a.components > b.components
+		return a.name < b.name)
+	if filtered.is_empty():
+		collection_status.text = "No saved creatures yet. Open Creature Forge to create one." if entries.is_empty() else "No creatures match your search."
 		return
 	var readable := 0
-	for id in ids:
-		var loaded: Dictionary = collection_store.load_latest(id)
-		if loaded.error.is_empty():
-			readable += 1
-			collection_list.add_item("%s  ·  %d components  ·  rev %d" % [loaded.blueprint.name, loaded.blueprint.components.size(), loaded.revision])
+	for entry in filtered:
+		if entry.has("error"):
+			collection_list.add_item("Unreadable draft  ·  %s" % entry.id.substr(0, 8))
 		else:
-			collection_list.add_item("Unreadable draft  ·  %s" % id.substr(0, 8))
-		collection_list.set_item_metadata(collection_list.item_count - 1, id)
+			readable += 1
+			collection_list.add_item("%s  ·  %d components  ·  rev %d" % [entry.name, entry.components, entry.revision])
+		collection_list.set_item_metadata(collection_list.item_count - 1, entry.id)
 	collection_status.text = "%d saved creature(s). Select one, then open it in the Forge." % readable
+
+func _rename_collection_selection() -> void:
+	var index := collection_list.selected
+	if index < 0:
+		collection_status.text = "Select a creature first."
+		return
+	var id: String = collection_list.get_item_metadata(index)
+	var result: Dictionary = repo.rename_creature(id, collection_rename.text)
+	if result.error.is_empty():
+		collection_status.text = "Renamed. Saved as revision %d." % result.revision
+		_notify("Creature renamed.")
+		_refresh_collection()
+	else:
+		collection_status.text = result.error
+
+func _trash_collection_selection() -> void:
+	var index := collection_list.selected
+	if index < 0:
+		collection_status.text = "Select a creature first."
+		return
+	var id: String = collection_list.get_item_metadata(index)
+	var result: Dictionary = repo.trash_creature(id)
+	if result.error.is_empty():
+		collection_status.text = "Moved to trash (nothing permanently deleted)."
+		_notify("Creature moved to trash.")
+		_refresh_collection()
+	else:
+		collection_status.text = result.error
 
 func _open_collection_selection() -> void:
 	var index := collection_list.selected
@@ -291,9 +436,271 @@ func _open_collection_selection() -> void:
 	var id: String = collection_list.get_item_metadata(index)
 	var forge = pages["forge"]
 	if forge.open_draft(id):
+		state.record_recent(id)
 		_navigate("forge")
 	else:
 		collection_status.text = forge.notice.text
+
+func _environment_page() -> VBoxContainer:
+	var page := _stack(14)
+	var card := _card()
+	page.add_child(card)
+	var v := _stack(12)
+	card.add_child(v)
+	v.add_child(_label("ENVIRONMENT STUDIO  /  FOUNDATION", 11, CYAN))
+	v.add_child(_label("Worlds for your creatures.", 28, WHITE))
+	v.add_child(_label("Environments are saved locally as versioned data. Placement and simulation arrive in a later milestone; this page manages the data honestly.", 15, MUTED))
+	env_list = ItemList.new()
+	env_list.custom_minimum_size = Vector2(400, 120)
+	v.add_child(env_list)
+	env_status = _label("No environments yet.", 12, MUTED)
+	v.add_child(env_status)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	v.add_child(row)
+	env_name = LineEdit.new()
+	env_name.placeholder_text = "Environment name"
+	env_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(env_name)
+	var create := _button("Create environment  →", true)
+	create.pressed.connect(_create_environment)
+	row.add_child(create)
+	var refresh := _button("Refresh")
+	refresh.pressed.connect(_refresh_environments)
+	row.add_child(refresh)
+	return page
+
+func _refresh_environments() -> void:
+	env_list.clear()
+	var entries: Array[Dictionary] = repo.list_environments()
+	if entries.is_empty():
+		env_status.text = "No environments yet. Create one above."
+		return
+	for entry in entries:
+		env_list.add_item(entry.name if not entry.has("error") else "Unreadable environment")
+		env_list.set_item_metadata(env_list.item_count - 1, entry.id)
+	env_status.text = "%d environment(s) saved locally." % entries.size()
+
+func _create_environment() -> void:
+	var result: Dictionary = repo.create_environment(env_name.text)
+	if result.error.is_empty():
+		env_status.text = "Created '%s'." % result.environment.name
+		_notify("Environment created.")
+		env_name.text = ""
+		_refresh_environments()
+	else:
+		env_status.text = result.error
+
+func _life_page() -> VBoxContainer:
+	var page := _stack(14)
+	var card := _card()
+	page.add_child(card)
+	var v := _stack(12)
+	card.add_child(v)
+	v.add_child(_label("LIFE CORE  /  PROFILES", 11, VIOLET))
+	v.add_child(_label("Identity and behaviour profiles.", 28, WHITE))
+	v.add_child(_label("Edit instincts, goals and autonomy for a saved creature. These are computational parameters, not real emotions or consciousness. Simulation is not implemented yet.", 15, MUTED))
+	life_select = _option()
+	life_select.item_selected.connect(_life_selected)
+	v.add_child(life_select)
+	life_status = _label("Select a creature to load its life profile.", 12, MUTED)
+	v.add_child(life_status)
+	for key in ["curiosity", "caution", "sociability", "energy"]:
+		var row := HBoxContainer.new()
+		v.add_child(row)
+		var caption := _label(key.capitalize(), 13, WHITE)
+		caption.custom_minimum_size.x = 110
+		row.add_child(caption)
+		var slider := HSlider.new()
+		slider.min_value = 0.0
+		slider.max_value = 1.0
+		slider.step = 0.05
+		slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		slider.value_changed.connect(_life_instinct_changed.bind(key))
+		row.add_child(slider)
+		life_instincts[key] = slider
+	life_goals_text = TextEdit.new()
+	life_goals_text.placeholder_text = "One goal per line: text | priority (0-1)"
+	life_goals_text.custom_minimum_size.y = 70
+	v.add_child(life_goals_text)
+	var goal_row := HBoxContainer.new()
+	goal_row.add_theme_constant_override("separation", 10)
+	v.add_child(goal_row)
+	var apply_goals := _button("Apply goals")
+	apply_goals.pressed.connect(_life_apply_goals)
+	goal_row.add_child(apply_goals)
+	life_autonomy = _option()
+	for level in ["none", "supervised", "autonomous"]:
+		life_autonomy.add_item(level.capitalize())
+	life_autonomy.item_selected.connect(_life_autonomy_changed)
+	goal_row.add_child(life_autonomy)
+	var save_life := _button("Save life profile  →", true)
+	save_life.pressed.connect(_life_save)
+	v.add_child(save_life)
+	return page
+
+func _refresh_life() -> void:
+	life_select.clear()
+	var entries: Array[Dictionary] = repo.list_creatures()
+	var index := 0
+	for entry in entries:
+		if entry.has("error"):
+			continue
+		life_select.add_item(entry.name)
+		life_select.set_item_metadata(life_select.item_count - 1, entry.id)
+		if index == 0:
+			index = life_select.item_count - 1
+	if life_select.item_count > 0:
+		life_select.select(index)
+		_life_selected(index)
+	else:
+		life_status.text = "No saved creatures yet. Create one in the Forge first."
+
+func _life_selected(index: int) -> void:
+	if index < 0 or life_select.item_count == 0:
+		return
+	var creature_id: String = life_select.get_item_metadata(index)
+	var loaded: Dictionary = repo.get_life_profile(creature_id)
+	if not loaded.error.is_empty():
+		life_status.text = loaded.error
+		return
+	life_profile = loaded.profile
+	life_revision = loaded.revision
+	for key in life_instincts:
+		life_instincts[key].set_value_no_signal(float(life_profile.instincts[key]))
+	var lines: Array[String] = []
+	for goal in life_profile.goals:
+		lines.append("%s | %s" % [goal.text, goal.priority])
+	life_goals_text.text = "\n".join(lines)
+	life_autonomy.select(["none", "supervised", "autonomous"].find(life_profile.memory.autonomy))
+	life_status.text = "Loaded life profile (revision %d)." % life_revision
+
+func _life_instinct_changed(value: float, key: String) -> void:
+	if life_profile.is_empty():
+		return
+	life_profile.instincts[key] = value
+
+func _life_apply_goals() -> void:
+	if life_profile.is_empty():
+		return
+	var goals: Array = []
+	for line in life_goals_text.text.split("\n"):
+		var parts := line.split("|")
+		if parts.size() != 2:
+			life_status.text = "Goals must be 'text | priority' per line."
+			return
+		var text := parts[0].strip_edges()
+		var priority := float(parts[1].strip_edges())
+		if text.is_empty() or priority < 0.0 or priority > 1.0:
+			life_status.text = "Goal priority must be 0-1 with non-empty text."
+			return
+		goals.append(LifeCore.goal("g%d" % goals.size(), text, priority))
+	var problem: String = LifeCore.validate_goals(goals)
+	if not problem.is_empty():
+		life_status.text = problem
+		return
+	life_profile.goals = goals
+	life_status.text = "Goals staged. Save the profile to persist."
+
+func _life_autonomy_changed(index: int) -> void:
+	if life_profile.is_empty():
+		return
+	life_profile.memory.autonomy = ["none", "supervised", "autonomous"][index]
+
+func _life_save() -> void:
+	if life_profile.is_empty():
+		life_status.text = "Select a creature first."
+		return
+	var result: Dictionary = repo.save_life_profile(life_profile, life_revision)
+	if result.error.is_empty():
+		life_revision = result.revision
+		life_status.text = "Saved life profile revision %d." % life_revision
+		_notify("Life profile saved.")
+	else:
+		life_status.text = result.error
+
+func _memory_page() -> VBoxContainer:
+	var page := _stack(14)
+	var card := _card()
+	page.add_child(card)
+	var v := _stack(12)
+	card.add_child(v)
+	v.add_child(_label("MEMORY & LEARNING  /  OVERVIEW", 11, GREEN))
+	v.add_child(_label("What your creatures remember.", 28, WHITE))
+	v.add_child(_label("Experience records are stored locally per creature. Learning and adaptation are not implemented yet; this page shows stored records honestly.", 15, MUTED))
+	memory_list = ItemList.new()
+	memory_list.custom_minimum_size = Vector2(400, 160)
+	v.add_child(memory_list)
+	memory_status = _label("No memory records yet.", 12, MUTED)
+	v.add_child(memory_status)
+	var refresh := _button("Refresh memory  ↻")
+	refresh.pressed.connect(_refresh_memory)
+	v.add_child(refresh)
+	return page
+
+func _refresh_memory() -> void:
+	memory_list.clear()
+	var total := 0
+	for id in repo.life.list_ids():
+		var loaded: Dictionary = repo.life.load_latest(id)
+		if loaded.error.is_empty():
+			for entry in loaded.profile.memory.entries:
+				memory_list.add_item("[%s] %s (tick %d)" % [entry.kind, entry.text, entry.tick])
+				total += 1
+	memory_status.text = "%d memory record(s) across saved creatures." % total if total > 0 else "No memory records yet. Records appear here once experiences are stored."
+
+func _assets_page() -> VBoxContainer:
+	var page := _stack(14)
+	var card := _card()
+	page.add_child(card)
+	var v := _stack(12)
+	card.add_child(v)
+	v.add_child(_label("ASSET LIBRARY  /  LOCAL", 11, CYAN))
+	v.add_child(_label("Your local assets.", 28, WHITE))
+	v.add_child(_label("Import images, audio or data files into local storage. Assets are copied, never uploaded. Thumbnails and 3D asset support arrive later.", 15, MUTED))
+	asset_list = ItemList.new()
+	asset_list.custom_minimum_size = Vector2(400, 140)
+	v.add_child(asset_list)
+	asset_status = _label("No assets imported yet.", 12, MUTED)
+	v.add_child(asset_status)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	v.add_child(row)
+	var import_button := _button("Import asset file  →", true)
+	import_button.pressed.connect(_import_asset_dialog)
+	row.add_child(import_button)
+	var refresh := _button("Refresh")
+	refresh.pressed.connect(_refresh_assets)
+	row.add_child(refresh)
+	asset_dialog = FileDialog.new()
+	asset_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	asset_dialog.file_selected.connect(_asset_file_selected)
+	page.add_child(asset_dialog)
+	return page
+
+func _refresh_assets() -> void:
+	asset_list.clear()
+	var entries: Array[Dictionary] = repo.list_assets()
+	if entries.is_empty():
+		asset_status.text = "No assets imported yet."
+		return
+	for entry in entries:
+		asset_list.add_item("%s  ·  %d bytes" % [entry.file, entry.bytes])
+	asset_status.text = "%d asset(s) stored locally." % entries.size()
+
+func _import_asset_dialog() -> void:
+	asset_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	asset_dialog.title = "Import asset file"
+	asset_dialog.popup_centered_ratio(0.75)
+
+func _asset_file_selected(path: String) -> void:
+	var result: Dictionary = repo.import_asset(path)
+	if result.error.is_empty():
+		asset_status.text = "Imported %s." % result.asset.file
+		_notify("Asset imported.")
+		_refresh_assets()
+	else:
+		asset_status.text = result.error
 
 func _settings_page() -> VBoxContainer:
 	var page := _stack(14)
@@ -359,6 +766,13 @@ func _settings_page() -> VBoxContainer:
 	recovery_confirm.confirmed.connect(_restore_recovery)
 	recovery_confirm.canceled.connect(_cancel_recovery)
 	page.add_child(recovery_confirm)
+	var version := _card()
+	page.add_child(version)
+	var vv := _stack(10)
+	version.add_child(vv)
+	vv.add_child(_label("VERSION  /  ABOUT", 11, CYAN))
+	vv.add_child(_label("%s %s  ·  Godot 4.7.2  ·  Blueprint schema v%d" % [Config.APP_NAME, Config.APP_VERSION, Config.BLUEPRINT_SCHEMA], 14, WHITE))
+	vv.add_child(_label("Local-first build. No account, no server, no cloud AI required.", 12, MUTED))
 	return page
 
 func _data_page() -> VBoxContainer:
@@ -385,6 +799,7 @@ func _data_page() -> VBoxContainer:
 	refresh_data_button.pressed.connect(_refresh_data)
 	v.add_child(refresh_data_button)
 	v.add_child(_label("Settings snapshots and diagnostic logs are separate from application binaries. Backup and restore are currently manual; see the development instructions.", 12, MUTED))
+	v.add_child(_label("Creature, life, environment and asset data live in their own local folders under the user-data directory. Verify a copied backup with tools/verify_backup.py.", 12, MUTED))
 	return page
 
 func _refresh_data() -> void:
@@ -487,19 +902,33 @@ func _restore_recovery() -> void:
 func _navigate(id: String) -> void:
 	if not pages.has(id):
 		return
+	state.navigate(id)
 	current_page = id
 	for key in pages:
 		pages[key].visible = key == id
-		nav[key].modulate = Color.WHITE if key == id else Color("9cafbc")
+	nav[key].modulate = Color.WHITE if key == id else Color("9cafbc")
 	if id == "data":
 		_refresh_data()
 	elif id == "settings":
 		_refresh_recovery()
 	elif id == "collection":
 		_refresh_collection()
-	var titles := {"home": ["YOUR WORKSPACE  /  01", "Overview"], "collection": ["YOUR WORKSPACE  /  02", "Collection"], "settings": ["YOUR WORKSPACE  /  03", "Settings"], "data": ["YOUR WORKSPACE  /  04", "Local data"], "forge": ["YOUR WORKSPACE  /  05", "Creature Forge"]}
+	elif id == "home":
+		_refresh_home()
+	elif id == "environment":
+		_refresh_environments()
+	elif id == "life":
+		_refresh_life()
+	elif id == "memory":
+		_refresh_memory()
+	elif id == "assets":
+		_refresh_assets()
+	var titles := {"home": ["YOUR WORKSPACE  /  01", "Overview"], "collection": ["YOUR WORKSPACE  /  02", "Collection"], "forge": ["YOUR WORKSPACE  /  03", "Creature Forge"], "environment": ["YOUR WORKSPACE  /  04", "Environment Studio"], "life": ["YOUR WORKSPACE  /  05", "Life Core"], "memory": ["YOUR WORKSPACE  /  06", "Memory & Learning"], "assets": ["YOUR WORKSPACE  /  07", "Asset Library"], "settings": ["YOUR WORKSPACE  /  08", "Settings"], "data": ["YOUR WORKSPACE  /  09", "Local data"]}
 	page_index.text = titles[id][0]
 	page_title.text = titles[id][1]
+
+func _notify(message: String) -> void:
+	notify_label.text = message
 
 func _apply_scale() -> void:
 	for node in text_nodes:
