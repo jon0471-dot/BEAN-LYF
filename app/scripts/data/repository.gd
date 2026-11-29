@@ -71,11 +71,26 @@ func trash_creature(id: String) -> Dictionary:
 	return {"error": "", "path": target}
 
 func get_life_profile(creature_id: String) -> Dictionary:
+	if not Blueprint.valid_id(creature_id):
+		return {"error": "Invalid creature reference."}
 	var loaded: Dictionary = life.load_latest(creature_id)
+	var creature: Dictionary = creatures.load_latest(creature_id)
 	if loaded.error.is_empty():
+		# Trashed creatures retain their life snapshots and identity; if the
+		# blueprint is still in the active repository, keep its name current.
+		if creature.error.is_empty():
+			var blueprint: Dictionary = creature.blueprint
+			loaded.profile.identity = {
+				"id": creature_id,
+				"name": str(blueprint.name),
+				"description": str(blueprint.description),
+				"attributes": loaded.profile.identity.get("attributes", {}).duplicate(true),
+			}
 		return loaded
 	if loaded.error == "Life profile folder unavailable." or loaded.error == "No life snapshots available.":
-		return {"profile": life.fresh_profile(creature_id), "revision": 0, "error": ""}
+		if not creature.error.is_empty():
+			return {"error": "Life profiles require an existing saved creature: " + creature.error}
+		return {"profile": life.fresh_profile(creature_id, str(creature.blueprint.name), str(creature.blueprint.description)), "revision": 0, "error": ""}
 	return loaded
 
 func save_life_profile(profile: Dictionary, expected_revision: int) -> Dictionary:

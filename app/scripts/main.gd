@@ -11,6 +11,7 @@ const AppState = preload("res://scripts/core/app_state.gd")
 const AppServices = preload("res://scripts/core/app_services.gd")
 const Repository = preload("res://scripts/data/repository.gd")
 const LifeCore = preload("res://scripts/life/life_core.gd")
+const SimulationEngine = preload("res://scripts/life/simulation_engine.gd")
 const Environment = preload("res://scripts/world/environment.gd")
 const BG := Color("080d16")
 const PANEL := Color("101c29")
@@ -68,9 +69,23 @@ var life_select: OptionButton
 var life_status: Label
 var life_instincts: Dictionary = {}
 var life_goals_text: TextEdit
+var life_identity_attributes: TextEdit
 var life_autonomy: OptionButton
 var life_profile: Dictionary = {}
 var life_revision := 0
+var life_engine = null
+var life_world: Dictionary = {}
+var life_dirty_ticks := 0
+var life_run_button: Button
+var life_step_button: Button
+var life_environment_select: OptionButton
+var life_speed_select: OptionButton
+var life_goal_select: OptionButton
+var life_simulation_status: Label
+var life_need_status: Label
+var life_behavior_status: Label
+var life_goal_status: Label
+var life_recent_memory: Label
 var memory_status: Label
 var memory_list: ItemList
 var asset_list: ItemList
@@ -95,7 +110,29 @@ func _ready() -> void:
 	_apply_scale()
 	_navigate(settings["start_page"])
 
+func _process(delta: float) -> void:
+	if life_engine == null or life_profile.is_empty():
+		return
+	if life_dirty_ticks >= 5:
+		_life_persist(false)
+	if not bool(life_profile.simulation.get("running", false)):
+		return
+	var advanced: Dictionary = life_engine.advance(delta)
+	if not advanced.error.is_empty():
+		life_simulation_status.text = "Simulation stopped: " + str(advanced.error)
+		life_run_button.text = "Start simulation  ▶"
+		life_step_button.disabled = false
+		return
+	var tick_count := int(advanced.ticks)
+	if tick_count > 0:
+		life_dirty_ticks += tick_count
+		_refresh_life_simulation()
+	if life_dirty_ticks >= 5:
+		_life_persist(false)
+
 func _exit_tree() -> void:
+	if life_dirty_ticks > 0:
+		_life_persist(false)
 	logger.finish()
 	services.shutdown()
 
@@ -506,12 +543,20 @@ func _life_page() -> VBoxContainer:
 	card.add_child(v)
 	v.add_child(_label("LIFE CORE  /  PROFILES", 11, VIOLET))
 	v.add_child(_label("Identity and behaviour profiles.", 28, WHITE))
-	v.add_child(_label("Edit instincts, goals and autonomy for a saved creature. These are computational parameters, not real emotions or consciousness. Simulation is not implemented yet.", 15, MUTED))
+	v.add_child(_label("Edit computational needs, goals and autonomy for a saved creature. The simulation is deterministic and local; these values are not real emotions or consciousness.", 15, MUTED))
 	life_select = _option()
 	life_select.item_selected.connect(_life_selected)
 	v.add_child(life_select)
 	life_status = _label("Select a creature to load its life profile.", 12, MUTED)
 	v.add_child(life_status)
+	v.add_child(_label("Identity name and description remain editable in Creature Forge. Add optional local attributes below (key = value).", 12, MUTED))
+	life_identity_attributes = TextEdit.new()
+	life_identity_attributes.placeholder_text = "habitat = woodland\npreferred_color = teal"
+	life_identity_attributes.custom_minimum_size.y = 64
+	v.add_child(life_identity_attributes)
+	var apply_identity := _button("Apply identity attributes")
+	apply_identity.pressed.connect(_life_apply_identity_attributes)
+	v.add_child(apply_identity)
 	for key in ["curiosity", "caution", "sociability", "energy"]:
 		var row := HBoxContainer.new()
 		v.add_child(row)
@@ -544,6 +589,54 @@ func _life_page() -> VBoxContainer:
 	var save_life := _button("Save life profile  →", true)
 	save_life.pressed.connect(_life_save)
 	v.add_child(save_life)
+
+	var simulation_card := _card()
+	page.add_child(simulation_card)
+	var simulation_column := _stack(10)
+	simulation_card.add_child(simulation_column)
+	simulation_column.add_child(_label("LIFE CORE  /  FIXED-STEP SIMULATION", 11, CYAN))
+	simulation_column.add_child(_label("Deterministic local habitat simulation", 20, WHITE))
+	simulation_column.add_child(_label("State advances on fixed one-second simulation ticks, independent of rendered frames. Paused by default for a new creature; a saved running simulation resumes when its profile is opened.", 12, MUTED))
+	var environment_row := HBoxContainer.new()
+	environment_row.add_child(_label("Habitat", 12, WHITE))
+	life_environment_select = _option()
+	life_environment_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	life_environment_select.item_selected.connect(_life_environment_changed)
+	environment_row.add_child(life_environment_select)
+	simulation_column.add_child(environment_row)
+	var speed_row := HBoxContainer.new()
+	speed_row.add_child(_label("Speed", 12, WHITE))
+	life_speed_select = _option()
+	for speed in SimulationEngine.SPEEDS:
+		life_speed_select.add_item("%s×" % str(speed))
+		life_speed_select.set_item_metadata(life_speed_select.item_count - 1, speed)
+	life_speed_select.item_selected.connect(_life_speed_changed)
+	speed_row.add_child(life_speed_select)
+	life_run_button = _button("Start simulation  ▶", true)
+	life_run_button.pressed.connect(_toggle_life_simulation)
+	speed_row.add_child(life_run_button)
+	life_step_button = _button("Step one tick")
+	life_step_button.pressed.connect(_life_step_once)
+	speed_row.add_child(life_step_button)
+	simulation_column.add_child(speed_row)
+	life_simulation_status = _label("Select a creature to inspect its simulation state.", 12, MUTED)
+	simulation_column.add_child(life_simulation_status)
+	life_need_status = _label("Needs: —", 12, WHITE)
+	simulation_column.add_child(life_need_status)
+	life_behavior_status = _label("Current behaviour: —", 12, WHITE)
+	simulation_column.add_child(life_behavior_status)
+	life_goal_status = _label("Current goal: —", 12, WHITE)
+	simulation_column.add_child(life_goal_status)
+	var cancel_row := HBoxContainer.new()
+	life_goal_select = _option()
+	life_goal_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cancel_row.add_child(life_goal_select)
+	var cancel_goal := _button("Cancel selected goal")
+	cancel_goal.pressed.connect(_life_cancel_goal)
+	cancel_row.add_child(cancel_goal)
+	simulation_column.add_child(cancel_row)
+	life_recent_memory = _label("Recent experiences will appear here.", 12, MUTED)
+	simulation_column.add_child(life_recent_memory)
 	return page
 
 func _refresh_life() -> void:
@@ -566,6 +659,8 @@ func _refresh_life() -> void:
 func _life_selected(index: int) -> void:
 	if index < 0 or life_select.item_count == 0:
 		return
+	if not life_profile.is_empty() and life_dirty_ticks > 0:
+		_life_persist(false)
 	var creature_id: String = life_select.get_item_metadata(index)
 	var loaded: Dictionary = repo.get_life_profile(creature_id)
 	if not loaded.error.is_empty():
@@ -573,14 +668,208 @@ func _life_selected(index: int) -> void:
 		return
 	life_profile = loaded.profile
 	life_revision = loaded.revision
+	life_dirty_ticks = 0
 	for key in life_instincts:
 		life_instincts[key].set_value_no_signal(float(life_profile.instincts[key]))
 	var lines: Array[String] = []
 	for goal in life_profile.goals:
-		lines.append("%s | %s" % [goal.text, goal.priority])
+		if str(goal.get("status", "active")) in ["active", "paused"]:
+			lines.append("%s | %s" % [goal.text, goal.priority])
 	life_goals_text.text = "\n".join(lines)
 	life_autonomy.select(["none", "supervised", "autonomous"].find(life_profile.memory.autonomy))
+	var identity_lines: Array[String] = []
+	var identity_keys: Array = life_profile.identity.attributes.keys()
+	identity_keys.sort()
+	for attribute_key in identity_keys:
+		identity_lines.append("%s = %s" % [str(attribute_key), str(life_profile.identity.attributes[attribute_key])])
+	life_identity_attributes.text = "\n".join(identity_lines)
+	life_engine = SimulationEngine.new()
+	_refresh_life_environments()
 	life_status.text = "Loaded life profile (revision %d)." % life_revision
+	_refresh_life_simulation()
+
+func _refresh_life_environments() -> void:
+	if life_environment_select == null:
+		return
+	life_environment_select.clear()
+	life_environment_select.add_item("Default habitat")
+	life_environment_select.set_item_metadata(0, "")
+	var selected := 0
+	for entry in repo.list_environments():
+		if entry.has("error"):
+			continue
+		life_environment_select.add_item(str(entry.name))
+		var option_index := life_environment_select.item_count - 1
+		life_environment_select.set_item_metadata(option_index, str(entry.id))
+		if str(entry.id) == str(life_profile.simulation.get("environment_id", "")):
+			selected = option_index
+	life_environment_select.select(selected)
+	_life_load_environment(str(life_environment_select.get_item_metadata(selected)))
+
+func _life_environment_changed(index: int) -> void:
+	if index < 0 or life_profile.is_empty():
+		return
+	_life_load_environment(str(life_environment_select.get_item_metadata(index)))
+	if life_engine != null and life_engine.error_message.is_empty():
+		life_dirty_ticks += 1
+		_life_persist(true)
+	_refresh_life_simulation()
+
+func _life_load_environment(environment_id: String) -> void:
+	if environment_id.is_empty():
+		life_world = Environment.fresh("Default habitat")
+		life_world.id = "00000000-0000-4000-8000-000000000001"
+	else:
+		var loaded: Dictionary = repo.environments.load_latest(environment_id)
+		if not loaded.error.is_empty():
+			life_simulation_status.text = "Could not load habitat: " + str(loaded.error)
+			return
+		life_world = loaded.environment
+	if life_engine == null:
+		life_engine = SimulationEngine.new()
+	var problem: String = life_engine.bind(life_profile, life_world)
+	if not problem.is_empty():
+		life_simulation_status.text = "Simulation unavailable: " + problem
+		return
+	if life_speed_select != null:
+		for option_index in range(life_speed_select.item_count):
+			if is_equal_approx(float(life_speed_select.get_item_metadata(option_index)), float(life_profile.simulation.speed)):
+				life_speed_select.select(option_index)
+				break
+
+func _life_speed_changed(index: int) -> void:
+	if life_engine == null or index < 0:
+		return
+	var speed := float(life_speed_select.get_item_metadata(index))
+	var problem: String = life_engine.set_speed(speed)
+	if not problem.is_empty():
+		life_simulation_status.text = problem
+	else:
+		life_dirty_ticks += 1
+		_life_persist(true)
+		_refresh_life_simulation()
+
+func _toggle_life_simulation() -> void:
+	if life_profile.is_empty() or life_engine == null:
+		life_status.text = "Select a saved creature before starting simulation."
+		return
+	if bool(life_profile.simulation.running):
+		life_engine.pause()
+		life_run_button.text = "Resume simulation  ▶"
+		life_step_button.disabled = false
+		life_simulation_status.text = "Paused at tick %d." % int(life_profile.simulation.tick)
+	else:
+		var problem: String = life_engine.start()
+		if not problem.is_empty():
+			life_simulation_status.text = "Simulation unavailable: " + problem
+			return
+		life_run_button.text = "Pause simulation Ⅱ"
+		life_step_button.disabled = true
+		life_simulation_status.text = "Running at tick %d." % int(life_profile.simulation.tick)
+	_life_persist(true)
+	_refresh_life_simulation()
+
+func _life_step_once() -> void:
+	if life_engine == null or life_profile.is_empty() or bool(life_profile.simulation.running):
+		return
+	var stepped: Dictionary = life_engine.step_once()
+	if not stepped.error.is_empty():
+		life_simulation_status.text = "Step failed: " + str(stepped.error)
+		return
+	life_dirty_ticks += 1
+	_refresh_life_simulation()
+	_life_persist(true)
+
+func _life_cancel_goal() -> void:
+	if life_engine == null or life_goal_select.selected < 0:
+		return
+	var goal_id := str(life_goal_select.get_item_metadata(life_goal_select.selected))
+	var problem: String = life_engine.cancel_goal(goal_id)
+	if not problem.is_empty():
+		life_simulation_status.text = problem
+		return
+	life_dirty_ticks += 1
+	_life_persist(true)
+	_refresh_life_simulation()
+
+func _life_persist(force: bool) -> void:
+	if life_profile.is_empty() or (not force and life_dirty_ticks <= 0):
+		return
+	var result: Dictionary = repo.save_life_profile(life_profile, life_revision)
+	if result.error.is_empty():
+		life_revision = int(result.revision)
+		life_dirty_ticks = 0
+		life_status.text = "Life and simulation state saved (revision %d)." % life_revision
+	else:
+		life_status.text = "Save failed; previous snapshot retained: " + str(result.error)
+		life_simulation_status.text = "Checkpoint pending: " + str(result.error)
+
+func _refresh_life_simulation() -> void:
+	if life_profile.is_empty() or not life_profile.has("simulation"):
+		return
+	var state: Dictionary = life_profile.simulation
+	var running := bool(state.get("running", false))
+	if life_run_button != null:
+		life_run_button.text = "Pause simulation Ⅱ" if running else "Resume simulation  ▶" if int(state.get("tick", 0)) > 0 else "Start simulation  ▶"
+	if life_step_button != null:
+		life_step_button.disabled = running
+	if life_simulation_status != null:
+		life_simulation_status.text = "%s · tick %d · seed %d · %s×" % ["Running" if running else "Paused", int(state.tick), int(state.seed), str(state.speed)]
+	var needs: Dictionary = state.needs
+	var social := "n/a" if not bool(state.get("social_applicable", false)) else "%.2f" % float(needs.social)
+	if life_need_status != null:
+		life_need_status.text = "Needs (computational): energy %.2f · hunger %.2f · rest %.2f · curiosity %.2f · comfort %.2f · social %s" % [float(needs.energy), float(needs.hunger), float(needs.rest), float(needs.curiosity), float(needs.comfort), social]
+	if life_behavior_status != null:
+		var behaviour: Dictionary = state.current_behaviour
+		var action_info: Dictionary = SimulationEngine.ACTION_CATALOG.get(str(behaviour.action), {})
+		life_behavior_status.text = "Current behaviour: %s%s" % [str(action_info.get("label", behaviour.action)), " · target " + str(behaviour.target_id) if not str(behaviour.target_id).is_empty() else ""]
+	if life_goal_status != null:
+		var goal: Dictionary = state.current_goal
+		life_goal_status.text = "Current goal: %s · priority %.2f · progress %.0f%%" % [str(goal.get("text", "—")), float(goal.get("priority", 0.0)), float(goal.get("progress", 0.0)) * 100.0]
+	if life_goal_select != null:
+		var previous_id := str(life_goal_select.get_item_metadata(life_goal_select.selected)) if life_goal_select.selected >= 0 else ""
+		life_goal_select.clear()
+		for item in life_profile.goals:
+			life_goal_select.add_item("%s · %s · %.0f%%" % [str(item.text), str(item.status), float(item.get("progress", 0.0)) * 100.0])
+			life_goal_select.set_item_metadata(life_goal_select.item_count - 1, str(item.id))
+			if str(item.id) == previous_id:
+				life_goal_select.select(life_goal_select.item_count - 1)
+		if life_goal_select.item_count > 0 and life_goal_select.selected < 0:
+			life_goal_select.select(0)
+		life_goal_select.disabled = life_goal_select.item_count == 0
+	if life_recent_memory != null:
+		var recent := LifeCore.retrieve_memories(life_profile.memory, "", 5)
+		var lines: Array[String] = []
+		for entry in recent:
+			lines.append("• tick %d · %s" % [int(entry.tick), str(entry.text)])
+		life_recent_memory.text = "Recent experiences:\n" + ("\n".join(lines) if not lines.is_empty() else "No recorded experiences yet.")
+
+func _life_apply_identity_attributes() -> void:
+	if life_profile.is_empty():
+		life_status.text = "Select a creature first."
+		return
+	var attributes: Dictionary = {}
+	for line in life_identity_attributes.text.split("\n"):
+		if line.strip_edges().is_empty():
+			continue
+		var separator := line.find("=")
+		if separator <= 0:
+			life_status.text = "Identity attributes must use 'key = value' per line."
+			return
+		var key := line.substr(0, separator).strip_edges()
+		var value := line.substr(separator + 1).strip_edges()
+		if not key.is_valid_identifier() or key.length() > 64 or value.length() > 256 or attributes.has(key):
+			life_status.text = "Identity attribute keys must be unique identifiers and values at most 256 characters."
+			return
+		attributes[key] = value
+	var candidate: Dictionary = life_profile.duplicate(true)
+	candidate.identity.attributes = attributes
+	var problem: String = repo.life.validate(candidate)
+	if not problem.is_empty():
+		life_status.text = problem
+		return
+	life_profile.identity.attributes = attributes
+	life_status.text = "Identity attributes staged. Save the life profile to persist."
 
 func _life_instinct_changed(value: float, key: String) -> void:
 	if life_profile.is_empty():
@@ -591,9 +880,16 @@ func _life_apply_goals() -> void:
 	if life_profile.is_empty():
 		return
 	var goals: Array = []
+	var seen_ids: Dictionary = {}
+	for existing in life_profile.goals:
+		if str(existing.get("status", "active")) in ["complete", "cancelled"]:
+			goals.append(existing.duplicate(true))
+			seen_ids[str(existing.id)] = true
 	for line in life_goals_text.text.split("\n"):
+		if line.strip_edges().is_empty():
+			continue
 		var parts := line.split("|")
-		if parts.size() != 2:
+		if parts.size() != 2 or not parts[1].strip_edges().is_valid_float():
 			life_status.text = "Goals must be 'text | priority' per line."
 			return
 		var text := parts[0].strip_edges()
@@ -601,13 +897,18 @@ func _life_apply_goals() -> void:
 		if text.is_empty() or priority < 0.0 or priority > 1.0:
 			life_status.text = "Goal priority must be 0-1 with non-empty text."
 			return
-		goals.append(LifeCore.goal("g%d" % goals.size(), text, priority))
+		var goal_id := "g%d" % goals.size()
+		while seen_ids.has(goal_id):
+			goal_id += "x"
+		seen_ids[goal_id] = true
+		goals.append(LifeCore.goal(goal_id, text, priority))
 	var problem: String = LifeCore.validate_goals(goals)
 	if not problem.is_empty():
 		life_status.text = problem
 		return
 	life_profile.goals = goals
 	life_status.text = "Goals staged. Save the profile to persist."
+	_refresh_life_simulation()
 
 func _life_autonomy_changed(index: int) -> void:
 	if life_profile.is_empty():
@@ -621,8 +922,10 @@ func _life_save() -> void:
 	var result: Dictionary = repo.save_life_profile(life_profile, life_revision)
 	if result.error.is_empty():
 		life_revision = result.revision
-		life_status.text = "Saved life profile revision %d." % life_revision
+		life_dirty_ticks = 0
+		life_status.text = "Saved life and simulation profile revision %d." % life_revision
 		_notify("Life profile saved.")
+		_refresh_life_simulation()
 	else:
 		life_status.text = result.error
 

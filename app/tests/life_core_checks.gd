@@ -1,0 +1,194 @@
+extends SceneTree
+## M4 fixed-step simulation regression suite. All persistence uses the test
+## runner's isolated user-data directory; no live user files are touched.
+const Blueprint = preload("res://scripts/forge/blueprint.gd")
+const LifeCore = preload("res://scripts/life/life_core.gd")
+const Engine = preload("res://scripts/life/simulation_engine.gd")
+const Environment = preload("res://scripts/world/environment.gd")
+const LifeStore = preload("res://scripts/data/life_store.gd")
+const Repository = preload("res://scripts/data/repository.gd")
+
+var passed := 0
+var failed := 0
+
+func check(condition: bool, label: String) -> void:
+	if condition:
+		passed += 1
+	else:
+		failed += 1
+		push_error("FAIL: " + label)
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func _run() -> void:
+	var test_root := OS.get_environment("BEAN_LYF_TEST_ROOT").replace("\\", "/").simplify_path()
+	var user_path := ProjectSettings.globalize_path("user://").replace("\\", "/").simplify_path()
+	if test_root.is_empty() or not user_path.begins_with(test_root + "/"):
+		push_error("Unsafe M4 test user-data directory")
+		quit(2)
+		return
+	var base := "user://m4_life_core_checks"
+	var repository := Repository.new(base.path_join("creatures"), base.path_join("life"), base.path_join("environments"), base.path_join("assets"))
+	var creature := Blueprint.fresh()
+	creature.name = "M4 Test Creature"
+	creature.description = "A deterministic simulation fixture."
+	creature.components.append(Blueprint.component("body"))
+	var saved_creature: Dictionary = repository.save_creature(creature, 0)
+	check(saved_creature.get("error", "") == "", "test creature saves through existing repository")
+	var loaded_profile: Dictionary = repository.get_life_profile(creature.id)
+	check(loaded_profile.get("error", "") == "", "profile is created for saved creature")
+	var profile: Dictionary = loaded_profile.profile
+	check(profile.identity.id == creature.id and profile.identity.name == creature.name, "life identity follows stable blueprint identity")
+	check(profile.simulation.creature_id == creature.id, "simulation state pins the stable creature ID")
+	check(LifeCore.validate_simulation(profile.simulation, creature.id).is_empty(), "fresh simulation state validates")
+	var legacy_blueprint := Blueprint.fresh()
+	legacy_blueprint.schema = Blueprint.LEGACY_VERSION
+	legacy_blueprint.components.append(Blueprint.component("body"))
+	legacy_blueprint.components[0].erase("parent_id")
+	legacy_blueprint.components[0].erase("rotation")
+	legacy_blueprint.erase("animations")
+	var migrated_blueprint: Dictionary = Blueprint.migrate(legacy_blueprint)
+	check(Blueprint.validate(migrated_blueprint).is_empty(), "M4 accepts migrated blueprint v1 through existing migration")
+	check(migrated_blueprint.id == legacy_blueprint.id and migrated_blueprint.components[0].id == legacy_blueprint.components[0].id, "blueprint migration preserves stable identity and component IDs")
+	check(legacy_blueprint.schema == Blueprint.LEGACY_VERSION, "blueprint migration does not mutate legacy source data")
+
+	# Need update and deterministic goal selection.
+	profile.simulation.needs = {"energy": 1.0, "hunger": 0.98, "rest": 1.0, "curiosity": 0.0, "comfort": 1.0, "social": 1.0}
+	var world := Environment.fresh("Need test habitat")
+	world.objects.append(Environment.world_object("food", world.width * 0.5, world.height * 0.5))
+	var engine := Engine.new()
+	check(engine.bind(profile, world) == "", "engine binds valid profile and environment")
+	var initial_hunger := float(profile.simulation.needs.hunger)
+	var one_step: Dictionary = engine.step_once()
+	check(one_step.error.is_empty() and int(profile.simulation.tick) == 1, "one fixed step advances exactly one tick")
+	check(float(profile.simulation.needs.hunger) < initial_hunger, "available food satisfies hunger need")
+	check(profile.simulation.current_behaviour.action == "seek_resources", "high hunger selects resource-seeking behaviour")
+	check(not profile.memory.entries.is_empty(), "resource event is recorded as memory")
+	check(LifeCore.retrieve_memories(profile.memory, "food resource", 4).size() > 0, "decision memory can be retrieved by relevant query")
+	var remembered: Dictionary = engine.select_decision()
+	check(remembered.error.is_empty() and int(remembered.memories_consulted) > 0, "decision selection consults previous experiences")
+
+	# Goal priority, progress, completion and cancellation.
+	var goal_profile: Dictionary = repository.get_life_profile(creature.id).profile
+	goal_profile.simulation.needs = {"energy": 1.0, "hunger": 0.0, "rest": 1.0, "curiosity": 0.0, "comfort": 1.0, "social": 1.0}
+	goal_profile.goals = [LifeCore.goal("goal-explore", "Explore the habitat", 1.0)]
+	var goal_engine := Engine.new()
+	check(goal_engine.bind(goal_profile, Environment.fresh("Goal habitat")) == "", "goal engine binds")
+	var decision: Dictionary = goal_engine.select_decision()
+	check(decision.error.is_empty() and decision.decision.goal_id == "goal-explore", "highest-priority active goal wins deterministic selection")
+	for _tick in range(4):
+		var goal_step: Dictionary = goal_engine.step_once()
+		check(goal_step.error.is_empty(), "high-priority explore goal step completes")
+	check(goal_profile.goals[0].status == "complete" and is_equal_approx(float(goal_profile.goals[0].progress), 1.0), "goal progress reaches completion state")
+	goal_profile.goals.append(LifeCore.goal("goal-cancel", "Find food", 0.3))
+	check(goal_engine.cancel_goal("goal-cancel") == "" and goal_profile.goals[1].status == "cancelled", "goal cancellation is explicit and persisted in profile")
+
+	# Behaviour rules: rest, explore, interaction and environmental response.
+	var behaviour_profile: Dictionary = repository.get_life_profile(creature.id).profile
+	var behaviour_world := Environment.fresh("Behaviour habitat")
+	behaviour_profile.simulation.needs = {"energy": 0.0, "hunger": 0.0, "rest": 0.0, "curiosity": 0.0, "comfort": 1.0, "social": 1.0}
+	var rest_engine := Engine.new()
+	check(rest_engine.bind(behaviour_profile, behaviour_world) == "", "rest engine binds")
+	check(rest_engine.step_once().error.is_empty() and behaviour_profile.simulation.current_behaviour.action == "rest", "low energy selects rest")
+
+	var explore_profile: Dictionary = repository.get_life_profile(creature.id).profile
+	explore_profile.simulation.needs = {"energy": 1.0, "hunger": 0.0, "rest": 1.0, "curiosity": 1.0, "comfort": 1.0, "social": 1.0}
+	var explore_engine := Engine.new()
+	check(explore_engine.bind(explore_profile, Environment.fresh("Explore habitat")) == "", "explore engine binds")
+	var old_position: Dictionary = explore_profile.simulation.position.duplicate(true)
+	check(explore_engine.step_once().error.is_empty() and explore_profile.simulation.current_behaviour.action == "explore", "high curiosity selects explore")
+	check(explore_profile.simulation.position != old_position, "exploration changes position with seeded movement")
+
+	var social_profile: Dictionary = repository.get_life_profile(creature.id).profile
+	social_profile.simulation.needs = {"energy": 1.0, "hunger": 0.0, "rest": 1.0, "curiosity": 0.0, "comfort": 1.0, "social": 0.0}
+	var social_world := Environment.fresh("Social habitat")
+	social_world.placements.append(Environment.placement("00000000-0000-4000-8000-000000000099", social_world.width * 0.5, social_world.height * 0.5))
+	var social_engine := Engine.new()
+	check(social_engine.bind(social_profile, social_world) == "", "social engine binds")
+	check(social_engine.step_once().error.is_empty() and social_profile.simulation.current_behaviour.action == "interact", "social need selects interaction when another entity is nearby")
+	check(bool(social_profile.simulation.social_applicable), "social need is applicable when another creature is present")
+
+	var comfort_profile: Dictionary = repository.get_life_profile(creature.id).profile
+	comfort_profile.simulation.needs = {"energy": 1.0, "hunger": 0.0, "rest": 1.0, "curiosity": 0.0, "comfort": 0.0, "social": 1.0}
+	var comfort_world := Environment.fresh("Shelter habitat")
+	comfort_world.objects.append(Environment.world_object("shelter", comfort_world.width * 0.5, comfort_world.height * 0.5))
+	comfort_world.conditions.temperature = 1.0
+	var comfort_engine := Engine.new()
+	check(comfort_engine.bind(comfort_profile, comfort_world) == "", "comfort engine binds")
+	check(comfort_engine.step_once().error.is_empty() and comfort_profile.simulation.current_behaviour.action == "respond_environment", "environment mismatch selects responsive shelter behaviour")
+
+	# Fixed-step clock, pause/resume and configurable simulation speed.
+	var clock_profile: Dictionary = repository.get_life_profile(creature.id).profile
+	var clock_engine := Engine.new()
+	check(clock_engine.bind(clock_profile, Environment.fresh("Clock habitat")) == "", "clock engine binds")
+	check(clock_engine.start() == "", "simulation starts")
+	check(int(clock_engine.advance(0.5).ticks) == 0, "half a simulation second does not tick early")
+	clock_engine.pause()
+	check(int(clock_engine.advance(2.0).ticks) == 0, "paused simulation does not advance")
+	check(clock_engine.start() == "", "simulation resumes")
+	check(int(clock_engine.advance(0.5).ticks) == 1, "pause/resume preserves fixed-step accumulator")
+	check(clock_engine.set_speed(2.0) == "", "simulation speed can be changed")
+	check(int(clock_engine.advance(0.5).ticks) == 1, "2x speed advances one tick per half wall-second")
+	check(not clock_engine.set_speed(3.0).is_empty(), "unsupported speed is rejected")
+	check(int(clock_profile.simulation.tick) == 2, "clock tests leave exact tick count")
+
+	# Reproducible seeded replay across independent engines.
+	var replay_a: Dictionary = repository.get_life_profile(creature.id).profile
+	replay_a.simulation.seed = 1234567
+	replay_a.simulation.rng_state = 1234567
+	replay_a.simulation.needs = {"energy": 1.0, "hunger": 0.0, "rest": 1.0, "curiosity": 1.0, "comfort": 1.0, "social": 1.0}
+	var replay_b: Dictionary = replay_a.duplicate(true)
+	var replay_world := Environment.fresh("Replay habitat")
+	var replay_engine_a := Engine.new()
+	var replay_engine_b := Engine.new()
+	check(replay_engine_a.bind(replay_a, replay_world) == "" and replay_engine_b.bind(replay_b, replay_world) == "", "replay engines bind")
+	for _tick in range(32):
+		check(replay_engine_a.step_once().error.is_empty() and replay_engine_b.step_once().error.is_empty(), "paired deterministic replay steps")
+	check(JSON.stringify(replay_a.simulation) == JSON.stringify(replay_b.simulation), "same controlled seed reproduces full simulation state")
+	check(JSON.stringify(replay_a.memory) == JSON.stringify(replay_b.memory), "same controlled seed reproduces memory events")
+	check(LifeCore.stable_seed(creature.id) == int(profile.simulation.seed), "identity-derived default seed is stable")
+
+	# Versioned life profile save/load and v1 migration preserve identity.
+	var life_store: RefCounted = repository.life
+	var saved_profile: Dictionary = repository.get_life_profile(creature.id).profile
+	saved_profile.simulation.tick = 17
+	saved_profile.identity.attributes = {"habitat": "woodland", "temperament": "curious"}
+	var saved: Dictionary = life_store.save(saved_profile, 0)
+	check(saved.get("error", "") == "" and int(saved.get("revision", 0)) == 1, "simulation state persists through existing life snapshot store")
+	var restarted_store := LifeStore.new(base.path_join("life"))
+	var reloaded: Dictionary = restarted_store.load_latest(creature.id)
+	check(reloaded.get("error", "") == "" and int(reloaded.profile.simulation.tick) == 17, "simulation state restores after repository/store restart")
+	check(reloaded.profile.identity.id == creature.id and reloaded.profile.identity.name == creature.name, "identity survives profile reload")
+	check(reloaded.profile.identity.attributes.habitat == "woodland", "editable identity attributes survive persistence")
+
+	var legacy_id := "00000000-0000-4000-8000-000000000088"
+	var legacy_profile := {"schema": 1, "creature_id": legacy_id, "instincts": LifeCore.instincts(), "goals": [LifeCore.goal("legacy-goal", "Explore", 0.6)], "memory": {"identity_id": legacy_id, "entries": [LifeCore.memory_entry("experience", "old event", 3)], "autonomy": "supervised"}}
+	var legacy_folder := base.path_join("legacy_life").path_join(legacy_id)
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(legacy_folder))
+	var legacy_file := FileAccess.open(legacy_folder.path_join("snapshot_%020d.json" % 1), FileAccess.WRITE)
+	legacy_file.store_string(JSON.stringify(legacy_profile))
+	legacy_file.close()
+	var legacy_store := LifeStore.new(base.path_join("legacy_life"))
+	var migrated: Dictionary = legacy_store.load_latest(legacy_id)
+	check(migrated.get("error", "") == "" and int(migrated.profile.schema) == 2, "legacy life profile schema v1 migrates in memory to v2")
+	check(migrated.profile.simulation.creature_id == legacy_id and migrated.profile.memory.entries[0].text == "old event", "migration preserves identity and prior memory")
+	var migrated_save: Dictionary = legacy_store.save(migrated.profile, int(migrated.revision))
+	check(migrated_save.get("error", "") == "" and int(migrated_save.revision) == 2, "migrated v1 profile writes a new v2 snapshot without overwriting history")
+
+	var invalid_profile: Dictionary = profile.duplicate(true)
+	invalid_profile.simulation.needs.energy = 2.0
+	check(not life_store.validate(invalid_profile).is_empty(), "invalid/incomplete simulation values are rejected before save")
+	check(not LifeCore.validate_simulation({"schema": 1}, creature.id).is_empty(), "incomplete restored simulation state reports an error")
+	check(LifeCore.validate_goals([LifeCore.goal("x", "ok", 0.5), LifeCore.goal("x", "duplicate", 0.4)]) != "", "duplicate goal identities are rejected")
+	var configurable_profile: Dictionary = repository.get_life_profile(creature.id).profile
+	var configurable_engine := Engine.new()
+	check(configurable_engine.bind(configurable_profile, Environment.fresh("Rules habitat")) == "", "configurable rule engine binds")
+	check(configurable_engine.configure_need_rule("hunger", 0.0, 0.5, 0.05, {}) == "", "need range and drift can be configured")
+	configurable_profile.simulation.needs.hunger = 0.3
+	check(configurable_engine.step_once().error.is_empty(), "configured need rule step runs")
+	check(is_equal_approx(float(configurable_profile.simulation.needs.hunger), 0.35), "configured drift is applied within configured range")
+	check(not configurable_engine.configure_need_rule("unknown", 0.0, 1.0, 0.0).is_empty(), "unknown need rules are rejected")
+
+	print("M4 LIFE CORE: %d passed, %d failed" % [passed, failed])
+	quit(1 if failed > 0 else 0)
