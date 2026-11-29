@@ -27,3 +27,6 @@ mono_crash.*.json
 # Python development/test artifacts
 __pycache__/
 *.py[cod]
+
+# Local engineering-skills reference clone (not vendored; see docs/M2_CREATURE_FORGE.md)
+references/

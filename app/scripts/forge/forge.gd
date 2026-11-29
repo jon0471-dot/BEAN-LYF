@@ -1,9 +1,11 @@
 extends VBoxContainer
-## Initial Creature Forge vertical slice. Storage is provisional; no Life Engine.
+## Creature Forge: hierarchical blueprint editor with canvas interaction,
+## editable animations and provisional local storage. No Life Engine.
 const Blueprint = preload("res://scripts/forge/blueprint.gd")
 const Store = preload("res://scripts/forge/blueprint_store.gd")
 const Interpreter = preload("res://scripts/forge/interpreter.gd")
 const Preview = preload("res://scripts/forge/preview.gd")
+const Animation = preload("res://scripts/forge/animation.gd")
 var store = Store.new()
 var model: Dictionary = Blueprint.fresh()
 var revision := 0
@@ -34,6 +36,14 @@ var idle_toggle: CheckButton
 var part_actions: Array[Button] = []
 var undo_button: Button
 var redo_button: Button
+var rotation_spin: SpinBox
+var parent_select: OptionButton
+var anim_select: OptionButton
+var anim_play_button: Button
+var anim_time_slider: HSlider
+var reduced_toggle: CheckButton
+var anim_playing := false
+var _drag_checkpointed := false
 
 func _ready() -> void:
 	theme = _make_theme()
@@ -173,6 +183,22 @@ func _build() -> void:
 		spin.value_changed.connect(_number_changed.bind(field))
 		row.add_child(spin)
 		fields[field] = spin
+	var rotation_row := HBoxContainer.new()
+	editor.add_child(rotation_row)
+	var rotation_label := _title("Rotation")
+	rotation_label.custom_minimum_size.x = 70
+	rotation_row.add_child(rotation_label)
+	rotation_spin = SpinBox.new()
+	rotation_spin.min_value = -180
+	rotation_spin.max_value = 180
+	rotation_spin.step = 1
+	rotation_spin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rotation_spin.value_changed.connect(_rotation_changed)
+	rotation_row.add_child(rotation_spin)
+	editor.add_child(_title("Parent  /  empty means root"))
+	parent_select = OptionButton.new()
+	parent_select.item_selected.connect(_parent_changed)
+	editor.add_child(parent_select)
 	color_edit = LineEdit.new()
 	color_edit.placeholder_text = "#RRGGBB"
 	editor.add_child(color_edit)
@@ -189,13 +215,41 @@ func _build() -> void:
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right.add_theme_constant_override("separation", 8)
 	columns.add_child(right)
-	right.add_child(_title("LIVE 2D PREVIEW  /  visual only", 12))
+	right.add_child(_title("LIVE 2D PREVIEW  /  drag to move, cyan dot resizes, violet dot rotates", 12))
 	preview = Preview.new()
+	preview.component_clicked.connect(_canvas_clicked)
+	preview.component_moved.connect(_canvas_moved)
+	preview.component_resized.connect(_canvas_resized)
+	preview.component_rotated.connect(_canvas_rotated)
+	preview.drag_finished.connect(_canvas_drag_finished)
 	right.add_child(preview)
 	idle_toggle = CheckButton.new()
 	idle_toggle.text = "Idle motion preview"
 	idle_toggle.toggled.connect(preview.set_idle)
 	right.add_child(idle_toggle)
+	right.add_child(_title("ANIMATION  /  editable tracks, deterministic playback", 12))
+	anim_select = OptionButton.new()
+	anim_select.add_item("None")
+	for preset_name in ["idle", "blink", "bob", "turn", "move", "interact"]:
+		anim_select.add_item(preset_name.capitalize())
+	anim_select.item_selected.connect(_anim_selected)
+	right.add_child(anim_select)
+	var anim_row := HBoxContainer.new()
+	anim_row.add_theme_constant_override("separation", 8)
+	right.add_child(anim_row)
+	anim_play_button = _button("Play", _anim_play_toggled)
+	anim_row.add_child(anim_play_button)
+	anim_time_slider = HSlider.new()
+	anim_time_slider.min_value = 0.0
+	anim_time_slider.max_value = 2.0
+	anim_time_slider.step = 0.01
+	anim_time_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	anim_time_slider.value_changed.connect(_anim_time_changed)
+	anim_row.add_child(anim_time_slider)
+	reduced_toggle = CheckButton.new()
+	reduced_toggle.text = "Reduced motion (no animation playback)"
+	reduced_toggle.toggled.connect(_reduced_toggled)
+	right.add_child(reduced_toggle)
 	right.add_child(_title("CUSTOM PROPERTY  /  text only", 12))
 	property_key = LineEdit.new()
 	property_key.placeholder_text = "Property name"
@@ -238,7 +292,8 @@ func _sync() -> void:
 	name_edit.text = model.name
 	list.clear()
 	for part in model.components:
-		list.add_item("%s · %s · %s" % [part.kind.capitalize(), part.shape, part.color])
+		var prefix := "  ↳ " if not part.get("parent_id", "").is_empty() else ""
+		list.add_item("%s%s · %s · %s" % [prefix, part.kind.capitalize(), part.shape, part.color])
 	if selected >= model.components.size(): selected = model.components.size() - 1
 	if selected >= 0:
 		list.select(selected)
@@ -246,6 +301,8 @@ func _sync() -> void:
 		shape.select(Blueprint.SHAPES.find(part.shape))
 		pattern.select(Blueprint.PATTERNS.find(part.pattern))
 		for field in fields: fields[field].set_value_no_signal(float(part[field]))
+		rotation_spin.set_value_no_signal(float(part.get("rotation", 0.0)))
+		_refresh_parent_options(part)
 		color_edit.text = part.color
 		var points: Array[String] = []
 		for p in part.points: points.append("%s,%s" % [p[0], p[1]])
@@ -253,17 +310,60 @@ func _sync() -> void:
 	else:
 		color_edit.text = ""
 		polygon_edit.text = ""
+		rotation_spin.set_value_no_signal(0.0)
+		parent_select.clear()
+		parent_select.add_item("None (root)")
 	shape.disabled = selected < 0
 	pattern.disabled = selected < 0
 	for button in part_actions: button.disabled = selected < 0
 	undo_button.disabled = undo_stack.is_empty()
 	redo_button.disabled = redo_stack.is_empty()
 	for field in fields: fields[field].editable = selected >= 0
+	rotation_spin.editable = selected >= 0
+	parent_select.disabled = selected < 0
 	var property_lines: Array[String] = []
 	for key in model.properties: property_lines.append(key + ": " + model.properties[key])
 	properties_label.text = "\n".join(property_lines) if not property_lines.is_empty() else "No custom properties."
 	preview.show_blueprint(model)
+	preview.set_selected(selected)
+	_refresh_animation_controls()
 	syncing = false
+
+func _refresh_parent_options(part: Dictionary) -> void:
+	parent_select.clear()
+	parent_select.add_item("None (root)")
+	parent_select.set_item_metadata(0, "")
+	var current: String = part.get("parent_id", "")
+	var current_index := 0
+	for i in range(model.components.size()):
+		var candidate: Dictionary = model.components[i]
+		if candidate.id == part.id:
+			continue
+		parent_select.add_item("%s · %s" % [candidate.kind.capitalize(), candidate.shape])
+		parent_select.set_item_metadata(parent_select.item_count - 1, candidate.id)
+		if candidate.id == current:
+			current_index = parent_select.item_count - 1
+	parent_select.select(current_index)
+
+func _refresh_animation_controls() -> void:
+	var animations: Array = model.get("animations", [])
+	var index := 0
+	if anim_select.selected > 0:
+		var preset_name: String = anim_select.get_item_text(anim_select.selected).to_lower()
+		for i in range(animations.size()):
+			if animations[i].name.to_lower() == preset_name:
+				index = i + 1
+				break
+	anim_select.select(index)
+	var active: Dictionary = {}
+	if index > 0 and index - 1 < animations.size():
+		active = animations[index - 1]
+	preview.set_animation(active)
+	preview.set_playing(anim_playing and not active.is_empty())
+	anim_play_button.text = "Pause" if anim_playing else "Play"
+	anim_play_button.disabled = active.is_empty()
+	anim_time_slider.max_value = float(active.get("duration", 2.0)) if not active.is_empty() else 2.0
+	anim_time_slider.editable = not active.is_empty()
 
 func _select(index: int) -> void:
 	selected = index
@@ -281,7 +381,13 @@ func _add_part() -> void:
 func _remove_part() -> void:
 	if selected < 0: return
 	_checkpoint()
+	var removed_id: String = model.components[selected].id
+	var removed_parent: String = model.components[selected].get("parent_id", "")
 	model.components.remove_at(selected)
+	# Reparent children of the removed component so the hierarchy stays valid.
+	for part in model.components:
+		if part.get("parent_id", "") == removed_id:
+			part.parent_id = removed_parent
 	_sync()
 
 func _move_up() -> void:
@@ -321,6 +427,121 @@ func _number_changed(value: float, field: String) -> void:
 	undo_button.disabled = false
 	redo_button.disabled = true
 	preview.show_blueprint(model)
+
+func _rotation_changed(value: float) -> void:
+	if syncing or selected < 0: return
+	_checkpoint()
+	model.components[selected].rotation = value
+	undo_button.disabled = false
+	redo_button.disabled = true
+	preview.show_blueprint(model)
+
+func _parent_changed(index: int) -> void:
+	if syncing or selected < 0: return
+	var parent_id: String = parent_select.get_item_metadata(index)
+	var candidate := model.duplicate(true)
+	candidate.components[selected].parent_id = parent_id
+	var error: String = Blueprint.validate(candidate)
+	if not error.is_empty():
+		notice.text = error
+		_sync()
+		return
+	_checkpoint()
+	model = candidate
+	_sync()
+
+func _canvas_clicked(index: int) -> void:
+	_drag_checkpointed = false
+	if index >= 0:
+		selected = index
+		_sync()
+
+func _canvas_drag_checkpoint() -> void:
+	if not _drag_checkpointed:
+		_checkpoint()
+		_drag_checkpointed = true
+
+func _canvas_moved(index: int, new_x: float, new_y: float) -> void:
+	if index < 0 or index >= model.components.size(): return
+	_canvas_drag_checkpoint()
+	model.components[index].x = new_x
+	model.components[index].y = new_y
+	preview.show_blueprint(model)
+	_sync_controls_only()
+
+func _canvas_resized(index: int, new_width: float, new_height: float) -> void:
+	if index < 0 or index >= model.components.size(): return
+	_canvas_drag_checkpoint()
+	model.components[index].width = new_width
+	model.components[index].height = new_height
+	preview.show_blueprint(model)
+	_sync_controls_only()
+
+func _canvas_rotated(index: int, new_rotation: float) -> void:
+	if index < 0 or index >= model.components.size(): return
+	_canvas_drag_checkpoint()
+	model.components[index].rotation = new_rotation
+	preview.show_blueprint(model)
+	_sync_controls_only()
+
+func _canvas_drag_finished() -> void:
+	_drag_checkpointed = false
+	_sync()
+
+func _sync_controls_only() -> void:
+	syncing = true
+	if selected >= 0 and selected < model.components.size():
+		var part: Dictionary = model.components[selected]
+		for field in fields: fields[field].set_value_no_signal(float(part[field]))
+		rotation_spin.set_value_no_signal(float(part.get("rotation", 0.0)))
+	syncing = false
+
+func _anim_selected(index: int) -> void:
+	if syncing: return
+	if index <= 0:
+		anim_playing = false
+		_refresh_animation_controls()
+		return
+	var preset_name: String = anim_select.get_item_text(index).to_lower()
+	var animations: Array = model.get("animations", [])
+	for anim in animations:
+		if anim.name.to_lower() == preset_name:
+			_refresh_animation_controls()
+			return
+	var created: Dictionary = Animation.preset(preset_name, model)
+	if created.is_empty():
+		notice.text = "Preset '%s' needs a %s component." % [preset_name, "eye" if preset_name == "blink" else "body"]
+		anim_select.select(0)
+		return
+	_checkpoint()
+	model.animations.append(created)
+	_sync()
+
+func _anim_play_toggled() -> void:
+	anim_playing = not anim_playing
+	_refresh_animation_controls()
+
+func _anim_time_changed(value: float) -> void:
+	preview.play_time = value
+	preview.queue_redraw()
+
+func _reduced_toggled(enabled: bool) -> void:
+	preview.set_reduced_motion(enabled)
+
+func open_draft(id: String) -> bool:
+	var result: Dictionary = store.load_latest(id)
+	if not result.error.is_empty():
+		notice.text = result.error
+		return false
+	model = result.blueprint
+	revision = result.revision
+	selected = -1
+	undo_stack.clear()
+	redo_stack.clear()
+	anim_playing = false
+	notice.text = "Opened saved draft."
+	_sync()
+	return true
 
 func _apply_name() -> void:
 	var candidate := model.duplicate(true)

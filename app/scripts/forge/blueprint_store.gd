@@ -19,6 +19,9 @@ func read_json(path: String) -> Dictionary:
 	var problem: String = Blueprint.validate(value)
 	if not problem.is_empty(): return {"error": problem}
 	value.schema = int(value.schema)
+	# Migrate legacy v1 snapshots in memory (UUIDs preserved); the next save
+	# writes the current schema. Files on disk are never rewritten here.
+	value = Blueprint.migrate(value)
 	return {"blueprint": value, "error": ""}
 
 func list_ids() -> PackedStringArray:
