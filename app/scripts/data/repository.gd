@@ -23,6 +23,18 @@ func _init(creature_dir: String = Config.CREATURE_DIR, life_dir: String = Config
 	environments = EnvironmentStore.new(env_dir)
 	assets = AssetStore.new(asset_dir)
 
+func save_creature(blueprint: Dictionary, expected_revision: int) -> Dictionary:
+	return creatures.save(blueprint, expected_revision)
+
+func load_creature(id: String) -> Dictionary:
+	return creatures.load_latest(id)
+
+func import_blueprint(path: String) -> Dictionary:
+	return creatures.read_json(path)
+
+func export_blueprint(blueprint: Dictionary, parent: String) -> Dictionary:
+	return creatures.export_new(blueprint, parent)
+
 func list_creatures() -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for id in creatures.list_ids():

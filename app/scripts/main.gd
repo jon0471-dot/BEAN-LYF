@@ -50,7 +50,7 @@ var page_title: Label
 var page_index: Label
 var collection_list: ItemList
 var collection_status: Label
-var collection_store = BlueprintStore.new()
+# Collection uses the unified repository (repo.creatures) exclusively.
 var state = AppState.new()
 var services = AppServices.new()
 var repo = Repository.new()

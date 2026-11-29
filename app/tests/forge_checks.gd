@@ -187,6 +187,22 @@ func _run() -> void:
 	ui._save()
 	check(Blueprint.validate(ui.store.load_latest(ui.model.id).blueprint).is_empty(), "saved hierarchical blueprint reloads")
 	check(ui.open_draft(ui.model.id), "Forge open_draft reloads saved creature")
+	# Repository integration: Forge shares the unified repository store.
+	check(ui.repo != null and ui.repo.creatures == ui.store, "Forge repository shares the creature store")
+	# Custom animations: select, add keyframe, delete, save/reload fidelity.
+	ui._anim_selected(3)
+	check(ui.anim_current_name == "Bob", "UI selects Bob animation")
+	ui.anim_time_slider.value = 0.5
+	ui._anim_add_keyframe()
+	check(ui.model.animations[0].tracks[0].keyframes.size() == 4, "UI adds keyframe to custom track")
+	ui._undo()
+	check(ui.model.animations[0].tracks[0].keyframes.size() == 3, "UI undo removes added keyframe")
+	ui._anim_delete()
+	check(ui.model.animations.is_empty() and ui.anim_current_name == "", "UI deletes custom animation")
+	ui._undo()
+	check(ui.model.animations.size() == 1, "UI undo restores deleted animation")
+	ui._save()
+	check(ui.open_draft(ui.model.id) and ui.model.animations.size() == 1, "custom animation survives save and reload")
 	ui.queue_free()
 	await process_frame
 	print("FORGE RESULT ", passed, " passed, ", failed, " failed")
