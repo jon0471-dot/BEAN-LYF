@@ -14,11 +14,19 @@ never change when a renderer is added.
 The 2D renderer (`forge/preview.gd`) implements this today: hierarchical
 transforms, rotation, sampled animations, selection and drag editing.
 
-## Future 3D renderer interface (specified, not implemented)
+## M3 procedural 3D preview (implemented in code; engine verification pending)
 
-A 3D renderer will implement the same five functions, returning a
-`Node3D` canvas instead of a `Control`. It will consume the same
-blueprint fields (`parent_id` hierarchy, `rotation`, animation tracks)
-plus future material/geometry metadata added to the schema. No 3D
-models, modes or placeholders exist in this milestone; the interface is
-documented so 3D work starts from the contract, not a redesign.
+`render/creature_3d_renderer.gd` embeds a real `SubViewport` inside a
+`SubViewportContainer` (`Control`) so the current shell can host a Godot 3D
+scene without changing its UI contract. It builds `MeshInstance3D` nodes,
+materials, lights, a camera, a floor, and an `AnimationPlayer` from the
+versioned procedural component definitions in a creature project. Mesh and
+node objects are not serialized; project JSON stores parameters and rebuilds
+them on load. The existing schema-v2 2D blueprint is stored alongside the
+new project unchanged and remains renderable by `forge/preview.gd`.
+
+This is a local procedural preview—not a NIIKI result, imported GLB/glTF
+pipeline, general-purpose sculpting system, skeletal rig, or evidence that
+the external AI services are connected. Godot 4.7.2 runtime and graphical
+verification are still required. Identity, memory, and behaviour remain
+renderer-independent and Life Core simulation remains unimplemented.

@@ -27,12 +27,14 @@ by future 2D and 3D renderers and by headless tests.
 ## Product areas (shell pages)
 
 Home (recent + quick creation + counts) · Collection (search, sort,
-rename, trash, open in Forge) · Creature Forge (existing editor) ·
-Environment Studio (create/list environments) · Life Core (instinct
-sliders, goal editor, autonomy, save) · Memory & Learning (record
-browser) · Asset Library (import/list) · Settings (existing + version) ·
-Local data (existing + storage notes). Every control performs a real
-action; future subsystems are labelled, not faked.
+rename, trash, open in Forge) · Creature Forge (2D editor) · Creature
+Studio (M3 local procedural prompt-to-3D fallback, project import/export,
+manual geometry/material editing) · Environment Studio (create/list
+environments) · Life Core (instinct sliders, goal editor, autonomy, save) ·
+Memory & Learning (record browser) · Asset Library (import/list) · Settings
+(existing + version) · Local data (storage notes). Provider integrations
+are not connected in the desktop app; the Studio reports this rather than
+simulating AI jobs. Life Engine simulation remains unimplemented.
 
 ## Storage
 
