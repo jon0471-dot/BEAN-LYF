@@ -92,6 +92,24 @@ func _run() -> void:
 	check(Migrations.blueprint_needs_migration(legacy), "migration registry detects legacy blueprint")
 	var migrated: Dictionary = Migrations.migrate_blueprint(legacy)
 	check(migrated.schema == 2 and migrated.id == legacy.id, "migration preserves UUIDs")
+	# Repository migration: legacy snapshot loads and saves as v2.
+	var legacy_store = repo.creatures
+	var legacy_model := Blueprint.fresh()
+	legacy_model.name = "Legacy Specimen"
+	legacy_model.components.append(Blueprint.component("wing"))
+	legacy_model.schema = 1
+	legacy_model.components[0].erase("parent_id")
+	legacy_model.components[0].erase("rotation")
+	legacy_model.erase("animations")
+	var legacy_saved: Dictionary = legacy_store.save(legacy_model, 0)
+	check(legacy_saved.error.is_empty(), "legacy blueprint saves")
+	var legacy_loaded: Dictionary = repo.load_creature(legacy_model.id)
+	check(legacy_loaded.error.is_empty() and legacy_loaded.blueprint.schema == 2, "legacy snapshot migrates to v2 on load")
+	check(legacy_loaded.blueprint.id == legacy_model.id and legacy_loaded.blueprint.components[0].id == legacy_model.components[0].id, "migration preserves IDs through repository")
+	# Restart: fresh repository instance reads the same data.
+	var repo2 = Repository.new("user://f2_creatures", "user://f2_life", "user://f2_envs", "user://f2_assets")
+	check(repo2.load_creature(legacy_model.id).blueprint.name == "Legacy Specimen", "fresh repository reads persisted creature")
+	check(repo2.get_life_profile(creature.id).profile.instincts.curiosity == 0.9, "fresh repository reads persisted life profile")
 	# Life behaviour/perception contracts.
 	check(LifeCore.validate_perception(LifeCore.perception()).is_empty(), "default perception validates")
 	check(LifeCore.validate_behaviour(LifeCore.behaviour("explore")).is_empty(), "valid behaviour validates")

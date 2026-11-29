@@ -6,7 +6,19 @@ const Store = preload("res://scripts/forge/blueprint_store.gd")
 const Interpreter = preload("res://scripts/forge/interpreter.gd")
 const Preview = preload("res://scripts/forge/preview.gd")
 const Animation = preload("res://scripts/forge/animation.gd")
-var store = Store.new()
+const Repository = preload("res://scripts/data/repository.gd")
+## Compatibility alias: the unified repository owns the creature store.
+## Tests and legacy callers may still assign/read `store`; the setter
+## keeps the repository in sync so both views share one store.
+var _store = Store.new()
+var store:
+	set(value):
+		_store = value
+		if repo != null:
+			repo.creatures = value
+	get:
+		return _store
+var repo = null
 var model: Dictionary = Blueprint.fresh()
 var revision := 0
 var selected := -1
@@ -41,11 +53,16 @@ var parent_select: OptionButton
 var anim_select: OptionButton
 var anim_play_button: Button
 var anim_time_slider: HSlider
+var anim_delete_button: Button
+var anim_keyframe_button: Button
 var reduced_toggle: CheckButton
 var anim_playing := false
+var anim_current_name := ""
 var _drag_checkpointed := false
 
 func _ready() -> void:
+	repo = Repository.new()
+	repo.creatures = _store
 	theme = _make_theme()
 	add_theme_constant_override("separation", 12)
 	_build()
@@ -246,6 +263,13 @@ func _build() -> void:
 	anim_time_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	anim_time_slider.value_changed.connect(_anim_time_changed)
 	anim_row.add_child(anim_time_slider)
+	var anim_edit_row := HBoxContainer.new()
+	anim_edit_row.add_theme_constant_override("separation", 8)
+	right.add_child(anim_edit_row)
+	anim_keyframe_button = _button("Add keyframe at playhead", _anim_add_keyframe)
+	anim_edit_row.add_child(anim_keyframe_button)
+	anim_delete_button = _button("Delete animation", _anim_delete)
+	anim_edit_row.add_child(anim_delete_button)
 	reduced_toggle = CheckButton.new()
 	reduced_toggle.text = "Reduced motion (no animation playback)"
 	reduced_toggle.toggled.connect(_reduced_toggled)
@@ -345,25 +369,45 @@ func _refresh_parent_options(part: Dictionary) -> void:
 			current_index = parent_select.item_count - 1
 	parent_select.select(current_index)
 
+const PRESET_NAMES := ["idle", "blink", "bob", "turn", "move", "interact"]
+
+func _animation_names() -> Array[String]:
+	var names: Array[String] = []
+	for preset_name in PRESET_NAMES:
+		names.append(preset_name.capitalize())
+	for anim in model.get("animations", []):
+		if not anim.name.to_lower() in PRESET_NAMES:
+			names.append(anim.name)
+	return names
+
+func _find_animation(name: String) -> Dictionary:
+	for anim in model.get("animations", []):
+		if anim.name == name:
+			return anim
+	return {}
+
 func _refresh_animation_controls() -> void:
-	var animations: Array = model.get("animations", [])
+	anim_select.clear()
+	anim_select.add_item("None")
+	anim_select.set_item_metadata(0, "")
+	for name in _animation_names():
+		anim_select.add_item(name)
+		anim_select.set_item_metadata(anim_select.item_count - 1, name)
 	var index := 0
-	if anim_select.selected > 0:
-		var preset_name: String = anim_select.get_item_text(anim_select.selected).to_lower()
-		for i in range(animations.size()):
-			if animations[i].name.to_lower() == preset_name:
-				index = i + 1
-				break
+	for i in range(anim_select.item_count):
+		if anim_select.get_item_metadata(i) == anim_current_name:
+			index = i
+			break
 	anim_select.select(index)
-	var active: Dictionary = {}
-	if index > 0 and index - 1 < animations.size():
-		active = animations[index - 1]
+	var active: Dictionary = _find_animation(anim_current_name)
 	preview.set_animation(active)
 	preview.set_playing(anim_playing and not active.is_empty())
 	anim_play_button.text = "Pause" if anim_playing else "Play"
 	anim_play_button.disabled = active.is_empty()
 	anim_time_slider.max_value = float(active.get("duration", 2.0)) if not active.is_empty() else 2.0
 	anim_time_slider.editable = not active.is_empty()
+	anim_delete_button.disabled = active.is_empty()
+	anim_keyframe_button.disabled = active.is_empty() or active.get("tracks", []).is_empty()
 
 func _select(index: int) -> void:
 	selected = index
@@ -498,23 +542,64 @@ func _sync_controls_only() -> void:
 
 func _anim_selected(index: int) -> void:
 	if syncing: return
-	if index <= 0:
+	var name: String = anim_select.get_item_metadata(index)
+	if name.is_empty():
+		anim_current_name = ""
 		anim_playing = false
 		_refresh_animation_controls()
 		return
-	var preset_name: String = anim_select.get_item_text(index).to_lower()
-	var animations: Array = model.get("animations", [])
-	for anim in animations:
-		if anim.name.to_lower() == preset_name:
-			_refresh_animation_controls()
-			return
+	if not _find_animation(name).is_empty():
+		anim_current_name = name
+		preview.play_time = 0.0
+		_refresh_animation_controls()
+		return
+	var preset_name: String = name.to_lower()
 	var created: Dictionary = Animation.preset(preset_name, model)
 	if created.is_empty():
 		notice.text = "Preset '%s' needs a %s component." % [preset_name, "eye" if preset_name == "blink" else "body"]
-		anim_select.select(0)
+		anim_current_name = ""
+		_refresh_animation_controls()
 		return
 	_checkpoint()
 	model.animations.append(created)
+	anim_current_name = created.name
+	_sync()
+
+func _anim_delete() -> void:
+	if anim_current_name.is_empty():
+		return
+	_checkpoint()
+	for i in range(model.animations.size()):
+		if model.animations[i].name == anim_current_name:
+			model.animations.remove_at(i)
+			break
+	anim_current_name = ""
+	anim_playing = false
+	_sync()
+
+func _anim_add_keyframe() -> void:
+	var active: Dictionary = _find_animation(anim_current_name)
+	if active.is_empty() or active.get("tracks", []).is_empty():
+		return
+	var time: float = anim_time_slider.value
+	var track: Dictionary = active.tracks[0]
+	var value := float(track.keyframes[track.keyframes.size() - 1].value)
+	if selected >= 0 and selected < model.components.size():
+		var part: Dictionary = model.components[selected]
+		if part.id == track.component_id:
+			value = float(part.get(track.property, value))
+	var candidate := model.duplicate(true)
+	for anim in candidate.animations:
+		if anim.name == anim_current_name:
+			var frames: Array = anim.tracks[0].keyframes
+			frames.append(Animation.keyframe(time, value))
+			frames.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a.time) < float(b.time))
+	var error: String = Blueprint.validate(candidate)
+	if not error.is_empty():
+		notice.text = error
+		return
+	_checkpoint()
+	model = candidate
 	_sync()
 
 func _anim_play_toggled() -> void:
@@ -529,7 +614,7 @@ func _reduced_toggled(enabled: bool) -> void:
 	preview.set_reduced_motion(enabled)
 
 func open_draft(id: String) -> bool:
-	var result: Dictionary = store.load_latest(id)
+	var result: Dictionary = repo.load_creature(id)
 	if not result.error.is_empty():
 		notice.text = result.error
 		return false
@@ -539,6 +624,7 @@ func open_draft(id: String) -> bool:
 	undo_stack.clear()
 	redo_stack.clear()
 	anim_playing = false
+	anim_current_name = ""
 	notice.text = "Opened saved draft."
 	_sync()
 	return true
@@ -640,18 +726,18 @@ func _confirmed() -> void:
 		next = parsed.blueprint
 		message = "Understood: " + (", ".join(parsed.understood) if not parsed.understood.is_empty() else "none") + "\nUnsupported or unrecognized: " + (", ".join(parsed.unsupported) if not parsed.unsupported.is_empty() else "none")
 	elif action == "open":
-		var result: Dictionary = store.load_latest(value)
+		var result: Dictionary = repo.load_creature(value)
 		if not result.error.is_empty(): notice.text = result.error; return
 		next = result.blueprint
 		next_revision = result.revision
 		message = "Opened saved draft."
 	elif action == "import":
-		var result: Dictionary = store.read_json(value)
+		var result: Dictionary = repo.import_blueprint(value)
 		if not result.error.is_empty(): notice.text = result.error; return
 		next = result.blueprint
-		var existing_path: String = store.directory.path_join(next.id)
+		var existing_path: String = repo.creatures.directory.path_join(next.id)
 		if DirAccess.dir_exists_absolute(ProjectSettings.globalize_path(existing_path)):
-			var existing: Dictionary = store.load_latest(next.id)
+			var existing: Dictionary = repo.load_creature(next.id)
 			if not existing.error.is_empty():
 				notice.text = "Existing creature cannot be read; import was not applied: " + existing.error
 				return
@@ -665,11 +751,13 @@ func _confirmed() -> void:
 	selected = -1
 	undo_stack.clear()
 	redo_stack.clear()
+	anim_playing = false
+	anim_current_name = ""
 	notice.text = message
 	_sync()
 
 func _save() -> void:
-	var result: Dictionary = store.save(model, revision)
+	var result: Dictionary = repo.save_creature(model, revision)
 	if not result.error.is_empty(): notice.text = result.error; return
 	revision = result.revision
 	notice.text = "Saved local draft snapshot %d." % revision
@@ -677,10 +765,9 @@ func _save() -> void:
 	_refresh_library()
 func _refresh_library() -> void:
 	library.clear()
-	for id in store.list_ids():
-		var loaded: Dictionary = store.load_latest(id)
-		library.add_item((loaded.blueprint.name if loaded.error.is_empty() else "Unreadable draft") + "  ·  " + id.substr(0, 8))
-		library.set_item_metadata(-1, id)
+	for entry in repo.list_creatures():
+		library.add_item((entry.name if not entry.has("error") else "Unreadable draft") + "  ·  " + entry.id.substr(0, 8))
+		library.set_item_metadata(-1, entry.id)
 func _import_dialog() -> void:
 	file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	file_dialog.title = "Import blueprint JSON"
@@ -694,5 +781,5 @@ func _file_selected(path: String) -> void:
 		_request_replace("import", path)
 
 func _export_selected(path: String) -> void:
-	var result: Dictionary = store.export_new(model, path)
+	var result: Dictionary = repo.export_blueprint(model, path)
 	notice.text = "Exported blueprint to " + result.path if result.error.is_empty() else result.error
