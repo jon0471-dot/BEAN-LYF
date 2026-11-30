@@ -8,10 +8,31 @@ $directory = (Resolve-Path -LiteralPath $ModelDirectory).Path
 $manifestPath = Join-Path $directory 'model.bean-model.json'
 if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { throw "Missing manifest: $manifestPath" }
 $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+$expectedRepositoryRevision = '5032137e231885dbd88e43b118c87b804b461a61'
+$expectedBaseRevision = 'c202236235762e1c871ad0ccb60c8ee5ba337b9a'
+$expectedConversionRevision = '7fe450e19305b828c199d602c23a8337aaa1f03b'
 $modelPath = Join-Path $directory $manifest.model_file
 if (-not (Test-Path -LiteralPath $modelPath -PathType Leaf)) { throw "Missing model file: $modelPath" }
-if ($manifest.model_id -ne 'riishe-qwen35-9b-q4km' -or $manifest.runtime -ne 'llama.cpp-server' -or
-    $manifest.capabilities -notcontains 'RIISHE') { throw 'Model manifest is not the expected RIISHE llama.cpp adapter manifest.' }
+if ($manifest.model_id -ne 'riishe-qwen35-9b-q4km' -or $manifest.version -ne $expectedRepositoryRevision -or
+    $manifest.publisher -ne 'Qwen' -or
+    $manifest.metadata.conversion_publisher -ne 'SoAIHQ' -or
+    $manifest.metadata.publisher_role -ne 'publisher is original Qwen model creator; SoAIHQ is only the third-party GGUF converter/publisher' -or
+    [IO.Path]::GetFullPath([string]$manifest.metadata.installed_model_path) -ne [IO.Path]::GetFullPath($modelPath) -or
+    $manifest.runtime -ne 'llama.cpp-server' -or $manifest.capabilities -notcontains 'RIISHE' -or
+    $manifest.license_id -ne 'Apache-2.0' -or
+    $manifest.metadata.conversion_repository_revision -ne $expectedRepositoryRevision -or
+    $manifest.metadata.upstream_model_id -ne 'Qwen/Qwen3.5-9B' -or
+    $manifest.metadata.upstream_publisher -ne 'Qwen' -or
+    $manifest.metadata.upstream_revision -ne $expectedBaseRevision -or
+    $manifest.metadata.upstream_license_id -ne 'Apache-2.0' -or
+    $manifest.metadata.conversion_revision -ne $expectedConversionRevision) {
+    throw 'Model manifest provenance is not the approved immutable RIISHE conversion.'
+}
+$actualSize = (Get-Item -LiteralPath $modelPath).Length
+if ([long]$manifest.metadata.expected_file_bytes -le 0 -or $actualSize -ne [long]$manifest.metadata.expected_file_bytes -or
+    [math]::Round([double]$actualSize / 1e9, 2) -ne 5.78) {
+    throw "Model file size $actualSize does not match pinned manifest size/5.78 GB."
+}
 $actualSha = (Get-FileHash -LiteralPath $modelPath -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($actualSha -ne $manifest.sha256 -or $actualSha -ne 'ef6f244d63abcba4f8d30b7cbd9369e9e798fc33cf21109889373f59af329c93') {
     throw "Model integrity verification failed. Expected pinned SHA $($manifest.sha256), got $actualSha."

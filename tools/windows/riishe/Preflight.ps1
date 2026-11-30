@@ -25,6 +25,8 @@ $drive = New-Object System.IO.DriveInfo($driveRoot)
 $nvidiaSmi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
 $gpus = @()
 $cudaCompatibility = $null
+$cudaToolkitVersion = $null
+$cudaDriverCompatible = $null
 $driverHeader = $null
 if ($nvidiaSmi) {
     $rows = & $nvidiaSmi.Source '--query-gpu=name,memory.total,memory.free,driver_version' '--format=csv,noheader,nounits'
@@ -47,6 +49,19 @@ if ($nvidiaSmi) {
         $cudaCompatibility = $Matches[1]
     }
 }
+$nvcc = Get-Command nvcc -ErrorAction SilentlyContinue
+if ($nvcc) {
+    $nvccOutput = & $nvcc.Source '--version' 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { throw 'CUDA Toolkit nvcc version query failed.' }
+    if ($nvccOutput -match 'release\s+([0-9]+(?:\.[0-9]+)*)') {
+        $cudaToolkitVersion = $Matches[1]
+    } else {
+        throw 'Could not parse CUDA Toolkit version from nvcc --version.'
+    }
+}
+if ($cudaCompatibility -and $cudaToolkitVersion) {
+    $cudaDriverCompatible = ([version]$cudaToolkitVersion -le [version]$cudaCompatibility)
+}
 $beanAi = Get-Command bean-ai -ErrorAction SilentlyContinue
 $beanAiHardware = $null
 if ($beanAi) {
@@ -63,6 +78,8 @@ $report = [ordered]@{
     available_ram_bytes = [long]$os.FreePhysicalMemory * 1KB
     gpus = $gpus
     cuda_compatibility_version = $cudaCompatibility
+    cuda_toolkit_version = $cudaToolkitVersion
+    cuda_driver_toolkit_compatible = $cudaDriverCompatible
     model_volume = $driveRoot
     model_volume_free_bytes = [long]$drive.AvailableFreeSpace
     minimum_free_disk_required_bytes = $MinimumFreeDiskBytes
@@ -80,6 +97,9 @@ try {
 $report | ConvertTo-Json -Depth 8
 Write-Host "Saved local report: $reportPath"
 if ($drive.AvailableFreeSpace -lt $MinimumFreeDiskBytes) { throw "Insufficient free space on $driveRoot; no model download was attempted." }
-if ($RequireCuda -and ($gpus.Count -eq 0 -or -not $cudaCompatibility)) {
-    throw 'CUDA preflight did not detect both an NVIDIA GPU and driver CUDA compatibility; no download or runtime was started.'
+if ($RequireCuda -and ($gpus.Count -eq 0 -or -not $cudaCompatibility -or -not $cudaToolkitVersion)) {
+    throw 'CUDA preflight needs an NVIDIA GPU, reported driver CUDA compatibility, and nvcc Toolkit version; no download/runtime was started.'
+}
+if ($RequireCuda -and $cudaDriverCompatible -ne $true) {
+    throw "CUDA Toolkit $cudaToolkitVersion is not proven compatible with driver CUDA level $cudaCompatibility; no build or model download was started."
 }

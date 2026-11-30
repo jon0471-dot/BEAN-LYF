@@ -21,7 +21,12 @@ $verificationRoot = Join-Path $env:LOCALAPPDATA 'BEAN-LYF\verification'
 New-Item -ItemType Directory -Force -Path $verificationRoot | Out-Null
 $hardwareRecordFile = Get-ChildItem -LiteralPath $verificationRoot -Filter 'hardware-preflight-*.json' -File |
     Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
-if (-not $hardwareRecordFile) { throw 'Run Preflight.ps1 -RequireCuda first; no hardware/resource evidence exists.' }
+if (-not $hardwareRecordFile) {
+    throw 'Run Preflight.ps1 -RequireCuda within the last 24 hours; no current hardware/resource evidence exists.'
+}
+if ($hardwareRecordFile.LastWriteTimeUtc -lt [DateTime]::UtcNow.AddHours(-24)) {
+    throw 'Run Preflight.ps1 -RequireCuda within the last 24 hours; no current hardware/resource evidence exists.'
+}
 $hardwareRecord = Get-Content -LiteralPath $hardwareRecordFile.FullName -Raw | ConvertFrom-Json
 $dataRoot = Join-Path $env:LOCALAPPDATA 'BEAN-LYF\ai'
 $stamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ')
@@ -54,6 +59,7 @@ function Invoke-RealTurn([string]$Label, [string]$Prompt, [string]$ConversationI
     $metadata = $completion.metadata
     if ($metadata.backend_id -ne 'llama.cpp-server' -or $metadata.device_mode -ne 'cuda' -or
         $metadata.cuda_device -ne "CUDA$DeviceIndex" -or
+        $metadata.model_version -ne '5032137e231885dbd88e43b118c87b804b461a61' -or
         $metadata.model_sha256 -ne 'ef6f244d63abcba4f8d30b7cbd9369e9e798fc33cf21109889373f59af329c93') {
         throw "$Label metadata does not identify the expected local model/runtime."
     }
