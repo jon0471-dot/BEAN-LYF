@@ -87,6 +87,7 @@ func _run() -> void:
 	var cancel_conversation_id := page.current_id
 	page.composer.text = "cancel this test turn"
 	page.call_deferred("_on_send_pressed")
+	await process_frame
 	var start_wait := 0
 	while page.active_request_id.is_empty() and page.generation_active and start_wait < 100:
 		start_wait += 1
