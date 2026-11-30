@@ -537,7 +537,7 @@ func _on_stop_pressed() -> void:
 	var result: Dictionary = await client.cancel_chat(active_request_id)
 	if result.get("status", "") == "error":
 		page_status.text = str(result.error)
-	else:
+	elif generation_active:
 		page_status.text = "Cancellation requested. Waiting for runtime cleanup…"
 
 
