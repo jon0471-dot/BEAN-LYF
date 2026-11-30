@@ -452,7 +452,7 @@ func _on_send_pressed() -> void:
 			var item_content = item.get("content", "")
 			if item.get("role", "") not in ["user", "assistant"] or typeof(item_content) != TYPE_STRING:
 				continue
-			var item_bytes := item_content.to_utf8_buffer().size()
+			var item_bytes: int = str(item_content).to_utf8_buffer().size()
 			if context_bytes + item_bytes > 65536:
 				break
 			remote_context.append({"role": item.role, "content": item.content})
