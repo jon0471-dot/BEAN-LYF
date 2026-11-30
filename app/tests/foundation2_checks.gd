@@ -68,7 +68,11 @@ func _run() -> void:
 	var life_saved: Dictionary = repo.save_life_profile(profile.profile, 0)
 	check(life_saved.error.is_empty(), "repository saves life profile")
 	var reloaded_life: Dictionary = repo.get_life_profile(creature.id)
-	check(reloaded_life.profile.instincts.curiosity == 0.9 and reloaded_life.profile.goals.size() == 1, "life profile round trip preserves edits")
+	var life_round_trip_ok: bool = reloaded_life.get("error", "").is_empty() and reloaded_life.has("profile")
+	if life_round_trip_ok:
+		check(reloaded_life.profile.instincts.curiosity == 0.9 and reloaded_life.profile.goals.size() == 1, "life profile round trip preserves edits")
+	else:
+		check(false, "life profile round trip reload failed: " + str(reloaded_life.get("error", "missing profile payload")))
 	var env_result: Dictionary = repo.create_environment("F2 Meadow")
 	check(env_result.error.is_empty() and EnvironmentData.validate(env_result.environment).is_empty(), "repository creates valid environment")
 	check(repo.list_environments().size() == 1, "repository lists environments")
