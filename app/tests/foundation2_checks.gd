@@ -72,7 +72,15 @@ func _run() -> void:
 	if life_round_trip_ok:
 		check(reloaded_life.profile.instincts.curiosity == 0.9 and reloaded_life.profile.goals.size() == 1, "life profile round trip preserves edits")
 	else:
-		check(false, "life profile round trip reload failed: " + str(reloaded_life.get("error", "missing profile payload")))
+		var life_path: String = repo.life.directory.path_join(creature.id).path_join("snapshot_%020d.json" % 1)
+		var disk_profile: Variant = JSON.parse_string(FileAccess.get_file_as_string(life_path))
+		var simulation: Dictionary = disk_profile.get("simulation", {}) if typeof(disk_profile) == TYPE_DICTIONARY else {}
+		var simulation_types := "tick=%s/%s seed=%s/%s rng=%s/%s" % [
+			str(simulation.get("tick")), str(typeof(simulation.get("tick"))),
+			str(simulation.get("seed")), str(typeof(simulation.get("seed"))),
+			str(simulation.get("rng_state")), str(typeof(simulation.get("rng_state")))
+		]
+		check(false, "life profile round trip reload failed: " + str(reloaded_life.get("error", "missing profile payload")) + " (" + simulation_types + ")")
 	var env_result: Dictionary = repo.create_environment("F2 Meadow")
 	check(env_result.error.is_empty() and EnvironmentData.validate(env_result.environment).is_empty(), "repository creates valid environment")
 	check(repo.list_environments().size() == 1, "repository lists environments")
@@ -113,7 +121,9 @@ func _run() -> void:
 	# Restart: fresh repository instance reads the same data.
 	var repo2 = Repository.new("user://f2_creatures", "user://f2_life", "user://f2_envs", "user://f2_assets")
 	check(repo2.load_creature(legacy_model.id).blueprint.name == "Legacy Specimen", "fresh repository reads persisted creature")
-	check(repo2.get_life_profile(creature.id).profile.instincts.curiosity == 0.9, "fresh repository reads persisted life profile")
+	var restarted_life: Dictionary = repo2.get_life_profile(creature.id)
+	check(restarted_life.get("error", "").is_empty() and restarted_life.has("profile") and restarted_life.profile.instincts.curiosity == 0.9,
+		"fresh repository reads persisted life profile")
 	# Life behaviour/perception contracts.
 	check(LifeCore.validate_perception(LifeCore.perception()).is_empty(), "default perception validates")
 	check(LifeCore.validate_behaviour(LifeCore.behaviour("explore")).is_empty(), "valid behaviour validates")
