@@ -9,10 +9,17 @@ from pathlib import Path
 
 from .core import AppConfig, _atomic_write
 from .hardware import detect_hardware
+from .llama_server import LlamaCppServerConfig
 from .models import ModelError, ModelManifest, sha256_file
-from .system import LocalAIPlatform
-from .training import NGramModel, TrainingConfig, TrainingError, train_small_ngram, validate_jsonl
 from .runtime import InferenceRequest
+from .system import LocalAIPlatform
+from .training import (
+    NGramModel,
+    TrainingConfig,
+    TrainingError,
+    train_small_ngram,
+    validate_jsonl,
+)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -40,8 +47,40 @@ def _parser() -> argparse.ArgumentParser:
     infer.add_argument("--specialist", required=True, choices=("RIISHE", "GIFTZ", "LAXII", "JAZMII", "NIIKI", "GANGZII"))
     infer.add_argument("--model-id", required=True)
     infer.add_argument("--prompt", required=True)
-    infer.add_argument("--llama-cli", type=Path)
+    infer.add_argument("--llama-cli", type=Path, help="legacy per-request llama-cli executable")
+    infer.add_argument("--llama-server", type=Path, help="pinned local llama-server executable")
+    infer.add_argument("--device-mode", choices=("cpu", "cuda"), default="cpu")
+    infer.add_argument("--context-size", type=int, default=8192)
+    infer.add_argument("--gpu-layers", type=int, default=0,
+                       help="explicit CUDA layer offload count; required and positive in CUDA mode")
+    infer.add_argument("--device-index", type=int, default=0)
+    infer.add_argument("--runtime-log-dir", type=Path,
+                       help="optional directory for unique llama-server stdout/stderr logs")
     infer.add_argument("--max-tokens", type=int, default=128)
+    chat = sub.add_parser("chat", help="stream a RIISHE chat turn through a local llama-server")
+    chat.add_argument("--data-dir", type=Path, required=True)
+    chat.add_argument("--model-dir", type=Path, action="append", required=True)
+    chat.add_argument("--llama-server", type=Path, required=True)
+    chat.add_argument("--device-mode", choices=("cpu", "cuda"), default="cpu",
+                      help="explicit CPU or NVIDIA CUDA execution; there is no implicit fallback")
+    chat.add_argument("--context-size", type=int, default=8192,
+                      help="explicit context allocation in tokens; must not exceed GGUF metadata")
+    chat.add_argument("--gpu-layers", type=int, default=0,
+                      help="explicit positive CUDA offload layer count; must be 0 in CPU mode")
+    chat.add_argument("--device-index", type=int, default=0, help="detected NVIDIA CUDA device index")
+    chat.add_argument("--runtime-log-dir", type=Path,
+                      help="directory for unique llama-server stdout/stderr logs; keep it outside Git")
+    chat.add_argument("--conversation-id", required=True)
+    chat.add_argument("--model-id")
+    chat.add_argument("--prompt", required=True)
+    chat.add_argument("--system-prompt")
+    chat.add_argument("--max-tokens", type=int, default=512)
+    chat.add_argument("--temperature", type=float, default=0.7)
+    chat.add_argument("--top-p", type=float, default=0.95)
+    chat.add_argument("--seed", type=int)
+    chat.add_argument("--persist-history", action="store_true",
+                       help="explicitly approve loading and saving this conversation's local history")
+    chat.add_argument("--timeout", type=float, default=180.0)
     return parser
 
 
@@ -109,9 +148,21 @@ def _train(args: argparse.Namespace) -> int:
     return 0
 
 
+def _server_config(args: argparse.Namespace) -> LlamaCppServerConfig | None:
+    executable = getattr(args, "llama_server", None)
+    if executable is None:
+        return None
+    return LlamaCppServerConfig(
+        executable=executable, device_mode=args.device_mode, context_size=args.context_size,
+        gpu_layers=args.gpu_layers, device_index=args.device_index,
+        request_timeout_seconds=getattr(args, "timeout", 180.0),
+        log_dir=getattr(args, "runtime_log_dir", None),
+    )
+
+
 async def _infer(args: argparse.Namespace) -> int:
     config = AppConfig(args.data_dir, tuple(args.model_dir))
-    platform = LocalAIPlatform(config, llama_cli=args.llama_cli)
+    platform = LocalAIPlatform(config, llama_cli=args.llama_cli, llama_server=_server_config(args))
     await platform.start()
     try:
         route = platform.router.resolve(args.specialist, platform.registry, platform.runtime._backends.keys())
@@ -126,6 +177,35 @@ async def _infer(args: argparse.Namespace) -> int:
             elif event.kind == "done":
                 print("\n" + json.dumps({"status": "inference_completed", "specialist": args.specialist,
                                          "model_id": event.model_id, "metadata": event.metadata}), file=sys.stderr)
+        return 0
+    finally:
+        await platform.close()
+
+
+
+async def _chat(args: argparse.Namespace) -> int:
+    config = AppConfig(args.data_dir, tuple(args.model_dir))
+    platform = LocalAIPlatform(config, llama_server=_server_config(args))
+    await platform.start()
+    try:
+        route = platform.router.resolve("RIISHE", platform.registry, platform.runtime._backends.keys())
+        if route.model is None:
+            print(json.dumps({"status": route.status, "reason": route.reason}), file=sys.stderr)
+            return 3
+        model_id = args.model_id or route.model.manifest.model_id
+        if model_id != route.model.manifest.model_id:
+            raise ValueError("--model-id must select the unique configured RIISHE model")
+        async for event in platform.stream_chat(
+            conversation_id=args.conversation_id, prompt=args.prompt, model_id=model_id,
+            max_tokens=args.max_tokens, temperature=args.temperature, top_p=args.top_p,
+            seed=args.seed, system_prompt=args.system_prompt,
+            user_approved_history=args.persist_history,
+        ):
+            if event.kind == "token":
+                print(event.text, end="", flush=True)
+            elif event.kind == "done":
+                print("\n" + json.dumps({"status": "chat_completed", "specialist": "RIISHE",
+                                          "model_id": event.model_id, "metadata": event.metadata}), file=sys.stderr)
         return 0
     finally:
         await platform.close()
@@ -152,6 +232,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "infer":
             return asyncio.run(_infer(args))
+        if args.command == "chat":
+            return asyncio.run(_chat(args))
     except (ModelError, TrainingError, ValueError, OSError, RuntimeError) as exc:
         print(f"bean-ai: {exc}", file=sys.stderr)
         return 2

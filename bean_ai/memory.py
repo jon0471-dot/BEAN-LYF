@@ -129,16 +129,21 @@ class MemoryStore:
             self._connection.commit()
         return message_id
 
-    def conversation(self, conversation_id: str, limit: int = 200) -> tuple[dict[str, Any], ...]:
-        if not 1 <= limit <= 1000:
-            raise ValueError("limit must be from 1 to 1000")
+    def conversation(self, conversation_id: str, limit: int = 200, *, latest: bool = False) -> tuple[dict[str, Any], ...]:
+        if not isinstance(conversation_id, str) or not conversation_id:
+            raise ValueError("conversation_id must be non-empty text")
+        if not 1 <= limit <= 1000 or type(latest) is not bool:
+            raise ValueError("limit must be from 1 to 1000 and latest must be boolean")
+        ordering = "DESC" if latest else "ASC"
         with self._lock:
             self._ensure_open()
             rows = self._connection.execute(
                 "SELECT message_id, role, content, created_unix FROM conversation_messages "
-                "WHERE conversation_id=? ORDER BY created_unix, rowid LIMIT ?", (conversation_id, limit)
+                f"WHERE conversation_id=? ORDER BY created_unix {ordering}, rowid {ordering} LIMIT ?",
+                (conversation_id, limit),
             ).fetchall()
-        return tuple(dict(row) for row in rows)
+        result = tuple(dict(row) for row in rows)
+        return tuple(reversed(result)) if latest else result
 
     def search(self, owner_id: str, query: str, limit: int = 10) -> tuple[MemoryRecord, ...]:
         if not 1 <= limit <= 100:

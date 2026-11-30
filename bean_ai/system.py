@@ -2,29 +2,38 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import asdict
+from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Any, AsyncIterator
+from typing import Any
 
 from .agents import AgentRuntime
 from .api import LocalRPCServer
+from .conversation import RiiSheConversationService
 from .core import AppConfig, EventBus, LifecycleState
 from .hardware import HardwareSnapshot, detect_hardware
+from .llama_server import LlamaCppServerBackend, LlamaCppServerConfig
 from .memory import MemoryStore
 from .models import ModelError, ModelRegistry
 from .ngram_backend import NGramBackend
 from .resources import ResourceManager
-from .runtime import InferenceRequest, InferenceRuntime, RuntimeEvent, LlamaCppCliBackend
+from .runtime import (
+    InferenceRequest,
+    InferenceRuntime,
+    LlamaCppCliBackend,
+    RuntimeEvent,
+)
 from .specialists import SPECIALISTS, SpecialistRouter
 from .tools import ToolRegistry
 
 
 class LocalAIPlatform:
-    """Independent composition root; imports no Godot code and makes no network calls."""
+    """Independent composition root; no Godot imports or external network access."""
 
-    def __init__(self, config: AppConfig, llama_cli: Path | str | None = None):
+    def __init__(self, config: AppConfig, llama_cli: Path | str | None = None,
+                 llama_server: LlamaCppServerConfig | None = None):
         self.config = config
         self.llama_cli = llama_cli
+        self.llama_server_config = llama_server
         self.state = LifecycleState.NEW
         self.events = EventBus()
         self.hardware: HardwareSnapshot | None = None
@@ -32,6 +41,7 @@ class LocalAIPlatform:
         self.resources: ResourceManager | None = None
         self.memory: MemoryStore | None = None
         self.agents: AgentRuntime | None = None
+        self.conversations: RiiSheConversationService | None = None
         self.tools: ToolRegistry | None = None
         self.router: SpecialistRouter | None = None
         self.runtime: InferenceRuntime | None = None
@@ -62,7 +72,12 @@ class LocalAIPlatform:
             self.runtime.register_backend(NGramBackend())
             if self.llama_cli is not None:
                 self.runtime.register_backend(LlamaCppCliBackend(self.llama_cli))
+            if self.llama_server_config is not None:
+                self.runtime.register_backend(LlamaCppServerBackend(
+                    self.llama_server_config, hardware=self.hardware,
+                ))
             await self.runtime.start()
+            self.conversations = RiiSheConversationService(self.memory, self.stream)
             self.state = LifecycleState.RUNNING
             self.events.publish("platform.started", {
                 "registered_models": len(self.registry.list_models()),
@@ -147,6 +162,33 @@ class LocalAIPlatform:
         assert self.runtime is not None and self.router is not None
         async for event in self.runtime.stream_specialist(
             specialist_id, request, self.router, cancel=cancel, queue_timeout=queue_timeout
+        ):
+            yield event
+
+    async def stream_chat(self, *, conversation_id: str, prompt: str,
+                          user_approved_history: bool = False,
+                          model_id: str | None = None, max_tokens: int = 512,
+                          temperature: float = 0.7, top_p: float = 0.95,
+                          stop: tuple[str, ...] = (), seed: int | None = None,
+                          system_prompt: str | None = None,
+                          cancel: asyncio.Event | None = None,
+                          queue_timeout: float | None = None) -> AsyncIterator[RuntimeEvent]:
+        """RIISHE chat turn with per-call explicit history consent."""
+        self._require_running()
+        assert self.registry is not None and self.runtime is not None
+        assert self.router is not None and self.conversations is not None
+        route = self.router.resolve("RIISHE", self.registry, self.runtime._backends.keys())
+        if route.model is None or route.status not in {"configured_unverified", "operational"}:
+            raise RuntimeError(f"RIISHE route unavailable: {route.reason}")
+        selected_model = model_id or route.model.manifest.model_id
+        if selected_model != route.model.manifest.model_id:
+            raise RuntimeError("Selected model is not the unique configured RIISHE route")
+        async for event in self.conversations.stream_turn(
+            model_id=selected_model, conversation_id=conversation_id, prompt=prompt,
+            max_tokens=max_tokens, temperature=temperature, top_p=top_p, stop=stop,
+            seed=seed, system_prompt=system_prompt,
+            user_approved_history=user_approved_history, cancel=cancel,
+            queue_timeout=queue_timeout,
         ):
             yield event
 
