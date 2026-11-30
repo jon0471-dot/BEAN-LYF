@@ -89,9 +89,10 @@ try {
     if ($matches.Count -ne 1) { throw "Expected exactly one llama-server.exe in $buildRoot, found $($matches.Count)." }
     $exe = $matches[0].FullName
     $version = (& $exe --version 2>&1 | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or $version -notmatch '\bb12854(?:\D|$)' -or $version -notmatch '9fcc40d') {
+    if ($LASTEXITCODE -ne 0 -or $version -notmatch '(?:\bb12854(?:\D|$)|\bbuild\s+12854(?:\D|$))' -or $version -notmatch '9fcc40d') {
         throw "Built executable does not prove the exact runtime pin: $version"
     }
+    $executableSha256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($Mode -eq 'CUDA') {
         $devices = (& $exe --list-devices 2>&1 | Out-String)
         if ($LASTEXITCODE -ne 0 -or $devices -notmatch '(?m)^\s*CUDA0\s*:') {
@@ -114,6 +115,7 @@ try {
         )
         expected_build = $BuildTag
         executable = $exe
+        executable_sha256 = $executableSha256
         version_output = $version
     }
     $recordPath = Join-Path $verificationRoot "runtime-build-$stamp.json"

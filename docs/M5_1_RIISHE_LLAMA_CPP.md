@@ -8,7 +8,7 @@ M5.1 extends the existing `bean_ai/` platform: it adds bounded GGUF identity che
 
 ## Pinned llama.cpp interface
 
-The adapter targets upstream `ggml-org/llama.cpp` source commit [`9fcc40d3d4c42d8187e567243f840899985929e0`](https://github.com/ggml-org/llama.cpp/commit/9fcc40d3d4c42d8187e567243f840899985929e0), reported by that checkout as `b12854`. The adapter checks `llama-server --version` for both the build identifier and the pinned commit prefix before launch; another version is refused. This is a source/API pin, not a prebuilt or tested binary. Rebuilds made from shallow checkouts or altered source may have a different build number and are intentionally rejected.
+The adapter targets upstream `ggml-org/llama.cpp` source commit [`9fcc40d3d4c42d8187e567243f840899985929e0`](https://github.com/ggml-org/llama.cpp/commit/9fcc40d3d4c42d8187e567243f840899985929e0), reported by that checkout as `b12854`. The adapter accepts upstream's `--version` representation (`build 12854`) and requires the pinned commit prefix before launch; `/props` must report the build identity as `b12854-<commit>`. The binary SHA-256 is measured at first verification, emitted in successful runtime metadata, and rechecked before any later server restart in the same platform lifetime. Another version or a changed executable is refused. The Windows build script records the full source commit/tree, executable path, version and binary SHA; the verify script compares against that build record when present. Rebuilds made from shallow checkouts or altered source may have a different build number and are intentionally rejected.
 
 The implementation was checked against that exact source checkout for these interfaces and options:
 
@@ -66,7 +66,7 @@ For a CUDA build, configure a separate build directory with `-DGGML_CUDA=ON` and
 .\build\bin\Release\llama-server.exe --list-devices
 ```
 
-The actual executable path can vary with the selected CMake generator. Its version output must include build `b12854` and commit prefix `9fcc40d`; otherwise this adapter refuses it. `--list-devices` is relevant only for CUDA. Keep the executable and build artifacts outside the repository. Do not expose the server on a LAN address or run a second manually managed server for this adapter.
+The actual executable path can vary with the selected CMake generator. Upstream `--version` prints `build 12854` and commit `9fcc40d...` (the matching build identity is `b12854-9fcc40d...` in `/props`); both forms are checked against the pin. A different build number or source commit is refused. `--list-devices` is relevant only for CUDA. Keep the executable and build artifacts outside the repository. Do not expose the server on a LAN address or run a second manually managed server for this adapter.
 
 After independently obtaining and verifying an operator-approved GGUF and writing its manifest, a CPU chat invocation has this shape:
 
@@ -90,6 +90,37 @@ The operator workflows are in `tools/windows/riishe/`; they deliberately refuse 
 2. In an x64 Visual Studio Developer PowerShell, run `Build-Runtime.ps1 -Mode CUDA` (or `CPU` only for a separately identified CPU validation). It clones full upstream history, checks out the exact commit, checks the full-history revision count, builds `llama-server.exe`, and records its identity. `Verify-Runtime.ps1` independently checks the pinned version and, for CUDA, device visibility. These checks do not prove model compatibility or inference.
 3. Run `Resolve-Model.ps1`, review its saved immutable lock and model-card evidence/license, and confirm the fixed revision `5032137e231885dbd88e43b118c87b804b461a61`. Then run `Install-Model.ps1 -RepositoryRevision 5032137e231885dbd88e43b118c87b804b461a61` with operator-measured RAM/VRAM thresholds and `-AcceptThirdPartyLicense`. The script refuses any other revision, rechecks the original model/converter metadata and exact LFS size plus the 5.78 GB display and SHA-256, then inspects GGUF architecture, quantization, context, vocabulary size, tokenizer model/pre-tokenizer, BOS/EOS IDs, and a hash/size for the embedded chat template before creating the manifest. No alternate model or quantization is selected. Failed downloads remove their temporary file; an existing final model directory is never overwritten.
 4. Run `Validate-Model.ps1`, then perform an interactive real turn with `Run-Riishe.ps1`. It runs `bean-ai chat` (not a direct HTTP/curl probe), records the human-readable transcript and unique raw server log, and relies on the BEAN LYF backend's per-turn orderly shutdown. `Cancel-Riishe.ps1` delegates to `cancel_chat.py`, which sends CTRL+BREAK only after observing actual streamed stdout; it records exit and transcript evidence and never force-kills the CLI.
+
+`Install-Model.ps1` uses a stable staging destination under the external model root. `download_model.py` keeps incomplete bytes and a small sidecar bound to the immutable revision, file name, expected length, and SHA-256; it omits URL query strings from that sidecar. On retry it requests `Range` and, when available, `If-Range` using the origin ETag, verifies `206 Content-Range`, and appends only the missing bytes. If the server ignores Range it discards the staged bytes and restarts from byte zero. Invalid metadata, a changed validator, a size mismatch, or a bad final hash never creates the installed model or manifest. A valid file is atomically linked to the installer staging target only after full-file checks, then moved into a newly created model directory. An interrupted transfer is therefore resumable only when the source honors byte ranges; otherwise the transfer safely restarts. The model is never considered installed while it is partial.
+
+For a CPU-only installation on hardware with sufficient measured available RAM, use the exact same locked GGUF and set `minimum_vram_bytes` to zero; do not lower the quantization or claim that the current machine fits it. From an x64 Developer PowerShell after `Preflight.ps1`:
+
+```powershell
+.\tools\windows\riishe\Build-Runtime.ps1 -Mode CPU
+.\tools\windows\riishe\Verify-Runtime.ps1 `
+  -Executable "$env:LOCALAPPDATA\BEAN-LYF\runtime-source\llama.cpp-b12854\build\bin\Release\llama-server.exe" `
+  -Mode CPU
+.\tools\windows\riishe\Resolve-Model.ps1
+$Revision = '5032137e231885dbd88e43b118c87b804b461a61'
+$RamBytes = [long](Read-Host 'Measured minimum system RAM required for this exact model/context')
+.\tools\windows\riishe\Install-Model.ps1 -RepositoryRevision $Revision `
+  -MinimumRamBytes $RamBytes -MinimumVramBytes 0 -AcceptThirdPartyLicense
+```
+
+Select a measured context size and run `bean-ai chat --device-mode cpu --gpu-layers 0`; the backend refuses admission if current measured available RAM is below the manifest requirement. CPU mode may be slow and is not evidence that a particular machine can run the 9B model. The CUDA E2E script below deliberately remains CUDA-specific and requires actual layer-offload evidence.
+
+To connect the existing Godot page to genuine local inference, first install/validate the model and runtime as above. Start the independent service with the exact same model/runtime arguments and the connection file path displayed by the RIISHE page:
+
+```powershell
+bean-ai serve `
+  --data-dir "$env:LOCALAPPDATA\BEAN-LYF\ai" `
+  --model-dir "$env:LOCALAPPDATA\BEAN-LYF\models\riishe-qwen35-9b-q4km" `
+  --llama-server "$env:LOCALAPPDATA\BEAN-LYF\runtime-source\llama.cpp-b12854\build\bin\Release\llama-server.exe" `
+  --device-mode cpu --context-size 4096 --gpu-layers 0 `
+  --connection-file "<the user-data path shown by RIISHE Chat>"
+```
+
+Keep that service process running while using RIISHE Chat; the RPC server and inference child are bound to `127.0.0.1`, and Ctrl+C requests orderly service/runtime shutdown. The Godot status may say “configured but not yet verified” until a non-empty actual-model turn succeeds. Do not use the fake-provider integration fixture as proof of model readiness. For CUDA, set `--device-mode cuda`, an explicitly measured positive `--gpu-layers`, and the detected `--device-index`; no implicit CUDA-to-CPU fallback is attempted.
 5. With all dependencies installed, close other local GPU workloads, manually disconnect external networking, and run `Test-Riishe-E2E.ps1 ... -ConfirmNetworkDisconnected`. This performs real BEAN LYF RIISHE model turns, verifies no history rows were saved without consent, verifies contextual recall with explicit history consent, enforces the requested CUDA layer-offload evidence, checks the controlled timeout, cancellation and model-process shutdown, and writes a JSON transcript/performance/resource record. Every turn starts and closes its own server; do not accept the report if process checks, token-rate/resource fields, hash, or completion metadata are missing. The switch is an operator attestation, not an OS-level network-isolation measurement.
 
 ### M5.1-D.1 launch and evidence capture
@@ -124,7 +155,7 @@ To verify Windows argument boundaries and native exit-code behavior independentl
 Invoke-Pester .\tests\windows\Run-Riishe.NativeArgs.Tests.ps1 -Output Detailed
 ```
 
-The Pester suite is pending on a Windows host with PowerShell and Pester. Python static checks on non-Windows only verify the committed argument-vector definition and invocation; they do **not** prove PowerShell executed the script or that Windows forwarded arguments.
+The committed Pester native-argument suite passed 6/6 in official Windows workflow run `46355656944`; this validates PowerShell argument boundaries against the test stub, not a real model invocation. Python static checks on non-Windows only verify the committed argument-vector definition and invocation; they do **not** prove Windows forwarded arguments to an actual model process.
 
 Run the complete offline E2E command after installation and validation (the switch is only an operator attestation; it does not isolate the network):
 

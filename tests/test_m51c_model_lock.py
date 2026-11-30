@@ -12,9 +12,13 @@ from unittest import mock
 from bean_ai.gguf import read_gguf_identity
 from bean_ai.model_lock import (
     MODEL_FILENAME,
+    MODEL_REPOSITORY,
     MODEL_REVISION,
     MODEL_SHA256,
     MODEL_SIZE_DISPLAY_GB,
+    UPSTREAM_REPOSITORY,
+    UPSTREAM_REVISION,
+    CONVERSION_REVISION,
     ModelLockError,
     validate_artifact,
     validate_gguf_identity,
@@ -38,6 +42,20 @@ def _load_download_helper():
 
 
 class ImmutableModelLockTests(unittest.TestCase):
+    def test_locked_artifact_and_third_party_provenance_match_milestone_pin(self) -> None:
+        self.assertEqual(MODEL_REPOSITORY, "SoAIHQ/Qwen3.5-9B-GGUF")
+        self.assertEqual(MODEL_REVISION, "5032137e231885dbd88e43b118c87b804b461a61")
+        self.assertEqual(MODEL_FILENAME, "Qwen3.5-9B-Q4_K_M.gguf")
+        self.assertEqual(MODEL_SHA256, "ef6f244d63abcba4f8d30b7cbd9369e9e798fc33cf21109889373f59af329c93")
+        self.assertEqual(str(MODEL_SIZE_DISPLAY_GB), "5.78")
+        self.assertEqual(UPSTREAM_REPOSITORY, "Qwen/Qwen3.5-9B")
+        self.assertEqual(UPSTREAM_REVISION, "c202236235762e1c871ad0ccb60c8ee5ba337b9a")
+        self.assertEqual(CONVERSION_REVISION, "7fe450e19305b828c199d602c23a8337aaa1f03b")
+        guide = (ROOT / "docs" / "M5_1_RIISHE_LLAMA_CPP.md").read_text(encoding="utf-8")
+        self.assertIn("Qwen/Qwen3.5-9B", guide)
+        self.assertIn("SoAIHQ/Qwen3.5-9B-GGUF", guide)
+        self.assertIn("7fe450e19305b828c199d602c23a8337aaa1f03b", guide)
+
     def test_exact_repository_revision_is_required(self) -> None:
         validate_repository_revision(MODEL_REVISION)
         for value in ("main", MODEL_REVISION[:12], "0" * 40, ""):
@@ -125,12 +143,16 @@ class DownloadRecoveryTests(unittest.TestCase):
         self.validator = lambda **kw: None
 
     class Response:
-        def __init__(self, url: str, chunks: list[bytes], fail_after: int | None = None):
+        def __init__(
+            self, url: str, chunks: list[bytes], *, status: int = 200,
+            headers: dict[str, str] | None = None, fail_after: int | None = None,
+        ):
             self.url = url
             self.chunks = iter(chunks)
             self.read_count = 0
             self.fail_after = fail_after
-            self.headers = {}
+            self.status = status
+            self.headers = headers or {}
 
         def __enter__(self):
             return self
@@ -141,57 +163,94 @@ class DownloadRecoveryTests(unittest.TestCase):
         def geturl(self):
             return self.url
 
+        def getcode(self):
+            return self.status
+
         def read(self, _size: int) -> bytes:
             self.read_count += 1
             if self.fail_after == self.read_count:
                 raise OSError("simulated connection interruption")
             return next(self.chunks, b"")
 
-    def _allow_small_fixture(self):
-        return mock.patch.multiple(
-            self.helper, MODEL_SHA256=self.digest,
-            validate_artifact=mock.DEFAULT,
-        )
-
-    def test_interruption_cleans_temporary_file_then_retry_recovers(self) -> None:
+    def test_interrupted_transfer_resumes_with_locked_range_and_validator(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / f".{self.helper.MODEL_FILENAME}.download-staging"
-            def opener(_url, timeout):
+            transfer_url = self.url + "&token=never-persist-this"
+            headers = {"Content-Length": str(len(self.payload)), "ETag": '"fixture-v1"'}
+            def first_opener(request, timeout):
                 self.assertEqual(timeout, 60)
-                return self.Response(self.url, [self.payload[:5]], fail_after=2)
+                self.assertIsInstance(request, self.helper.Request)
+                self.assertEqual(request.get_header("Range"), None)
+                return self.Response(self.url, [self.payload[:5]], headers=headers, fail_after=2)
+
             with mock.patch.object(self.helper, "MODEL_SHA256", self.digest), \
                     mock.patch.object(self.helper, "validate_artifact", self.validator):
                 with self.assertRaisesRegex(OSError, "interruption"):
                     self.helper.download_verified(
-                        self.url, target, len(self.payload), self.digest,
-                        model_filename=self.helper.MODEL_FILENAME, opener=opener,
+                        transfer_url, target, len(self.payload), self.digest,
+                        model_filename=self.helper.MODEL_FILENAME, opener=first_opener,
                     )
                 self.assertFalse(target.exists())
-                self.assertEqual(list(Path(directory).glob(".*.partial-*")), [])
-                response = self.Response(self.url, [self.payload[:4], self.payload[4:]])
+                partial = target.with_name(f".{target.name}.partial")
+                state_path = target.with_name(f".{target.name}.partial.json")
+                self.assertEqual(partial.read_bytes(), self.payload[:5])
+                self.assertTrue(state_path.is_file())
+                self.assertNotIn("never-persist-this", state_path.read_text(encoding="utf-8"))
+
+                def resumed_opener(request, timeout):
+                    self.assertEqual(timeout, 60)
+                    self.assertEqual(request.get_header("Range"), "bytes=5-")
+                    self.assertEqual(request.get_header("If-range"), '"fixture-v1"')
+                    return self.Response(
+                        self.url, [self.payload[5:]], status=206,
+                        headers={
+                            "Content-Length": str(len(self.payload) - 5),
+                            "Content-Range": f"bytes 5-{len(self.payload) - 1}/{len(self.payload)}",
+                            "ETag": '"fixture-v1"',
+                        },
+                    )
                 recovered = self.helper.download_verified(
-                    self.url, target, len(self.payload), self.digest,
-                    model_filename=self.helper.MODEL_FILENAME,
-                    opener=lambda *_args, **_kwargs: response,
+                    transfer_url, target, len(self.payload), self.digest,
+                    model_filename=self.helper.MODEL_FILENAME, opener=resumed_opener,
                 )
             self.assertEqual(recovered.read_bytes(), self.payload)
+            self.assertFalse(partial.exists())
+            self.assertFalse(state_path.exists())
+
+    def test_range_ignored_restarts_instead_of_appending_full_response(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / f".{self.helper.MODEL_FILENAME}.download-staging"
+            headers = {"Content-Length": str(len(self.payload)), "ETag": '"fixture-v1"'}
+            with mock.patch.object(self.helper, "MODEL_SHA256", self.digest), \
+                    mock.patch.object(self.helper, "validate_artifact", self.validator):
+                def interrupted(request, **_kwargs):
+                    return self.Response(self.url, [self.payload[:5]], headers=headers, fail_after=2)
+                with self.assertRaisesRegex(OSError, "interruption"):
+                    self.helper.download_verified(self.url, target, len(self.payload), self.digest, opener=interrupted)
+
+                def ignores_range(request, **_kwargs):
+                    self.assertEqual(request.get_header("Range"), "bytes=5-")
+                    return self.Response(self.url, [self.payload], status=200, headers=headers)
+                result = self.helper.download_verified(self.url, target, len(self.payload), self.digest, opener=ignores_range)
+            self.assertEqual(result.read_bytes(), self.payload)
 
     def test_wrong_size_hash_redirect_and_changed_revision_fail_cleanly(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / self.helper.MODEL_FILENAME
+            full_headers = {"Content-Length": str(len(self.payload))}
             with mock.patch.object(self.helper, "MODEL_SHA256", self.digest), \
                     mock.patch.object(self.helper, "validate_artifact", self.validator):
                 with self.assertRaises(self.helper.DownloadVerificationError):
                     self.helper.download_verified(self.url, target, len(self.payload) + 1,
-                                                  self.digest, opener=lambda *_a, **_k: self.Response(self.url, [self.payload]))
+                                                  self.digest, opener=lambda *_a, **_k: self.Response(self.url, [self.payload], headers=full_headers))
                 self.assertFalse(target.exists())
                 with self.assertRaises(self.helper.DownloadVerificationError):
                     self.helper.download_verified(self.url, target, len(self.payload),
-                                                  "0" * 64, opener=lambda *_a, **_k: self.Response(self.url, [self.payload]))
+                                                  "0" * 64, opener=lambda *_a, **_k: self.Response(self.url, [self.payload], headers=full_headers))
                 changed_url = self.url.replace(self.helper.MODEL_REVISION, "main")
                 with self.assertRaises(self.helper.DownloadVerificationError):
                     self.helper.download_verified(changed_url, target, len(self.payload), self.digest)
-                downgraded = self.Response("http://huggingface.co/file", [self.payload])
+                downgraded = self.Response("http://huggingface.co/file", [self.payload], headers=full_headers)
                 with self.assertRaises(self.helper.DownloadVerificationError):
                     self.helper.download_verified(self.url, target, len(self.payload),
                                                   self.digest, opener=lambda *_a, **_k: downgraded)
@@ -233,7 +292,9 @@ class WindowsWorkflowLockTests(unittest.TestCase):
         self.assertIn("ValidateRange(512, 262144)", install)
         self.assertIn("ValidateSet('CPU', 'CUDA')", build)
         self.assertIn("ValidateSet('CPU', 'CUDA')", runtime)
-        self.assertIn("Any incomplete temporary file was removed", install)
+        self.assertIn("Safe partial bytes from an interrupted transfer remain outside the Git checkout", install)
+        self.assertIn("ValidateRange(0, 1099511627776)", install)
+        self.assertIn(".riishe-qwen35-9b-q4km.download-staging", install)
         self.assertIn("$partialPath) { Remove-Item", install)
         self.assertIn("download_model.py", install)
         self.assertIn("nvcc", preflight)
@@ -243,12 +304,16 @@ class WindowsWorkflowLockTests(unittest.TestCase):
 
     def test_runtime_build_script_checks_pinned_qwen_recurrent_and_server_sources(self) -> None:
         build = (TOOLS / "Build-Runtime.ps1").read_text(encoding="utf-8")
+        runtime = (TOOLS / "Verify-Runtime.ps1").read_text(encoding="utf-8")
         self.assertIn("9fcc40d3d4c42d8187e567243f840899985929e0", build)
         self.assertIn("src\\models\\qwen35.cpp", build)
         self.assertIn("llm_build_delta_net_base", build)
         self.assertIn("build_recurrent_attn", build)
         self.assertIn("LLAMA_BUILD_SERVER=ON", build)
         self.assertIn("--target llama-server", build)
+        self.assertIn("executable_sha256 = $executableSha256", build)
+        self.assertIn("executable_sha256 = $executableSha256", runtime)
+        self.assertIn("differs from the successful pinned build record", runtime)
 
 
 if __name__ == "__main__":
