@@ -113,11 +113,15 @@ A registered server executable is not the same as a verified runtime. The servic
 
 | Command/check | Outcome | Evidence class |
 |---|---:|---|
-| `python -m unittest tests.test_riishe_rpc tests.test_riishe_ui_contract -v` | Exit 0; 8 passed, 0 failed | RPC integration using a deterministic fake generation stream; static UI contract checks |
-| `python -m unittest discover -s tests -v` | Exit 0; 89 passed, 0 failed, 0 skipped | Existing Python tests plus new RIISHE tests |
-| `python -m py_compile bean_ai/system.py bean_ai/memory.py bean_ai/api.py bean_ai/__main__.py tests/test_riishe_rpc.py tests/test_riishe_ui_contract.py` | Exit 0 | Python syntax check |
+| `python -m unittest tests.test_riishe_rpc tests.test_riishe_ui_contract -v` (first combined run) | Exit 1; 7 passed, 1 errored. Polling a large fake stream returned HTTP 500 because `bean_ai/system.py` lacked the `json` import used for event-size accounting. The import was added. | Failure found and corrected during implementation |
+| `python -m unittest tests.test_riishe_rpc tests.test_riishe_ui_contract -v` (final rerun) | Exit 0; 8 passed, 0 failed | RPC integration using a deterministic fake generation stream; static UI contract checks |
+| `python -m unittest discover -s tests -v` (final run) | Exit 0; 89 passed, 0 failed, 0 skipped | Existing Python tests plus new RIISHE tests |
+| `python -m py_compile bean_ai/system.py bean_ai/memory.py bean_ai/api.py bean_ai/__main__.py tests/test_riishe_rpc.py tests/test_riishe_ui_contract.py` (final run) | Exit 0 | Python syntax check |
 | `python -m bean_ai --help` and `python -m bean_ai serve --help` | Exit 0; `serve` options were listed | CLI parser execution |
 | `git diff --check` | Exit 0 | Whitespace/error-marker check |
+| `python -m pytest --version` | Exit 1; `No module named pytest` | Pytest unavailable; used the repository's standard-library `unittest` suite |
+| `command -v godot || command -v godot4` | No executable found | Godot compilation/headless GUI tests unavailable |
+| `python -m ruff --version` | No executable/module found | Ruff formatting/lint unavailable |
 | Godot `app/run_checks.py` / headless script checks | Not run: no `godot`/`godot4` executable was available | Not verified |
 | `python -m pytest --version` | Not available: `pytest` is not installed; the repository's standard-library `unittest` suite was used | Environment check, not a test run |
 | Ruff/lint | Not run: Ruff is not installed in this environment | Not verified |
@@ -148,7 +152,7 @@ No model was downloaded, opened, or loaded; no Qwen output was generated; no GPU
 
 ## L. Files changed and publication
 
-The milestone is intended to stage only the following files; other existing untracked work is preserved and excluded:
+The implementation commit staged only the following explicit milestone files; other existing untracked work was preserved and excluded:
 
 - `app/scripts/main.gd` — RIISHE navigation and page registration; correct the shell's AI-service status note.
 - `app/scripts/forge/creature_studio.gd` — clarify RIISHE chat is a separate local workspace, not a Creature Studio tool integration.
@@ -167,10 +171,11 @@ The milestone is intended to stage only the following files; other existing untr
 | Publication field | Result |
 |---|---|
 | Starting SHA | `c4a084460e4ec3294a5fc7fd82cfcc7004321f34` |
-| Ending/implementation commit | Filled after commit and push verification |
-| Report-update commit | Filled after report publication |
-| Remote branch SHA | Filled after push verification |
-| Push result | Filled after normal fast-forward push |
+| Product implementation commit | `0780bad6abf63ea2aee8946e798e36c6428ef1b5` |
+| Implementation push result | Normal fast-forward push succeeded on `arena/7fd2f066-bean-lyf` |
+| Remote branch SHA after implementation push | `0780bad6abf63ea2aee8946e798e36c6428ef1b5` |
+| Report metadata update commit / final branch SHA | This final metadata-only commit is reported in the completion summary. A report cannot embed its own commit hash without changing that hash. |
+| Final push result | The report metadata update is pushed normally to the same assigned branch; final remote SHA is reported in the completion summary. |
 | Unrelated files preserved | Yes: the pre-existing audit, AI foundation files, test, docs, and `artifacts/` remain unstaged and unchanged by this milestone |
 
 No screenshots or model artifacts are included in the publication. Only the explicit milestone file list above is to be staged.
