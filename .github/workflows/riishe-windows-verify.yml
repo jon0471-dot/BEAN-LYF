@@ -320,7 +320,7 @@ jobs:
             exit "$result"
           fi
 
-      - name: Connect the real Godot client to the Python service with test-only fake generation
+      - name: Integration mode — real Godot client and authenticated RPC with injected runtime fake
         shell: bash
         run: |
           set -o pipefail

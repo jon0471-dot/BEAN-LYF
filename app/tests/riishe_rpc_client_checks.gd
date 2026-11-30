@@ -84,6 +84,26 @@ func _run() -> void:
 	var denied_history: Dictionary = await page.client.get_conversation(page.current_id, false)
 	check(denied_history.get("status", "") == "denied", "saved history read is denied without consent")
 
+	page.composer.text = "contextual follow-up"
+	await page._on_send_pressed()
+	check(page.current_messages.size() == 4 and page.current_messages[-2].content == "contextual follow-up",
+		"a second frontend turn completes in the same conversation")
+	var followup_history: Dictionary = await page.client.get_conversation(page.current_id, true)
+	check(followup_history.get("messages", []).size() == 4,
+		"contextual follow-up is persisted only with explicit consent")
+	page._start_new_conversation()
+	var isolated_conversation_id := page.current_id
+	page.composer.text = "independent isolated prompt"
+	await page._on_send_pressed()
+	check(page.current_id == isolated_conversation_id and page.current_messages.size() == 2,
+		"new frontend conversation remains isolated from the prior thread")
+	page.composer.text = "malformed empty completion"
+	await page._on_send_pressed()
+	check(page.page_status.text == "Local generation failed. Check the local runtime status and logs.",
+		"empty malformed backend completion surfaces the honest bounded failure")
+	check(page.current_messages.size() == 3 and page.current_messages[-1].role == "user",
+		"malformed provider output does not synthesize an assistant answer")
+
 	var cancel_conversation_id := page.current_id
 	page.composer.text = "cancel this test turn"
 	page.call_deferred("_on_send_pressed")
