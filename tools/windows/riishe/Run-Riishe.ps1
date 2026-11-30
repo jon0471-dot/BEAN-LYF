@@ -28,7 +28,7 @@ if (-not (Test-Path -LiteralPath $ModelDirectory -PathType Container)) {
 $runtimePath = (Resolve-Path -LiteralPath $Executable).Path
 $modelPath = (Resolve-Path -LiteralPath $ModelDirectory).Path
 if ([IO.Path]::GetFileName($runtimePath) -ne 'llama-server.exe') { throw 'Executable must be the verified llama-server.exe path.' }
-& (Join-Path $PSScriptRoot 'Validate-Model.ps1') -ModelDirectory $modelPath -ContextSize $ContextSize
+& (Join-Path $PSScriptRoot 'Validate-Model.ps1') -ModelDirectory $modelPath -DeviceMode $DeviceMode -ContextSize $ContextSize
 & (Join-Path $PSScriptRoot 'Verify-Runtime.ps1') -Executable $runtimePath -Mode $DeviceMode -DeviceIndex $DeviceIndex
 $beanAi = Get-Command bean-ai -ErrorAction SilentlyContinue
 if (-not $beanAi) { throw 'bean-ai is not installed in this PowerShell environment. See the Windows installation guide.' }

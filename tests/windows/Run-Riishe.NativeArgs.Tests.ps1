@@ -22,9 +22,9 @@ Describe 'RIISHE Windows launch and lifecycle' {
         # model/runtime preflight dependencies are stubbed so no model is needed.
         @'
 [CmdletBinding()]
-param([string]$ModelDirectory, [int]$ContextSize)
+param([string]$ModelDirectory, [string]$DeviceMode, [int]$ContextSize)
 if (-not (Test-Path -LiteralPath $ModelDirectory -PathType Container)) { throw 'stub model path missing' }
-Write-Host "STUB_VALIDATE_CONTEXT=$ContextSize"
+Write-Host "STUB_VALIDATE_MODE=$DeviceMode CONTEXT=$ContextSize"
 '@ | Set-Content -LiteralPath (Join-Path $script:launchRoot 'Validate-Model.ps1') -Encoding UTF8
         @'
 [CmdletBinding()]
@@ -325,5 +325,37 @@ internal static class BeanAiArgvStub
         $verify | Should -Match 'Get-FileHash -LiteralPath \$exePath -Algorithm SHA256'
         $verify | Should -Match 'differs from the successful pinned build record'
         $verify | Should -Match 'matched_build_record = \[bool\]\$matchingBuildRecord'
+    }
+
+    It 'packages and hashes the pinned runtime payload and refuses unrecorded dependencies' {
+        $runtimeRoot = Join-Path $PSScriptRoot '..\..\tools\windows\riishe'
+        $package = Get-Content -LiteralPath (Join-Path $runtimeRoot 'Package-Runtime.ps1') -Raw
+        $verifyPackage = Get-Content -LiteralPath (Join-Path $runtimeRoot 'Test-RuntimePackage.ps1') -Raw
+        $package | Should -Match 'dependency_files'
+        $package | Should -Match 'Get-FileHash -LiteralPath \(Join-Path \$stage \$_\.Name\)'
+        $package | Should -Match 'Refusing to overwrite existing runtime package'
+        $verifyPackage | Should -Match 'Compare-Object'
+        $verifyPackage | Should -Match 'Packaged file integrity mismatch'
+        $verifyPackage | Should -Match 'model_load_verified = \$false'
+    }
+
+    It 'offers explicit CPU or CUDA real acceptance and writes staged evidence without model downloads' {
+        $runtimeRoot = Join-Path $PSScriptRoot '..\..\tools\windows\riishe'
+        $accept = Get-Content -LiteralPath (Join-Path $runtimeRoot 'Accept-Riishe.ps1') -Raw
+        $e2e = Get-Content -LiteralPath (Join-Path $runtimeRoot 'Test-Riishe-E2E.ps1') -Raw
+        $resources = Get-Content -LiteralPath (Join-Path $runtimeRoot 'Test-Riishe-Resources.ps1') -Raw
+        $accept | Should -Match 'exact-locked-model-sha-and-gguf-identity'
+        $accept | Should -Match 'conservative-measured-resource-preflight'
+        $accept | Should -Match 'real-riishe-token-stream-contextual-followup-and-lifecycle'
+        $accept | Should -Match 'ConfirmNetworkDisconnected'
+        $accept | Should -Match 'Structured acceptance record'
+        $accept | Should -Not -Match 'Install-Model\.ps1|Resolve-Model\.ps1'
+        $e2e | Should -Match "DeviceMode -eq 'CPU'"
+        $e2e | Should -Match 'contextual'
+        $resources | Should -Match 'not a fit guarantee'
+        $validate = Get-Content -LiteralPath (Join-Path $runtimeRoot 'Validate-Model.ps1') -Raw
+        $validate | Should -Match "DeviceMode -eq 'CPU'"
+        $validate | Should -Match 'minimum_vram_bytes=0'
+        $validate | Should -Match "DeviceMode -eq 'CUDA'"
     }
 }

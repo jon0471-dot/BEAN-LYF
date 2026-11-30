@@ -104,6 +104,34 @@ class RiisheLaunchStaticTests(unittest.TestCase):
             with self.subTest(script=script_name):
                 self.assertNotRegex(text, r"(?m)\s@args\b|\$beanAi\.Source\s+\$args\b")
 
+    def test_reproducible_runtime_package_records_each_dependency_and_excludes_unverified_claims(self) -> None:
+        build = (WINDOWS / "Build-Runtime.ps1").read_text(encoding="utf-8")
+        package = (WINDOWS / "Package-Runtime.ps1").read_text(encoding="utf-8")
+        verify = (WINDOWS / "Test-RuntimePackage.ps1").read_text(encoding="utf-8")
+        self.assertIn("GGML_NATIVE=OFF", build)
+        self.assertIn("source_tree = $sourceTree", build)
+        self.assertIn("build_jobs = $BuildJobs", build)
+        for field in ("dependency_files", "source_commit", "source_tree", "executable_sha256", "inference_verified = $false"):
+            self.assertIn(field, package)
+        self.assertIn("-Filter '*.dll'", package)
+        self.assertIn("Compare-Object", verify)
+        self.assertIn("model_load_verified = $false", verify)
+        self.assertIn("inference_verified = $false", verify)
+
+    def test_one_command_acceptance_checks_exact_model_resources_and_real_riishe_path(self) -> None:
+        acceptance = (WINDOWS / "Accept-Riishe.ps1").read_text(encoding="utf-8")
+        resources = (WINDOWS / "Test-Riishe-Resources.ps1").read_text(encoding="utf-8")
+        self.assertIn("exact-locked-model-sha-and-gguf-identity", acceptance)
+        self.assertIn("runtime-package-dependencies-and-pinned-identity", acceptance)
+        self.assertIn("conservative-measured-resource-preflight", acceptance)
+        self.assertIn("real-riishe-token-stream-contextual-followup-and-lifecycle", acceptance)
+        self.assertIn("ConfirmNetworkDisconnected", acceptance)
+        self.assertNotIn("Install-Model.ps1", acceptance)
+        self.assertIn("DeviceMode -eq 'CPU'", self.e2e)
+        self.assertIn("$deviceModeLower", self.e2e)
+        self.assertIn("$modelBytes * 1.5", resources)
+        self.assertIn("not a fit guarantee", resources)
+
     def test_cancellation_targets_its_child_and_shutdown_filters_by_model(self) -> None:
         self.assertIn("subprocess.Popen(", self.cancel_py)
         self.assertIn("creationflags=subprocess.CREATE_NEW_PROCESS_GROUP", self.cancel_py)

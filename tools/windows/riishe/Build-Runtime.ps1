@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('CPU', 'CUDA')][string]$Mode = 'CUDA',
-    [string]$SourceRoot = (Join-Path $env:LOCALAPPDATA 'BEAN-LYF\runtime-source\llama.cpp-b12854')
+    [ValidateSet('CPU', 'CUDA')][string]$Mode = 'CPU',
+    [string]$SourceRoot = (Join-Path $env:LOCALAPPDATA 'BEAN-LYF\runtime-source\llama.cpp-b12854'),
+    [ValidateRange(1, 32)][int]$BuildJobs = 4
 )
 $ErrorActionPreference = 'Stop'
 $Commit = '9fcc40d3d4c42d8187e567243f840899985929e0'
@@ -79,11 +80,14 @@ try {
     $buildRoot = Join-Path $SourceRoot 'build'
     if (Test-Path -LiteralPath $buildRoot) { throw "Build directory unexpectedly exists: $buildRoot" }
     $cudaFlag = if ($Mode -eq 'CUDA') { 'ON' } else { 'OFF' }
-    & cmake -S $SourceRoot -B $buildRoot "-DGGML_CUDA=$cudaFlag" `
-        '-DLLAMA_BUILD_SERVER=ON' '-DLLAMA_BUILD_COMMON=ON' '-DLLAMA_BUILD_TOOLS=ON' `
-        '-DCMAKE_BUILD_TYPE=Release'
+    $cmakeOptions = @(
+        '-DLLAMA_BUILD_SERVER=ON', '-DLLAMA_BUILD_COMMON=ON', '-DLLAMA_BUILD_TOOLS=ON',
+        '-DGGML_NATIVE=OFF', '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL'
+    )
+    $cmakeOptions += "-DGGML_CUDA=$cudaFlag"
+    & cmake -S $SourceRoot -B $buildRoot @cmakeOptions
     if ($LASTEXITCODE -ne 0) { throw 'Pinned llama.cpp CMake configure failed.' }
-    & cmake --build $buildRoot --config Release --target llama-server --parallel
+    & cmake --build $buildRoot --config Release --target llama-server --parallel $BuildJobs
     if ($LASTEXITCODE -ne 0) { throw 'Pinned llama-server build failed.' }
     $matches = @(Get-ChildItem -LiteralPath $buildRoot -Filter 'llama-server.exe' -File -Recurse)
     if ($matches.Count -ne 1) { throw "Expected exactly one llama-server.exe in $buildRoot, found $($matches.Count)." }
@@ -114,6 +118,16 @@ try {
             'tools/server/CMakeLists.txt defines llama-server executable target'
         )
         expected_build = $BuildTag
+        configuration = [ordered]@{
+            cmake_options = $cmakeOptions
+            build_configuration = 'Release'
+            build_target = 'llama-server'
+            build_jobs = $BuildJobs
+            ggml_native = $false
+            cuda_enabled = ($Mode -eq 'CUDA')
+            msvc_runtime = 'MultiThreadedDLL'
+            cmake_version = ((& cmake --version | Select-Object -First 1) -join '').Trim()
+        }
         executable = $exe
         executable_sha256 = $executableSha256
         version_output = $version

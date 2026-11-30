@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$ModelDirectory,
+    [ValidateSet('CPU', 'CUDA')][string]$DeviceMode = 'CPU',
     [ValidateRange(512, 262144)][int]$ContextSize = 4096
 )
 $ErrorActionPreference = 'Stop'
@@ -61,8 +62,12 @@ if ($identity.architecture -ne $manifest.architecture -or $identity.quantization
 if (-not $identity.context_length -or $ContextSize -gt $identity.context_length) {
     throw "Context size $ContextSize exceeds GGUF metadata context $($identity.context_length)."
 }
-if ([long]$manifest.minimum_ram_bytes -lt 1 -or [long]$manifest.minimum_vram_bytes -lt 1) {
-    throw 'CUDA model requires explicit positive RAM and VRAM admission thresholds.'
+if ([long]$manifest.minimum_ram_bytes -lt 1) { throw 'Model manifest requires a positive measured minimum_ram_bytes threshold.' }
+if ($DeviceMode -eq 'CPU' -and [long]$manifest.minimum_vram_bytes -ne 0) {
+    throw 'CPU mode requires minimum_vram_bytes=0; no CUDA resource claim is permitted.'
+}
+if ($DeviceMode -eq 'CUDA' -and [long]$manifest.minimum_vram_bytes -lt 1) {
+    throw 'CUDA mode requires a positive measured minimum_vram_bytes threshold.'
 }
 [pscustomobject]@{
     model_path = $modelPath
