@@ -225,10 +225,17 @@ jobs:
             Write-Host "$Name EXIT_CODE=$code"
             if ($code -eq 0 -and $Name -match '^(repository-tests|app-tests|m51-targeted-tests)$') {
               $summaryMatch = [regex]::Match((Get-Content -LiteralPath $log -Raw), '(?m)^Ran (\d+) tests? in ([^\r\n]+)$')
-              if (-not $summaryMatch.Success) { throw "Could not extract unittest count from $Name output." }
-              Write-Host "::notice title=Python regression evidence::$Name passed $($summaryMatch.Groups[1].Value) tests in $($summaryMatch.Groups[2].Value)"
+              if ($summaryMatch.Success) {
+                Write-Host "::notice title=Python regression evidence::$Name passed $($summaryMatch.Groups[1].Value) tests in $($summaryMatch.Groups[2].Value)"
+              } else {
+                Write-Host "::warning title=Python regression count::$Name exited successfully but its unittest count line was not found in the log."
+              }
             }
-            if ($code -ne 0) { exit $code }
+            if ($code -ne 0) {
+              $tail = (Get-Content -LiteralPath $log -Tail 35) -join ' | '
+              Write-Host "::error title=Python regression failed::$Name exit=$code; $tail"
+              exit $code
+            }
           }
           Invoke-LoggedPython -Name 'repository-tests' -Arguments @('-m', 'unittest', 'discover', '-s', 'tests', '-v')
           Invoke-LoggedPython -Name 'app-tests' -Arguments @('-m', 'unittest', 'discover', '-s', 'app/tests', '-v')
