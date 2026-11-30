@@ -64,6 +64,7 @@ func _run() -> void:
 	page._on_consent_toggled(true)
 	check(not page.consent, "history consent remains off until confirmation")
 	page._confirm_enable_consent()
+	page.confirm_consent.hide()
 	await create_timer(0.08).timeout
 	check(page.consent, "explicit UI confirmation enables per-session history consent")
 	page.connected = true
@@ -86,8 +87,16 @@ func _run() -> void:
 	var cancel_conversation_id := page.current_id
 	page.composer.text = "cancel this test turn"
 	page.call_deferred("_on_send_pressed")
-	await create_timer(0.08).timeout
+	var start_wait := 0
+	while page.active_request_id.is_empty() and page.generation_active and start_wait < 100:
+		start_wait += 1
+		await create_timer(0.02).timeout
+	check(not page.active_request_id.is_empty(), "cancel fixture receives an active service request id")
 	await page._on_stop_pressed()
+	var cancel_wait := 0
+	while page.generation_active and cancel_wait < 100:
+		cancel_wait += 1
+		await create_timer(0.02).timeout
 	check(not page.generation_active and page.page_status.text.contains("Generation stopped"),
 		"Stop callback cancels the active service job")
 	var history_after_cancel: Dictionary = await page.client.get_conversation(cancel_conversation_id, true)
@@ -108,6 +117,7 @@ func _run() -> void:
 		"saved conversation callback renders the selected thread's messages")
 
 	page._confirm_delete()
+	page.confirm_delete.hide()
 	await page._delete_selected()
 	check(page.page_status.text == "Saved conversation deleted from local storage.",
 		"confirmed UI delete callback reports successful service deletion")
