@@ -313,8 +313,16 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          RIISHE_GODOT_BIN="$GODOT_BIN" python -m unittest tests.test_riishe_godot_rpc -v 2>&1 \
-            | tee "$RUNNER_TEMP/riishe-godot-evidence/godot-python-rpc-integration.log"
+          log="$RUNNER_TEMP/riishe-godot-evidence/godot-python-rpc-integration.log"
+          set +e
+          RIISHE_GODOT_BIN="$GODOT_BIN" python -m unittest tests.test_riishe_godot_rpc -v 2>&1 | tee "$log"
+          result=${PIPESTATUS[0]}
+          set -e
+          if [ "$result" -ne 0 ]; then
+            detail=$(tail -n 80 "$log" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/ | /g' | cut -c1-10000)
+            echo "::error title=Godot Python RPC integration failure::$detail"
+            exit "$result"
+          fi
 
       - name: Upload official Godot verification evidence
         if: always()
