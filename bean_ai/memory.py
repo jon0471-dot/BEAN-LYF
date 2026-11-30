@@ -145,6 +145,28 @@ class MemoryStore:
         result = tuple(dict(row) for row in rows)
         return tuple(reversed(result)) if latest else result
 
+    def list_conversations(self, limit: int = 100) -> tuple[dict[str, Any], ...]:
+        """Return bounded local conversation summaries, newest activity first."""
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError("limit must be from 1 to 500")
+        with self._lock:
+            self._ensure_open()
+            rows = self._connection.execute(
+                "SELECT conversation_id, COUNT(*) AS message_count, MAX(created_unix) AS updated_unix, "
+                "(SELECT content FROM conversation_messages AS latest "
+                " WHERE latest.conversation_id=conversation_messages.conversation_id "
+                " ORDER BY created_unix DESC, rowid DESC LIMIT 1) AS latest_content "
+                "FROM conversation_messages GROUP BY conversation_id "
+                "ORDER BY updated_unix DESC, conversation_id LIMIT ?",
+                (limit,),
+            ).fetchall()
+        summaries: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            item["latest_content"] = str(item.get("latest_content", ""))[:256]
+            summaries.append(item)
+        return tuple(summaries)
+
     def search(self, owner_id: str, query: str, limit: int = 10) -> tuple[MemoryRecord, ...]:
         if not 1 <= limit <= 100:
             raise ValueError("limit must be from 1 to 100")

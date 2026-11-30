@@ -1,4 +1,4 @@
-"""Authenticated, loopback-only JSON RPC boundary for future desktop clients."""
+"""Authenticated, bounded loopback-only JSON RPC boundary for local clients."""
 from __future__ import annotations
 
 import hmac

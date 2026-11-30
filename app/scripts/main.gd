@@ -13,6 +13,7 @@ const Repository = preload("res://scripts/data/repository.gd")
 const LifeCore = preload("res://scripts/life/life_core.gd")
 const SimulationEngine = preload("res://scripts/life/simulation_engine.gd")
 const Environment = preload("res://scripts/world/environment.gd")
+const RiisheChat = preload("res://scripts/ai/riishe_chat.gd")
 const BG := Color("080d16")
 const PANEL := Color("101c29")
 const PANEL_ALT := Color("142231")
@@ -224,7 +225,7 @@ func _build_interface() -> void:
 	space.custom_minimum_size.y = 35
 	rail_stack.add_child(space)
 	rail_stack.add_child(_label("WORKSPACE", 10, MUTED))
-	for entry in [["home", "01   Overview"], ["collection", "02   Collection"], ["forge", "03   Creature Forge"], ["studio", "04   Creature Studio"], ["environment", "05   Environment"], ["life", "06   Life Core"], ["memory", "07   Memory"], ["assets", "08   Assets"], ["settings", "09   Settings"], ["data", "10   Local data"]]:
+	for entry in [["home", "01   Overview"], ["collection", "02   Collection"], ["forge", "03   Creature Forge"], ["studio", "04   Creature Studio"], ["environment", "05   Environment"], ["life", "06   Life Core"], ["memory", "07   Memory"], ["assets", "08   Assets"], ["settings", "09   Settings"], ["data", "10   Local data"], ["riishe", "11   RIISHE Chat"]]:
 		var button := _button(entry[1])
 		button.pressed.connect(_navigate.bind(entry[0]))
 		rail_stack.add_child(button)
@@ -233,7 +234,7 @@ func _build_interface() -> void:
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	rail_stack.add_child(spacer)
 	rail_stack.add_child(_label("M3  /  PROCEDURAL STUDIO", 10, GREEN))
-	rail_stack.add_child(_label("Local construction works offline.\nBEAN AI service jobs are not connected.", 11, MUTED))
+	rail_stack.add_child(_label("Local construction works offline.\nRIISHE uses a separately started local AI service.", 11, MUTED))
 	var main := _stack(16)
 	main.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(main)
@@ -269,7 +270,8 @@ func _build_interface() -> void:
 	pages["assets"] = _assets_page()
 	pages["settings"] = _settings_page()
 	pages["data"] = _data_page()
-	for key in ["home", "collection", "forge", "studio", "environment", "life", "memory", "assets", "settings", "data"]:
+	pages["riishe"] = RiisheChat.new()
+	for key in ["home", "collection", "forge", "studio", "environment", "life", "memory", "assets", "settings", "data", "riishe"]:
 		page_host.add_child(pages[key])
 	notify_label = _label("", 12, GREEN)
 	main.add_child(notify_label)
@@ -1233,7 +1235,7 @@ func _navigate(id: String) -> void:
 		_refresh_memory()
 	elif id == "assets":
 		_refresh_assets()
-	var titles := {"home": ["YOUR WORKSPACE  /  01", "Overview"], "collection": ["YOUR WORKSPACE  /  02", "Collection"], "forge": ["YOUR WORKSPACE  /  03", "Creature Forge"], "studio": ["YOUR WORKSPACE  /  04", "Creature Studio"], "environment": ["YOUR WORKSPACE  /  05", "Environment Studio"], "life": ["YOUR WORKSPACE  /  06", "Life Core"], "memory": ["YOUR WORKSPACE  /  07", "Memory & Learning"], "assets": ["YOUR WORKSPACE  /  08", "Asset Library"], "settings": ["YOUR WORKSPACE  /  09", "Settings"], "data": ["YOUR WORKSPACE  /  10", "Local data"]}
+	var titles := {"home": ["YOUR WORKSPACE  /  01", "Overview"], "collection": ["YOUR WORKSPACE  /  02", "Collection"], "forge": ["YOUR WORKSPACE  /  03", "Creature Forge"], "studio": ["YOUR WORKSPACE  /  04", "Creature Studio"], "environment": ["YOUR WORKSPACE  /  05", "Environment Studio"], "life": ["YOUR WORKSPACE  /  06", "Life Core"], "memory": ["YOUR WORKSPACE  /  07", "Memory & Learning"], "assets": ["YOUR WORKSPACE  /  08", "Asset Library"], "settings": ["YOUR WORKSPACE  /  09", "Settings"], "data": ["YOUR WORKSPACE  /  10", "Local data"], "riishe": ["LOCAL INTELLIGENCE  /  11", "RIISHE Chat"]}
 	page_index.text = titles[id][0]
 	page_title.text = titles[id][1]
 

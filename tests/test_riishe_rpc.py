@@ -1,0 +1,196 @@
+"""RIISHE local RPC integration tests; generation uses a deterministic test double."""
+from __future__ import annotations
+
+import asyncio
+import json
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from bean_ai.core import AppConfig
+from bean_ai.runtime import InferenceCancelled, RuntimeEvent
+from bean_ai.system import LocalAIPlatform
+
+
+class RiisheRPCIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.config = AppConfig(self.root / "data", (self.root / "models",))
+
+    @staticmethod
+    def _rpc(address: str, token: str, method: str, params: dict | None = None) -> dict:
+        body = json.dumps({"id": "test", "method": method, "params": params or {}}).encode()
+        request = Request(
+            address + "/rpc", data=body, method="POST",
+            headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+        )
+        with urlopen(request, timeout=3) as response:
+            return json.loads(response.read())
+
+    async def _call(self, server, method: str, params: dict | None = None) -> dict:
+        return await asyncio.to_thread(self._rpc, server.address, server.token, method, params)
+
+    async def test_service_status_and_history_api_require_explicit_consent(self) -> None:
+        platform = LocalAIPlatform(self.config)
+        await platform.start()
+        server = platform.start_rpc()
+        try:
+            status = await self._call(server, "riishe.status")
+            self.assertEqual(status["result"]["specialist"], "RIISHE")
+            self.assertFalse(status["result"]["available"])
+            self.assertFalse(status["result"]["operational"])
+            rejected = await self._call(server, "riishe.chat.start", {
+                "conversation_id": "no-model", "prompt": "must not fabricate", "history_consent": False,
+            })
+            self.assertEqual(rejected["result"]["status"], "unavailable")
+
+            platform.memory.save_conversation_message("thread-a", "user", "private question", approved=True)
+            platform.memory.save_conversation_message("thread-b", "user", "second thread", approved=True)
+            denied = await self._call(server, "riishe.conversations.list", {"history_consent": False})
+            self.assertEqual(denied["result"]["status"], "denied")
+            listed = await self._call(server, "riishe.conversations.list", {"history_consent": True})
+            self.assertEqual(
+                {item["conversation_id"] for item in listed["result"]["conversations"]},
+                {"thread-a", "thread-b"},
+            )
+            unread = await self._call(server, "riishe.conversations.get", {
+                "conversation_id": "thread-a", "history_consent": False,
+            })
+            self.assertEqual(unread["result"]["status"], "denied")
+            read = await self._call(server, "riishe.conversations.get", {
+                "conversation_id": "thread-a", "history_consent": True,
+            })
+            self.assertEqual(read["result"]["messages"][0]["content"], "private question")
+            switched = await self._call(server, "riishe.conversations.get", {
+                "conversation_id": "thread-b", "history_consent": True,
+            })
+            self.assertEqual(switched["result"]["messages"][0]["content"], "second thread")
+            no_confirm = await self._call(server, "riishe.conversations.delete", {
+                "conversation_id": "thread-a", "history_consent": True, "confirmed": False,
+            })
+            self.assertEqual(no_confirm["result"]["status"], "denied")
+            deleted = await self._call(server, "riishe.conversations.delete", {
+                "conversation_id": "thread-a", "history_consent": True, "confirmed": True,
+            })
+            self.assertEqual(deleted["result"]["deleted_messages"], 1)
+            self.assertEqual(platform.memory.list_conversations()[0]["conversation_id"], "thread-b")
+        finally:
+            await platform.close()
+
+    async def test_chat_jobs_stream_events_and_propagate_cancel(self) -> None:
+        platform = LocalAIPlatform(self.config)
+        await platform.start()
+        server = platform.start_rpc()
+        calls: list[tuple[str, str, bool]] = []
+
+        def available(_params):
+            return {
+                "specialist": "RIISHE", "available": True, "operational": False,
+                "route_status": "configured_unverified", "model_installed": True,
+                "model_verified": True, "runtime_configured": True,
+                "model_loaded": False, "generation_active": False, "reason": "",
+            }
+
+        async def fake_stream_chat(*, conversation_id, prompt, user_approved_history, max_tokens, cancel):
+            calls.append((conversation_id, prompt, user_approved_history))
+            yield RuntimeEvent("started", "mock-request", model_id="test-model")
+            yield RuntimeEvent("token", "mock-request", text="x" * 1_100_000, model_id="test-model")
+            if prompt == "cancel me":
+                while not cancel.is_set():
+                    await asyncio.sleep(0.005)
+                raise InferenceCancelled("cancelled by test")
+            yield RuntimeEvent("token", "mock-request", text="response", model_id="test-model")
+            yield RuntimeEvent("done", "mock-request", model_id="test-model")
+
+        platform._rpc_riishe_status = available
+        platform.stream_chat = fake_stream_chat
+        try:
+            invalid = await self._call(server, "riishe.chat.start", {
+                "conversation_id": "thread-1", "prompt": "  ", "history_consent": False,
+            })
+            self.assertEqual(invalid["result"]["status"], "error")
+
+            accepted = await self._call(server, "riishe.chat.start", {
+                "conversation_id": "thread-1", "prompt": "hello", "history_consent": True,
+            })
+            request_id = accepted["result"]["request_id"]
+            self.assertEqual(len(request_id), 32)
+            cursor = 0
+            events = []
+            for _ in range(100):
+                polled = await self._call(server, "riishe.chat.poll", {
+                    "request_id": request_id, "cursor": cursor,
+                })
+                result = polled["result"]
+                events.extend(result["events"])
+                cursor = result["cursor"]
+                if result["status"] != "running" and not result["has_more"]:
+                    break
+                await asyncio.sleep(0.01)
+            self.assertEqual(result["status"], "completed")
+            streamed = "".join(event["text"] for event in events)
+            self.assertEqual(len(streamed), 1_100_008)
+            self.assertTrue(streamed.endswith("response"))
+            self.assertEqual(calls[-1], ("thread-1", "hello", True))
+            await self._call(server, "riishe.chat.close", {"request_id": request_id})
+
+            accepted_cancel = await self._call(server, "riishe.chat.start", {
+                "conversation_id": "thread-2", "prompt": "cancel me", "history_consent": False,
+            })
+            cancel_id = accepted_cancel["result"]["request_id"]
+            await asyncio.sleep(0.03)
+            canceled = await self._call(server, "riishe.chat.cancel", {"request_id": cancel_id})
+            self.assertTrue(canceled["result"]["cancelled"])
+            for _ in range(100):
+                polled = await self._call(server, "riishe.chat.poll", {
+                    "request_id": cancel_id, "cursor": 0,
+                })
+                if polled["result"]["status"] != "running":
+                    break
+                await asyncio.sleep(0.01)
+            self.assertEqual(polled["result"]["status"], "cancelled")
+            self.assertEqual(calls[-1], ("thread-2", "cancel me", False))
+        finally:
+            await platform.close()
+
+    async def test_serve_command_publishes_authenticated_loopback_and_cleans_connection_file(self) -> None:
+        connection_file = self.root / "ui" / "connection.json"
+        process = subprocess.Popen(
+            [sys.executable, "-m", "bean_ai", "serve", "--data-dir", str(self.root / "service-data"),
+             "--model-dir", str(self.root / "empty-models"), "--connection-file", str(connection_file)],
+            cwd=Path(__file__).resolve().parents[1], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        try:
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline and process.poll() is None and not connection_file.exists():
+                await asyncio.sleep(0.02)
+            self.assertTrue(connection_file.is_file(), "service did not publish its connection metadata")
+            connection = json.loads(connection_file.read_text(encoding="utf-8"))
+            self.assertTrue(connection["url"].startswith("http://127.0.0.1:"))
+            self.assertTrue(connection["token"])
+            status = await asyncio.to_thread(
+                self._rpc, connection["url"], connection["token"], "riishe.status", {},
+            )
+            self.assertFalse(status["result"]["available"])
+            with self.assertRaises(HTTPError):
+                await asyncio.to_thread(
+                    self._rpc, connection["url"], "invalid-token", "riishe.status", {},
+                )
+        finally:
+            if process.poll() is None:
+                process.terminate()
+            stdout, stderr = await asyncio.to_thread(process.communicate, timeout=8)
+        self.assertEqual(process.returncode, 0, stderr)
+        self.assertFalse(connection_file.exists())
+        self.assertNotIn(connection["token"], stdout + stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

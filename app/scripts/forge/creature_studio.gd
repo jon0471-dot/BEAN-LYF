@@ -266,7 +266,7 @@ func _build_ui() -> void:
 		(
 			"Local parser uses deterministic rules. Geometry is procedural, not GIFTZ/NIIKI output. "
 			+ "Animation is root bob/sway; no skeletal rig.\n"
-			+ "RIISHE Chat: not connected · GIFTZ Coding: not connected · LAXII Image: not connected.\n"
+			+ "RIISHE Chat: separate local workspace · GIFTZ Coding: not connected · LAXII Image: not connected.\n"
 			+ "JAZMII Video: deployment unverified · NIIKI 3D/VFX: no verified runtime.\n"
 			+ "GANGZII: speech documented, creature SFX unverified. Agents disconnected; "
 			+ "no prompts transmitted."

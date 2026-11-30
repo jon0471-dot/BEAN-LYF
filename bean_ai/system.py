@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import shutil
+import threading
+import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -20,10 +24,15 @@ from .runtime import (
     InferenceRequest,
     InferenceRuntime,
     LlamaCppCliBackend,
+    InferenceCancelled,
     RuntimeEvent,
 )
 from .specialists import SPECIALISTS, SpecialistRouter
 from .tools import ToolRegistry
+
+
+async def _set_cancel_event(event: asyncio.Event) -> None:
+    event.set()
 
 
 class LocalAIPlatform:
@@ -47,6 +56,9 @@ class LocalAIPlatform:
         self.runtime: InferenceRuntime | None = None
         self.rpc: LocalRPCServer | None = None
         self.registry_errors: list[str] = []
+        self._rpc_loop: asyncio.AbstractEventLoop | None = None
+        self._chat_jobs: dict[str, dict[str, Any]] = {}
+        self._chat_jobs_lock = threading.RLock()
 
     async def start(self) -> None:
         if self.state is not LifecycleState.NEW:
@@ -119,15 +131,270 @@ class LocalAIPlatform:
         self._require_running()
         if self.rpc is not None:
             raise RuntimeError("local RPC server already started")
+        try:
+            self._rpc_loop = asyncio.get_running_loop()
+        except RuntimeError as exc:
+            raise RuntimeError("the local chat RPC server must start on the platform's asyncio loop") from exc
         methods = {
             "platform.status": self._rpc_status,
             "hardware.get": self._rpc_hardware,
             "models.list": self._rpc_models,
             "specialists.list": self._rpc_specialists,
+            "riishe.status": self._rpc_riishe_status,
+            "riishe.conversations.list": self._rpc_conversations_list,
+            "riishe.conversations.get": self._rpc_conversation_get,
+            "riishe.conversations.delete": self._rpc_conversation_delete,
+            "riishe.chat.start": self._rpc_chat_start,
+            "riishe.chat.poll": self._rpc_chat_poll,
+            "riishe.chat.cancel": self._rpc_chat_cancel,
+            "riishe.chat.close": self._rpc_chat_close,
         }
-        self.rpc = LocalRPCServer(methods, port=port)
+        self.rpc = LocalRPCServer(methods, port=port, max_body_bytes=16 * 1024 * 1024)
         self.rpc.start()
         return self.rpc
+
+    def _rpc_riishe_status(self, _params: dict[str, Any]) -> dict[str, Any]:
+        assert self.registry is not None and self.runtime is not None and self.router is not None
+        route = self.router.resolve("RIISHE", self.registry, self.runtime._backends.keys())
+        backend = self.runtime._backends.get("llama.cpp-server")
+        model_verified = bool(
+            route.model is not None
+            and route.model.verified_sha256 == route.model.manifest.sha256
+        )
+        runtime_binary_present = False
+        if backend is not None:
+            requested = str(backend.config.executable)
+            resolved = shutil.which(requested) if not Path(requested).is_absolute() else requested
+            runtime_binary_present = bool(resolved and Path(resolved).is_file())
+        process = getattr(backend, "_process", None)
+        process_running = process is not None and process.returncode is None
+        loaded = bool(getattr(backend, "_loaded_key", None)) and process_running
+        with self._chat_jobs_lock:
+            active = sum(1 for job in self._chat_jobs.values() if job["state"] == "running")
+        available = (
+            route.model is not None
+            and model_verified
+            and route.status in {"configured_unverified", "operational"}
+            and backend is not None
+            and runtime_binary_present
+        )
+        return {
+            "specialist": "RIISHE",
+            "route_status": route.status,
+            "available": available,
+            "reason": "" if available else "No verified RIISHE model and matching local backend are configured.",
+            "model_installed": route.model is not None,
+            "model_verified": model_verified,
+            "runtime_configured": backend is not None,
+            "runtime_binary_present": runtime_binary_present,
+            "runtime_identity_verified": bool(getattr(backend, "_runtime_version", None)),
+            "model_loaded": loaded,
+            "generation_active": active > 0,
+            "operational": route.operational,
+        }
+
+    @staticmethod
+    def _only_params(params: dict[str, Any], allowed: set[str]) -> bool:
+        return set(params).issubset(allowed)
+
+    def _require_chat_consent(self, params: dict[str, Any]) -> bool:
+        consent = params.get("history_consent")
+        return consent is True if type(consent) is bool else False
+
+    def _rpc_conversations_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        if not self._only_params(params, {"history_consent"}):
+            return {"status": "error", "error": "Unsupported conversation-list request fields."}
+        consent = self._require_chat_consent(params)
+        if not consent:
+            return {"status": "denied", "error": "Enable history consent to view saved conversations."}
+        assert self.memory is not None
+        return {"status": "success", "conversations": list(self.memory.list_conversations(200))}
+
+    def _rpc_conversation_get(self, params: dict[str, Any]) -> dict[str, Any]:
+        if not self._only_params(params, {"conversation_id", "history_consent"}):
+            return {"status": "error", "error": "Unsupported conversation-read request fields."}
+        consent = self._require_chat_consent(params)
+        conversation_id = params.get("conversation_id")
+        if not consent:
+            return {"status": "denied", "error": "Enable history consent to read saved conversation messages."}
+        if not isinstance(conversation_id, str) or not conversation_id or len(conversation_id) > 96:
+            return {"status": "error", "error": "Invalid conversation identifier."}
+        assert self.memory is not None
+        recent = self.memory.conversation(conversation_id, limit=33, latest=True)
+        history_truncated = len(recent) > 32
+        messages = recent[-32:]
+        return {
+            "status": "success", "conversation_id": conversation_id,
+            "messages": list(messages), "history_truncated": history_truncated,
+        }
+
+    def _rpc_conversation_delete(self, params: dict[str, Any]) -> dict[str, Any]:
+        if not self._only_params(params, {"conversation_id", "history_consent", "confirmed"}):
+            return {"status": "error", "error": "Unsupported conversation-delete request fields."}
+        consent = self._require_chat_consent(params)
+        conversation_id = params.get("conversation_id")
+        if not consent or params.get("confirmed") is not True:
+            return {"status": "denied", "error": "History consent and explicit delete confirmation are required."}
+        if not isinstance(conversation_id, str) or not conversation_id or len(conversation_id) > 96:
+            return {"status": "error", "error": "Invalid conversation identifier."}
+        assert self.memory is not None
+        return {"status": "success", "deleted_messages": self.memory.delete_conversation(conversation_id)}
+
+    def _rpc_chat_start(self, params: dict[str, Any]) -> dict[str, Any]:
+        if not self._only_params(params, {"conversation_id", "prompt", "history_consent", "max_tokens"}):
+            return {"status": "error", "error": "Unsupported chat request fields."}
+        consent = self._require_chat_consent(params)
+        prompt = params.get("prompt")
+        conversation_id = params.get("conversation_id")
+        if not isinstance(prompt, str) or not prompt.strip():
+            return {"status": "error", "error": "Enter a non-empty message within the 1 MiB limit."}
+        try:
+            prompt_bytes = prompt.encode("utf-8")
+        except UnicodeEncodeError:
+            return {"status": "error", "error": "The message contains invalid text encoding."}
+        if len(prompt_bytes) > 1_048_576:
+            return {"status": "error", "error": "Enter a non-empty message within the 1 MiB limit."}
+        if not isinstance(conversation_id, str) or not conversation_id or len(conversation_id) > 96:
+            return {"status": "error", "error": "Invalid conversation identifier."}
+        status = self._rpc_riishe_status({})
+        if not status["available"]:
+            return {"status": "unavailable", "error": status["reason"]}
+        max_tokens = params.get("max_tokens", 512)
+        if type(max_tokens) is not int or not 1 <= max_tokens <= 8192:
+            return {"status": "error", "error": "max_tokens must be an integer from 1 to 8192."}
+        assert self._rpc_loop is not None
+        future = asyncio.run_coroutine_threadsafe(
+            self._create_chat_job(conversation_id, prompt, consent, max_tokens), self._rpc_loop,
+        )
+        try:
+            return future.result(timeout=5)
+        except Exception:
+            future.cancel()
+            return {"status": "error", "error": "The local chat request could not be started."}
+
+    async def _create_chat_job(self, conversation_id: str, prompt: str, consent: bool,
+                               max_tokens: int) -> dict[str, Any]:
+        self._require_running()
+        with self._chat_jobs_lock:
+            finished = [key for key, job in self._chat_jobs.items() if job["state"] != "running"]
+            while len(self._chat_jobs) >= 64 and finished:
+                self._chat_jobs.pop(finished.pop(0), None)
+            if len(self._chat_jobs) >= 64:
+                return {"status": "busy", "error": "Too many local chat requests are active."}
+            job_id = uuid.uuid4().hex
+            job: dict[str, Any] = {
+                "state": "running", "events": [], "error": "", "cancel": asyncio.Event(),
+                "conversation_id": conversation_id,
+            }
+            self._chat_jobs[job_id] = job
+            job["task"] = asyncio.create_task(self._run_chat_job(job, prompt, consent, max_tokens))
+        return {"status": "accepted", "request_id": job_id}
+
+    async def _run_chat_job(self, job: dict[str, Any], prompt: str,
+                            consent: bool, max_tokens: int) -> None:
+        completed = False
+        try:
+            async for event in self.stream_chat(
+                conversation_id=job["conversation_id"], prompt=prompt,
+                user_approved_history=consent, max_tokens=max_tokens, cancel=job["cancel"],
+            ):
+                if event.kind == "token" and len(event.text) > 16_384:
+                    wire_events = [
+                        {"kind": "token", "text": event.text[offset:offset + 16_384],
+                         "error": "", "model_id": event.model_id,
+                         "metadata": dict(event.metadata) if offset == 0 else {}}
+                        for offset in range(0, len(event.text), 16_384)
+                    ]
+                else:
+                    wire_events = [{
+                        "kind": event.kind, "text": event.text, "error": event.error,
+                        "model_id": event.model_id, "metadata": dict(event.metadata),
+                    }]
+                with self._chat_jobs_lock:
+                    job["events"].extend(wire_events)
+                    if event.kind == "done":
+                        completed = True
+                        job["state"] = "completed"
+            if not completed:
+                with self._chat_jobs_lock:
+                    job["state"] = "failed"
+                    job["error"] = "Generation ended without a successful completion."
+        except InferenceCancelled:
+            with self._chat_jobs_lock:
+                job["state"] = "cancelled"
+                job["error"] = "Generation was stopped."
+        except Exception:
+            with self._chat_jobs_lock:
+                job["state"] = "failed"
+                job["error"] = "Local generation failed. Check the local runtime status and logs."
+        finally:
+            with self._chat_jobs_lock:
+                if job["state"] == "running":
+                    job["state"] = "failed"
+                    job["error"] = "Local generation ended unexpectedly."
+
+    def _rpc_chat_poll(self, params: dict[str, Any]) -> dict[str, Any]:
+        if not self._only_params(params, {"request_id", "cursor"}):
+            return {"status": "error", "error": "Unsupported chat-poll request fields."}
+        request_id = params.get("request_id")
+        cursor = params.get("cursor", 0)
+        if not isinstance(request_id, str) or len(request_id) != 32 or type(cursor) is not int or cursor < 0:
+            return {"status": "error", "error": "Invalid local chat request cursor."}
+        with self._chat_jobs_lock:
+            job = self._chat_jobs.get(request_id)
+            if job is None:
+                return {"status": "error", "error": "Local chat request is no longer available."}
+            events = job["events"]
+            next_cursor = cursor
+            batch: list[dict[str, Any]] = []
+            batch_bytes = 0
+            while next_cursor < len(events) and len(batch) < 64:
+                event_bytes = len(json.dumps(events[next_cursor], ensure_ascii=False).encode("utf-8"))
+                if batch and batch_bytes + event_bytes > 1_048_576:
+                    break
+                batch.append(events[next_cursor])
+                batch_bytes += event_bytes
+                next_cursor += 1
+            return {
+                "status": job["state"], "events": batch,
+                "cursor": next_cursor, "has_more": next_cursor < len(events),
+                "error": job["error"],
+            }
+
+    def _rpc_chat_cancel(self, params: dict[str, Any]) -> dict[str, Any]:
+        if not self._only_params(params, {"request_id"}):
+            return {"status": "error", "error": "Unsupported chat-cancel request fields."}
+        request_id = params.get("request_id")
+        if not isinstance(request_id, str) or len(request_id) != 32 or self._rpc_loop is None:
+            return {"status": "error", "error": "Invalid local chat request identifier."}
+        with self._chat_jobs_lock:
+            job = self._chat_jobs.get(request_id)
+            if job is None:
+                return {"status": "error", "error": "Local chat request is no longer available."}
+            if job["state"] != "running":
+                return {"status": job["state"], "cancelled": False}
+            cancel_event = job["cancel"]
+        future = asyncio.run_coroutine_threadsafe(_set_cancel_event(cancel_event), self._rpc_loop)
+        try:
+            future.result(timeout=2)
+        except Exception:
+            return {"status": "error", "error": "Could not deliver cancellation to the runtime."}
+        return {"status": "cancelling", "cancelled": True}
+
+    def _rpc_chat_close(self, params: dict[str, Any]) -> dict[str, Any]:
+        if not self._only_params(params, {"request_id"}):
+            return {"status": "error", "error": "Unsupported chat-close request fields."}
+        request_id = params.get("request_id")
+        if not isinstance(request_id, str) or len(request_id) != 32:
+            return {"status": "error", "error": "Invalid local chat request identifier."}
+        with self._chat_jobs_lock:
+            job = self._chat_jobs.get(request_id)
+            if job is None:
+                return {"status": "success", "closed": False}
+            if job["state"] == "running":
+                return {"status": "error", "error": "An active request cannot be discarded."}
+            self._chat_jobs.pop(request_id, None)
+        return {"status": "success", "closed": True}
 
     def _rpc_status(self, _params: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -205,10 +472,23 @@ class LocalAIPlatform:
         try:
             if self.rpc:
                 try:
-                    self.rpc.stop()
+                    await asyncio.to_thread(self.rpc.stop)
                 except Exception as exc:
                     errors.append(f"RPC shutdown: {exc}")
                 self.rpc = None
+            with self._chat_jobs_lock:
+                active_jobs = [job for job in self._chat_jobs.values() if job["state"] == "running"]
+                for job in active_jobs:
+                    job["cancel"].set()
+                job_tasks = [job["task"] for job in active_jobs if job.get("task") is not None]
+            if job_tasks:
+                try:
+                    await asyncio.wait_for(asyncio.gather(*job_tasks, return_exceptions=True), timeout=5.0)
+                except asyncio.TimeoutError:
+                    for task in job_tasks:
+                        if not task.done():
+                            task.cancel()
+                    await asyncio.gather(*job_tasks, return_exceptions=True)
             if self.runtime:
                 try:
                     await self.runtime.close()

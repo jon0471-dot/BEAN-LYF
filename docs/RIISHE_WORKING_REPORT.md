@@ -1,0 +1,176 @@
+# RIISHE Working Report — first desktop chat experience
+
+**Implementation scope:** RIISHE product experience in the existing BEAN LYF Godot desktop shell, connected through the existing independent Python AI platform.
+**Starting checkpoint:** `c4a084460e4ec3294a5fc7fd82cfcc7004321f34`
+**Branch:** `arena/7fd2f066-bean-lyf`
+**Inference boundary:** No Qwen weights were downloaded or loaded. Tests use deterministic fakes for generation; they establish the UI/backend contract, not neural inference.
+
+## A. Executive summary
+
+This milestone adds a dedicated RIISHE Chat destination to BEAN LYF's existing Godot navigation, a message/conversation interface, and a typed Godot client for the Python platform's authenticated loopback RPC. It also adds a `bean-ai serve` command so the independent Python platform can remain the owner of routing, model verification, inference, SQLite history, and the llama.cpp process.
+
+The desktop page supports new conversations, session-local conversation switching, explicit opt-in to saved history, consent-gated display of saved conversations, confirmation before deletion, streamed token updates, stop/cancel, and visible runtime and error status. No canned assistant response is used. If a compatible local model/runtime is unavailable or inference fails, the interface reports that condition rather than supplying placeholder text.
+
+The Python side adds bounded chat jobs over the existing local RPC server, status and conversation endpoints, cancellation delivery into the existing async chat stream, and bounded polling of token events. The actual generation path remains `LocalAIPlatform.stream_chat()` → `RiiSheConversationService` → `InferenceRuntime` → the configured backend. The Godot project is still optional; Python AI operation does not import or require Godot.
+
+**What works now:** the new page is present in the existing app, and the loopback service, SQLite conversation APIs, consent checks, chat-job streaming/polling, cancellation, and error behavior are exercised with tests. **What is not established:** that a real model/runtime is installed or that neural generation works on any workstation. The Python service must be started separately and configured with model/runtime directories. Godot itself is not installed in the Arena environment, so the new GDScript has not been engine-compiled or visually launched here.
+
+## B. Before versus after
+
+| Before this milestone | After this milestone |
+|---|---|
+| The Python foundation had a CLI chat path and a local llama.cpp server adapter. | The existing desktop shell has a dedicated RIISHE Chat navigation page and UI for conversations. |
+| The Python RPC server exposed status, hardware, models, and specialist information only. | It also exposes RIISHE runtime status, consent-gated conversation list/read/delete, and chat start/poll/cancel/close methods. |
+| There was no desktop chat request path into Python chat orchestration. | The Godot client sends authenticated loopback RPC requests; Python routes them through the existing RIISHE conversation service. |
+| SQLite APIs could save and read history, but the product had no desktop consent controls or conversation browser. | The UI asks for explicit consent before enabling saved history, shows consent state, and does not claim that disabling consent deletes prior records. |
+| Model/runtime setup and inference remained unverified. | Runtime status is surfaced with distinctions between unavailable, configured, executable-present, loaded, and operational. These statuses do not claim inference merely because an adapter is registered. |
+
+## C. UI changes
+
+### Navigation and layout
+
+- `app/scripts/main.gd` imports the new `app/scripts/ai/riishe_chat.gd` page, adds **11 RIISHE Chat** to the existing left navigation, registers the page in the existing page host, and adds its page title. Other destinations and app services are retained.
+- `app/scripts/ai/riishe_chat.gd` builds the page using the tracked BEAN LYF theme tokens and shared components from `app/scripts/ui/theme.gd` and `app/scripts/ui/components.gd`.
+- The page includes a conversation list, new-conversation action, saved-history refresh, history-consent control, status panel, message scroll area, multiline composer, send and stop controls, and a confirmed-delete dialog.
+- User and RIISHE messages have distinct treatments. Generated text is appended as token events arrive; an empty state is shown before the first message. Enter sends; Shift+Enter inserts a line break.
+- A new conversation receives a random 32-character hexadecimal ID. Session conversations are held in UI memory. Saved conversations are read from SQLite only after consent and are available again after the Python service/application restarts, subject to the same opt-in.
+
+### Runtime and errors
+
+The status area reports whether the local service is connected, whether an RIISHE route/model is registered and verified at service startup, whether the configured runtime executable is present, whether the pinned runtime identity has been checked, whether the model is loaded, and whether a generation is active. “Configured but not verified” is not presented as operational. A runtime identity is only checked when the server adapter probes it; an actual operational specialist proof still requires a successful non-empty inference stream.
+
+If the service is missing, model routing is unavailable, or generation errors, the page displays an error/status message and does not make up assistant text. Recovery consists of starting/fixing the local service or runtime and refreshing status, or submitting a new request after the issue is resolved. The desktop page does not download models or launch an unconfigured runtime.
+
+## D. Message execution flow
+
+1. The user selects RIISHE Chat and types a prompt in `riishe_chat.gd`.
+2. The page checks for non-empty text, enforces its UTF-8 byte limit, requires a current conversation ID, and passes the current session's explicit `consent` boolean to `riishe_chat_client.gd`.
+3. The Godot client reads `user://ai/connection.json`. It accepts only a `http://127.0.0.1:<port>` URL and a bounded bearer token. It sends JSON-RPC requests with `Authorization: Bearer ...`; redirects are disabled and HTTP response bodies are bounded.
+4. `bean-ai serve` starts `LocalAIPlatform`, opens the existing SQLite `MemoryStore`, registers the configured runtime (if supplied), and starts the existing `LocalRPCServer` on loopback. Its connection file contains a randomly generated token and is created exclusively rather than overwriting an existing file.
+5. `LocalAIPlatform._rpc_chat_start()` validates allowed request fields, prompt encoding/size, conversation ID, token limit, explicit history-consent type, and route availability. It schedules a chat job on the platform's asyncio loop and returns a request ID.
+6. The job consumes `LocalAIPlatform.stream_chat()` with that same ID and consent value. `RiiSheConversationService.stream_turn()` constructs the system/history/current-user messages and calls the shared runtime.
+7. `InferenceRuntime` resolves the configured model/backend, rechecks model bytes before execution, reserves resources, and streams through the backend. For the M5.1 Qwen design this is the pinned `LlamaCppServerBackend` and its locally owned llama-server process.
+8. Runtime token events are placed in the bounded job event list. The UI polls `riishe.chat.poll` (150 ms interval while generating), appends the returned token chunks to the RIISHE bubble, and continues draining batches until all events are consumed.
+9. The conversation service persists the prompt/answer only after successful completion and only when the per-call consent was true and each record fits the existing 64 KiB memory record bound. The job reports terminal status and the UI updates its saved-history list when appropriate.
+
+Important function references: `bean_ai/__main__.py::_serve`; `bean_ai/system.py::start_rpc`, `_rpc_riishe_status`, `_rpc_chat_start`, `_create_chat_job`, `_run_chat_job`, `_rpc_chat_poll`, `_rpc_chat_cancel`, `stream_chat`, and `close`; `bean_ai/conversation.py::RiiSheConversationService.stream_turn`; `bean_ai/runtime.py::InferenceRuntime.stream_specialist`/`stream`; and `bean_ai/llama_server.py::LlamaCppServerBackend.stream`.
+
+## E. Streaming and cancellation
+
+The local inference backend already emits streamed runtime token events. The desktop bridge does not hold a single long-lived HTTP response open; it exposes a bounded job protocol: start, poll, cancel, and close. Poll returns up to 64 events and about 1 MiB of encoded event data per response. Large token deltas are split into 16 KiB text chunks. The UI drains terminal jobs until `has_more` is false, so a large output is not silently treated as complete after the first poll.
+
+The UI Stop button calls `riishe.chat.cancel`. The RPC handler schedules setting the job's `asyncio.Event` on the platform loop. That event is passed through `stream_chat()` and `RiiSheConversationService` to the existing runtime/backend cancellation path. A cancelled turn may leave partial text visible in the current UI session but does not count as a successful completion and is not persisted by the conversation service. Platform shutdown stops RPC admission, signals active chat jobs, awaits their cleanup, then closes the inference runtime and resources.
+
+Automated tests verify event batching with a large fake stream and cancellation propagation with a fake async generator. They do **not** show cancellation of real Qwen generation.
+
+## F. Conversation management
+
+- **IDs:** the Godot page generates a random hex ID for each new conversation and passes it unchanged in every request. The Python server validates the ID and SQLite queries use parameter binding.
+- **Session threads:** messages in a thread are held in the Godot page's memory, allowing the user to create/switch among session threads without persistence. This session-only content is lost when the app closes; the UI does not claim otherwise.
+- **Saved list:** `MemoryStore.list_conversations()` returns bounded summaries. The RPC endpoint only returns them if `history_consent` is true. Preview text is clipped to 256 characters.
+- **Saved message display:** `riishe.conversations.get` requires consent and returns the latest 32 saved messages for display, with a truncation flag when older records exist. The conversation service may use up to 200 history messages when forming the model request.
+- **Switching:** the UI can switch among in-session threads. When consent is enabled, it can load an existing saved thread through the RPC endpoint. The test suite verifies listing and retrieving separate conversation IDs; Godot interaction itself was not run in this environment.
+- **Deletion:** the UI exposes deletion only for a selected saved conversation and asks for confirmation. The Python endpoint independently requires both consent and `confirmed: true`. Deletion removes rows using existing `MemoryStore.delete_conversation()`; there is no fake delete state.
+- **Restart:** SQLite rows persist across service restarts while the database remains. After restart, saved conversations are hidden until the user enables consent again. Existing tests also exercise closing/reopening `MemoryStore`; no full Godot restart test was possible here.
+
+## G. Memory and consent
+
+Consent is **off by default** in the UI and is not saved as a “remember my consent” preference. Enabling it first displays a confirmation that describes local reads and writes. Once enabled, the boolean is sent on each chat call and every saved-history operation. The user can disable it at any time. Disabling prevents future history reads and turn persistence; it does not erase previously stored records. Browsing and deletion of saved history are unavailable while consent is off.
+
+The existing SQLite database is used; this milestone introduces no second memory store. New `MemoryStore.list_conversations()` adds bounded summaries over the existing `conversation_messages` table. The lower-level database connection is protected by the store's lock for service/RPC threads. There is no general memory dashboard or bulk-delete UI in this milestone.
+
+## H. Runtime lifecycle and connection setup
+
+The AI service is deliberately a separately started Python process; the Godot application does not own or embed Python. Start it from the installed package or checkout with the appropriate user-selected model and runtime directories and set `--connection-file` to the path displayed in the RIISHE status area. Example shape:
+
+```sh
+python -m bean_ai serve \
+  --data-dir <local-ai-data> \
+  --model-dir <verified-model-directory> \
+  --llama-server <pinned-llama-server-executable> \
+  --device-mode cpu \
+  --connection-file <BEAN-LYF-user-data>/ai/connection.json
+```
+
+Use explicit CUDA settings and a positive `--gpu-layers` only when the local pinned build and hardware support that mode. This report does not prescribe workstation-specific resource values. The service may be started without a llama-server adapter to report the platform as unavailable; it will not return a canned answer.
+
+At startup, the Python platform opens SQLite, discovers manifests, initializes resource admission, and registers the server backend only if configured. The RPC server binds loopback and uses a random bearer token. On orderly service shutdown, it closes the platform, requests cancellation/cleanup of active chat work, stops the owned runtime process, and removes the connection record only if the file still contains its own token. An abrupt termination may leave a stale connection record; the current workflow refuses to overwrite existing connection files, so stale-file recovery is a documented operator limitation rather than silent replacement.
+
+A registered server executable is not the same as a verified runtime. The service can report whether its executable can be found, but the exact pinned version is probed on generation. The server/model are lazily started when a chat request reaches the backend. Status reports the currently loaded server model only when the adapter has loaded it and the process is still alive.
+
+## I. Security and specialist boundaries
+
+- Python RPC is bound to `127.0.0.1`, requires a random bearer token, caps request/response bodies, validates JSON-RPC shapes, does not log prompt payloads, and does not permit redirects through the Godot HTTP client.
+- The Godot connection reader rejects non-loopback URLs, malformed ports, oversized connection records, and malformed/short tokens. The connection file is user-data content and must be protected by the user's OS account; Windows ACL behavior was not measured here.
+- Chat API fields are allowlisted. Prompt size, max token count, conversation ID, request cursor, and event sizes are bounded. Errors shown to users are intentionally generic and do not reveal executable paths or internal process identifiers.
+- The chat path does not invoke tools. No shell or arbitrary computer access is granted. Existing permissioned tools remain separate and are not connected to this UI.
+- The official assignments remain unchanged: RIISHE conversation/reasoning; GIFTZ coding/programming; LAXII image work; JAZMII video/motion graphics; NIIKI 3D/VFX/animation; GANGZII sound/audio. This milestone implements no other specialist and adds no placeholder models.
+- Local loopback authentication is not a hardened OS sandbox. Any configured Python handlers and child runtime binaries must still be trusted. No network egress, cloud fallback, or model download is added.
+
+## J. Test evidence
+
+### Commands and outcomes
+
+| Command/check | Outcome | Evidence class |
+|---|---:|---|
+| `python -m unittest tests.test_riishe_rpc tests.test_riishe_ui_contract -v` | Exit 0; 8 passed, 0 failed | RPC integration using a deterministic fake generation stream; static UI contract checks |
+| `python -m unittest discover -s tests -v` | Exit 0; 89 passed, 0 failed, 0 skipped | Existing Python tests plus new RIISHE tests |
+| `python -m py_compile bean_ai/system.py bean_ai/memory.py bean_ai/api.py bean_ai/__main__.py tests/test_riishe_rpc.py tests/test_riishe_ui_contract.py` | Exit 0 | Python syntax check |
+| `python -m bean_ai --help` and `python -m bean_ai serve --help` | Exit 0; `serve` options were listed | CLI parser execution |
+| `git diff --check` | Exit 0 | Whitespace/error-marker check |
+| Godot `app/run_checks.py` / headless script checks | Not run: no `godot`/`godot4` executable was available | Not verified |
+| `python -m pytest --version` | Not available: `pytest` is not installed; the repository's standard-library `unittest` suite was used | Environment check, not a test run |
+| Ruff/lint | Not run: Ruff is not installed in this environment | Not verified |
+
+### What the automated integration tests actually execute
+
+- Start a real Python `LocalAIPlatform` and authenticated loopback RPC server; read status and verify unavailable/no-model behavior.
+- Start the actual `python -m bean_ai serve` process with an empty model directory, read the generated loopback connection file, make authenticated and unauthenticated requests, send shutdown, and verify orderly connection-file cleanup. This tests service lifecycle and RPC only, not model execution.
+- Exercise API chat-job start/poll/close and event batching using a deterministic fake async stream. The fixture emits a large delta to check chunking/poll continuation.
+- Exercise cancellation propagation with a fake stream waiting on the supplied cancellation event.
+- Exercise consent-gated list/read/delete endpoints against SQLite, with explicit delete confirmation.
+- Existing Python tests cover SQLite persistence across store reopen, conversation consent, model/request integrity, resource cleanup, and n-gram training/generation.
+- Static Python checks verify navigation registration and GDScript contract markers. These do not compile GDScript or exercise the controls in Godot.
+
+### Not performed
+
+No model was downloaded, opened, or loaded; no Qwen output was generated; no GPU or office PC was accessed; no Windows/Godot desktop build was run; and no UI screenshot was captured. No inference test in this report should be read as neural-model evidence.
+
+## K. Actual limitations and remaining work
+
+1. The local Python service must be started separately. The Godot app does not automatically locate a Python installation, launch the service, package it, or manage its lifetime.
+2. Godot is absent in the Arena environment. The new page/client are not yet engine-compiled, rendered, keyboard-tested, or exercised through real Godot HTTPRequest signals. The app's headless regression suite remains a required follow-up on an environment with Godot.
+3. No real model/runtime installation or inference was tested. The service may be configured while the runtime build is incompatible; the exact pin is checked on first generation. “Operational” still requires successful inference evidence.
+4. Saved history display is bounded to 32 latest messages per loaded conversation and 200 conversation summaries; older messages are not displayed by this UI call, although existing stored rows are not deleted and the model orchestration may load up to 200 past messages.
+5. The connection record is exclusive and removed on orderly shutdown. If the service is killed abruptly, stale-file recovery is not automatic.
+6. No title editing, search, export, or bulk memory management is provided. There is no tool execution or agent coordination in RIISHE chat.
+7. No screenshots are included because the UI could not be run in this environment; no visual evidence has been fabricated.
+
+## L. Files changed and publication
+
+The milestone is intended to stage only the following files; other existing untracked work is preserved and excluded:
+
+- `app/scripts/main.gd` — RIISHE navigation and page registration; correct the shell's AI-service status note.
+- `app/scripts/forge/creature_studio.gd` — clarify RIISHE chat is a separate local workspace, not a Creature Studio tool integration.
+- `app/scripts/ai/riishe_chat.gd` — new desktop chat experience.
+- `app/scripts/ai/riishe_chat_client.gd` — new authenticated local RPC client.
+- `app/run_checks.py` — add new GDScript modules to the existing Godot check list.
+- `bean_ai/__main__.py` — new `serve` command and connection-file lifecycle.
+- `bean_ai/system.py` — RIISHE status/conversation/chat job RPC and shutdown cleanup.
+- `bean_ai/memory.py` — bounded conversation summaries over the existing SQLite table.
+- `bean_ai/api.py` — update API boundary description.
+- `docs/AI_PLATFORM_ARCHITECTURE.md` — document the new client/service boundary.
+- `tests/test_riishe_rpc.py` — real local service/RPC tests with fake generation.
+- `tests/test_riishe_ui_contract.py` — static UI integration checks.
+- `docs/RIISHE_WORKING_REPORT.md` — this report.
+
+| Publication field | Result |
+|---|---|
+| Starting SHA | `c4a084460e4ec3294a5fc7fd82cfcc7004321f34` |
+| Ending/implementation commit | Filled after commit and push verification |
+| Report-update commit | Filled after report publication |
+| Remote branch SHA | Filled after push verification |
+| Push result | Filled after normal fast-forward push |
+| Unrelated files preserved | Yes: the pre-existing audit, AI foundation files, test, docs, and `artifacts/` remain unstaged and unchanged by this milestone |
+
+No screenshots or model artifacts are included in the publication. Only the explicit milestone file list above is to be staged.

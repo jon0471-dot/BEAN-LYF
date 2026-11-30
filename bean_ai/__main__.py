@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import signal
 import sys
 from pathlib import Path
 
@@ -81,6 +82,20 @@ def _parser() -> argparse.ArgumentParser:
     chat.add_argument("--persist-history", action="store_true",
                        help="explicitly approve loading and saving this conversation's local history")
     chat.add_argument("--timeout", type=float, default=180.0)
+    serve = sub.add_parser("serve", help="run the authenticated loopback API for the BEAN LYF RIISHE UI")
+    serve.add_argument("--data-dir", type=Path, required=True)
+    serve.add_argument("--model-dir", type=Path, action="append", required=True)
+    serve.add_argument("--llama-server", type=Path,
+                       help="pinned local llama-server executable; omitted means RIISHE is unavailable")
+    serve.add_argument("--device-mode", choices=("cpu", "cuda"), default="cpu")
+    serve.add_argument("--context-size", type=int, default=8192)
+    serve.add_argument("--gpu-layers", type=int, default=0)
+    serve.add_argument("--device-index", type=int, default=0)
+    serve.add_argument("--runtime-log-dir", type=Path)
+    serve.add_argument("--timeout", type=float, default=180.0)
+    serve.add_argument("--port", type=int, default=0)
+    serve.add_argument("--connection-file", type=Path, required=True,
+                       help="exclusive user-data JSON file containing this service's loopback URL and auth token")
     return parser
 
 
@@ -211,6 +226,45 @@ async def _chat(args: argparse.Namespace) -> int:
         await platform.close()
 
 
+async def _serve(args: argparse.Namespace) -> int:
+    if not 0 <= args.port <= 65535:
+        raise ValueError("--port must be between 0 and 65535")
+    config = AppConfig(args.data_dir, tuple(args.model_dir))
+    platform = LocalAIPlatform(config, llama_server=_server_config(args))
+    await platform.start()
+    connection_path = args.connection_file.expanduser().resolve()
+    token = ""
+    try:
+        rpc = platform.start_rpc(port=args.port)
+        token = rpc.token
+        connection_path.parent.mkdir(parents=True, exist_ok=True)
+        connection = {"schema": 1, "url": rpc.address, "token": token}
+        _atomic_write(
+            connection_path,
+            (json.dumps(connection, separators=(",", ":")) + "\n").encode("utf-8"),
+            overwrite=False,
+        )
+        print(json.dumps({"status": "service_started", "address": rpc.address,
+                          "connection_file": str(connection_path), "local_only": True}), flush=True)
+        stop = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            try:
+                loop.add_signal_handler(signum, stop.set)
+            except (NotImplementedError, RuntimeError, ValueError):
+                pass
+        await stop.wait()
+        return 0
+    finally:
+        await platform.close()
+        try:
+            saved = json.loads(connection_path.read_text(encoding="utf-8"))
+            if token and saved.get("token") == token:
+                connection_path.unlink()
+        except (OSError, UnicodeError, json.JSONDecodeError, AttributeError):
+            pass
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
@@ -234,6 +288,8 @@ def main(argv: list[str] | None = None) -> int:
             return asyncio.run(_infer(args))
         if args.command == "chat":
             return asyncio.run(_chat(args))
+        if args.command == "serve":
+            return asyncio.run(_serve(args))
     except (ModelError, TrainingError, ValueError, OSError, RuntimeError) as exc:
         print(f"bean-ai: {exc}", file=sys.stderr)
         return 2
