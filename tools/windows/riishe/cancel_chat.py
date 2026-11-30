@@ -19,6 +19,7 @@ def main() -> int:
     parser.add_argument("--llama-server", required=True)
     parser.add_argument("--conversation-id", required=True)
     parser.add_argument("--prompt", default="Write a long answer explaining the alphabet one letter at a time.")
+    parser.add_argument("--device-mode", choices=("cpu", "cuda"), default="cuda")
     parser.add_argument("--gpu-layers", required=True, type=int)
     parser.add_argument("--device-index", type=int, default=0)
     parser.add_argument("--context-size", type=int, default=4096)
@@ -27,8 +28,10 @@ def main() -> int:
     args = parser.parse_args()
     if os.name != "nt" or not hasattr(signal, "CTRL_BREAK_EVENT"):
         parser.error("This cancellation check requires Windows CTRL+BREAK support.")
-    if not 1 <= args.gpu_layers <= 10_000 or not 0 <= args.device_index <= 31:
-        parser.error("--gpu-layers must be 1..10000 and --device-index must be 0..31.")
+    if not 0 <= args.gpu_layers <= 10_000 or not 0 <= args.device_index <= 31:
+        parser.error("--gpu-layers must be 0..10000 and --device-index must be 0..31.")
+    if (args.device_mode == "cpu" and args.gpu_layers != 0) or (args.device_mode == "cuda" and args.gpu_layers < 1):
+        parser.error("CPU mode requires --gpu-layers 0; CUDA mode requires a positive layer count.")
     for path in (args.data_dir, args.model_dir, args.llama_server, args.verification_dir):
         if not Path(path).exists():
             parser.error(f"Required path does not exist: {path}")
@@ -44,7 +47,7 @@ def main() -> int:
         cli, "chat", "--data-dir", str(Path(args.data_dir).resolve()),
         "--model-dir", str(Path(args.model_dir).resolve()),
         "--llama-server", str(Path(args.llama_server).resolve()),
-        "--device-mode", "cuda", "--gpu-layers", str(args.gpu_layers),
+        "--device-mode", args.device_mode, "--gpu-layers", str(args.gpu_layers),
         "--device-index", str(args.device_index), "--context-size", str(args.context_size),
         "--runtime-log-dir", str(verification),
         "--conversation-id", args.conversation_id, "--model-id", "riishe-qwen35-9b-q4km",

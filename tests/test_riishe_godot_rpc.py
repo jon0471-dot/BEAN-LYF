@@ -1,4 +1,4 @@
-"""End-to-end Godot client → real Python RPC handlers with test-only token generation."""
+"""Integration mode: production Godot/RPC/runtime route with a test-only runtime backend."""
 from __future__ import annotations
 
 import asyncio
@@ -12,11 +12,42 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from bean_ai.core import AppConfig
-from bean_ai.llama_server import LlamaCppServerConfig
 from bean_ai.runtime import InferenceCancelled, RuntimeEvent
 from bean_ai.system import LocalAIPlatform
+
+
+class _IntegrationOnlyRuntimeBackend:
+    """Injected at the runtime backend seam; never registered in production."""
+
+    backend_id = "llama.cpp-server"
+
+    def __init__(self) -> None:
+        self.config = SimpleNamespace(executable=os.sys.executable)
+        self._runtime_version = "integration-only fake; not llama.cpp"
+        self._loaded_key = None
+        self.requests = []
+
+    async def stream(self, registered, request, request_id, cancel):
+        self.requests.append((request.prompt, tuple(dict(item) for item in request.messages)))
+        yield RuntimeEvent("started", request_id, model_id=request.model_id)
+        if request.prompt == "cancel this test turn":
+            while not cancel.is_set():
+                await asyncio.sleep(0.005)
+            raise InferenceCancelled("test-only cancellation")
+        if request.prompt == "malformed empty completion":
+            yield RuntimeEvent("done", request_id, model_id=request.model_id)
+            return
+        yield RuntimeEvent("token", request_id, text="RIISHE test ", model_id=request.model_id)
+        await asyncio.sleep(0.02)
+        yield RuntimeEvent("token", request_id, text="stream complete.", model_id=request.model_id)
+        yield RuntimeEvent("done", request_id, model_id=request.model_id)
+
+    async def close(self):
+        return None
 
 ROOT = Path(__file__).resolve().parents[1]
 GODOT = os.environ.get("RIISHE_GODOT_BIN", "")
@@ -42,28 +73,15 @@ class RiisheGodotRPCIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 "minimum_ram_bytes": 1, "minimum_vram_bytes": 0, "metadata": {},
             }
             (model_dir / "test.bean-model.json").write_text(json.dumps(manifest), encoding="utf-8")
-            platform = LocalAIPlatform(
-                AppConfig(base / "data", (model_dir,)),
-                llama_server=LlamaCppServerConfig(os.sys.executable),
-            )
-            await platform.start()
+            injected_backend = _IntegrationOnlyRuntimeBackend()
+            platform = LocalAIPlatform(AppConfig(base / "data", (model_dir,)))
+            # Replace only the production llama.cpp backend constructor while the real
+            # composition root, specialist router, InferenceRuntime, conversation
+            # service, authenticated RPC server, and Godot client remain unchanged.
+            with patch("bean_ai.system.LlamaCppServerBackend", return_value=injected_backend):
+                platform.llama_server_config = object()
+                await platform.start()
             server = platform.start_rpc()
-
-            async def fake_test_only_provider(specialist, request, *, cancel=None, queue_timeout=None):
-                if specialist != "RIISHE":
-                    raise AssertionError("fixture stream must remain within RIISHE")
-                request_id = "test-only-provider"
-                yield RuntimeEvent("started", request_id, model_id=request.model_id)
-                if request.prompt == "cancel this test turn":
-                    while cancel is not None and not cancel.is_set():
-                        await asyncio.sleep(0.005)
-                    raise InferenceCancelled("test-only cancellation")
-                yield RuntimeEvent("token", request_id, text="RIISHE test ", model_id=request.model_id)
-                await asyncio.sleep(0.02)
-                yield RuntimeEvent("token", request_id, text="stream complete.", model_id=request.model_id)
-                yield RuntimeEvent("done", request_id, model_id=request.model_id)
-
-            platform.conversations.stream_callback = fake_test_only_provider
             platform.memory.save_conversation_message(
                 "seed-thread", "user", "seed history", approved=True,
             )
@@ -107,10 +125,24 @@ class RiisheGodotRPCIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 match = re.search(r"^GENERATED_CONVERSATION_ID=([a-f0-9]{32})$", result.stdout, re.MULTILINE)
                 self.assertIsNotNone(match, result.stdout)
                 persisted_turn = platform.memory.conversation(match.group(1))
-                self.assertEqual([message["role"] for message in persisted_turn], ["user", "assistant"])
+                self.assertEqual([message["role"] for message in persisted_turn],
+                                 ["user", "assistant", "user", "assistant"])
                 self.assertEqual(persisted_turn[-1]["content"], "RIISHE test stream complete.")
+                requests = injected_backend.requests
+                first = next(messages for prompt, messages in requests
+                             if prompt == "hello through the real frontend")
+                followup = next(messages for prompt, messages in requests
+                                if prompt == "contextual follow-up")
+                isolated = next(messages for prompt, messages in requests
+                                if prompt == "independent isolated prompt")
+                self.assertEqual([item["role"] for item in first], ["system", "user"])
+                self.assertIn("hello through the real frontend", [item["content"] for item in followup])
+                self.assertNotIn("hello through the real frontend", [item["content"] for item in isolated])
+                self.assertIn("cancel this test turn", [prompt for prompt, _ in requests])
             finally:
                 await platform.close()
+            self.assertEqual(platform.state.value, "stopped")
+            self.assertIsNone(platform.rpc)
 
 
 if __name__ == "__main__":

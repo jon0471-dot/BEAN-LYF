@@ -157,10 +157,24 @@ class LocalAIPlatform:
         assert self.registry is not None and self.runtime is not None and self.router is not None
         route = self.router.resolve("RIISHE", self.registry, self.runtime._backends.keys())
         backend = self.runtime._backends.get("llama.cpp-server")
+        candidates = [
+            item for item in self.registry.list_models()
+            if "RIISHE" in item.manifest.capabilities
+            and "text" in item.manifest.modalities
+            and item.manifest.runtime == "llama.cpp-server"
+        ]
         model_verified = bool(
-            route.model is not None
-            and route.model.verified_sha256 == route.model.manifest.sha256
+            len(candidates) == 1
+            and candidates[0].verified_sha256 == candidates[0].manifest.sha256
         )
+        if len(candidates) > 1:
+            model_install_state = "ambiguous"
+        elif candidates:
+            model_install_state = "verified" if model_verified else "invalid"
+        elif any("riishe" in error.lower() or "qwen35" in error.lower() for error in self.registry_errors):
+            model_install_state = "invalid"
+        else:
+            model_install_state = "missing"
         runtime_binary_present = False
         if backend is not None:
             requested = str(backend.config.executable)
@@ -172,18 +186,33 @@ class LocalAIPlatform:
         with self._chat_jobs_lock:
             active = sum(1 for job in self._chat_jobs.values() if job["state"] == "running")
         available = (
-            route.model is not None
+            len(candidates) == 1
             and model_verified
             and route.status in {"configured_unverified", "operational"}
             and backend is not None
             and runtime_binary_present
         )
+        if available:
+            reason = ""
+        elif model_install_state == "missing":
+            reason = "The locked RIISHE model is not installed under a configured model directory."
+        elif model_install_state == "invalid":
+            reason = "A RIISHE model manifest or artifact failed verification; review local model setup diagnostics."
+        elif model_install_state == "ambiguous":
+            reason = "More than one compatible RIISHE model is registered; remove ambiguity before generation."
+        elif backend is None:
+            reason = "No local llama.cpp server runtime is configured for the installed RIISHE model."
+        elif not runtime_binary_present:
+            reason = "The configured pinned llama-server executable is missing."
+        else:
+            reason = route.reason
         return {
             "specialist": "RIISHE",
             "route_status": route.status,
             "available": available,
-            "reason": "" if available else "No verified RIISHE model and matching local backend are configured.",
-            "model_installed": route.model is not None,
+            "reason": reason,
+            "model_install_state": model_install_state,
+            "model_installed": bool(candidates),
             "model_verified": model_verified,
             "runtime_configured": backend is not None,
             "runtime_binary_present": runtime_binary_present,

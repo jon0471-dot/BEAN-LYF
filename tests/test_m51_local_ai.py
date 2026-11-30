@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import signal
 import struct
 import tempfile
@@ -20,6 +21,7 @@ from bean_ai.llama_server import (
     LLAMA_CPP_SOURCE_COMMIT,
     LlamaCppServerBackend,
     LlamaCppServerConfig,
+    _ModelProcessLock,
     _sse_events,
 )
 from bean_ai.memory import MemoryStore
@@ -85,6 +87,28 @@ class GGUFIdentityTests(unittest.TestCase):
                 read_gguf_identity(path)
 
 
+class RuntimeDefaultsTests(unittest.TestCase):
+    def test_cli_and_adapter_defaults_use_conservative_4096_context(self) -> None:
+        from bean_ai.__main__ import _parser
+
+        parser = _parser()
+        chat = parser.parse_args([
+            "chat", "--data-dir", "data", "--model-dir", "models", "--llama-server", "llama-server",
+            "--conversation-id", "default-context", "--prompt", "hello",
+        ])
+        serve = parser.parse_args([
+            "serve", "--data-dir", "data", "--model-dir", "models", "--connection-file", "connection.json",
+        ])
+        infer = parser.parse_args([
+            "infer", "--data-dir", "data", "--model-dir", "models", "--specialist", "RIISHE",
+            "--model-id", "riishe-qwen35-9b-q4km", "--prompt", "hello",
+        ])
+        self.assertEqual(chat.context_size, 4096)
+        self.assertEqual(serve.context_size, 4096)
+        self.assertEqual(infer.context_size, 4096)
+        self.assertEqual(LlamaCppServerConfig("llama-server").context_size, 4096)
+
+
 class InferenceRequestChatValidationTests(unittest.TestCase):
     def test_chat_messages_and_generation_options_are_validated(self) -> None:
         request = InferenceRequest(
@@ -119,12 +143,64 @@ class LlamaServerAdapterTests(unittest.IsolatedAsyncioTestCase):
         })
         return RegisteredModel(manifest, root, model_path, digest)
 
+    async def test_same_model_has_single_per_user_process_lock_and_releases_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model = root / "locked-model.gguf"
+            model.write_bytes(b"test-only placeholder; this lock test never loads it")
+            with mock.patch("bean_ai.llama_server.tempfile.gettempdir", return_value=directory):
+                first = _ModelProcessLock.acquire(model)
+                try:
+                    with self.assertRaises(OSError):
+                        _ModelProcessLock.acquire(model)
+                finally:
+                    first.release()
+                second = _ModelProcessLock.acquire(model)
+                second.release()
+
+    @unittest.skipUnless(os.environ.get("BEAN_LLAMA_CPP_SERVER"), "pinned llama-server integration executable not configured")
+    async def test_real_server_model_load_failure_is_reaped_and_restartable(self) -> None:
+        """Negative real-process check only: the synthetic header is not inferable."""
+        executable = Path(os.environ["BEAN_LLAMA_CPP_SERVER"]).resolve(strict=True)
+        original_spawn = asyncio.create_subprocess_exec
+        children = []
+
+        async def capture_spawn(*args, **kwargs):
+            child = await original_spawn(*args, **kwargs)
+            children.append(child)
+            return child
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            registered = self._registered_fixture(root)
+            identity = read_gguf_identity(registered.model_path)
+            backend = LlamaCppServerBackend(LlamaCppServerConfig(
+                executable, device_mode="cpu", context_size=4096,
+                startup_timeout_seconds=10, shutdown_timeout_seconds=2,
+            ))
+            with mock.patch("bean_ai.llama_server.asyncio.create_subprocess_exec", side_effect=capture_spawn):
+                for _attempt in range(2):
+                    with self.assertRaisesRegex(InferenceError, "exited during startup") as failure:
+                        await backend._ensure_started(registered, identity)
+                    self.assertIn("failed to load model", str(failure.exception))
+                    self.assertEqual(len(children), _attempt + 1)
+                    self.assertIsNotNone(children[-1].returncode)
+                    self.assertFalse(backend._process)
+                    self.assertIsNone(backend._port)
+                    self.assertIsNone(backend._model_process_lock)
+                    self.assertNotIn("listening on", backend._logs().lower())
+            await backend.close()
+            self.assertIsNone(backend._process)
+            self.assertIsNone(backend._port)
+
     async def test_version_probe_requires_both_build_and_source_pin(self) -> None:
         config = LlamaCppServerConfig("unused")
         backend = LlamaCppServerBackend(config)
+        backend._resolve_executable = lambda: str(Path(__file__).resolve())
         outputs = [
-            f"version: {LLAMA_CPP_BUILD_NUMBER} (commit 00000000)",
-            f"version: {LLAMA_CPP_BUILD_NUMBER} (commit {LLAMA_CPP_SOURCE_COMMIT[:7]})",
+            f"version: 1.1.0-dev (build 12853, commit {LLAMA_CPP_SOURCE_COMMIT[:9]})",
+            f"version: 1.1.0-dev (build 12854, commit 00000000)",
+            f"version: 1.1.0-dev (build 12854, commit {LLAMA_CPP_SOURCE_COMMIT[:9]})",
         ]
 
         async def probe(args: list[str], timeout: float = 15.0):
@@ -134,8 +210,31 @@ class LlamaServerAdapterTests(unittest.IsolatedAsyncioTestCase):
         backend._run_probe = probe
         with self.assertRaisesRegex(InferenceError, "build mismatch"):
             await backend._verify_runtime()
+        with self.assertRaisesRegex(InferenceError, "build mismatch"):
+            await backend._verify_runtime()
         await backend._verify_runtime()
+        self.assertIn("build 12854", backend._runtime_version)
         self.assertIn(LLAMA_CPP_SOURCE_COMMIT[:7], backend._runtime_version)
+
+    async def test_runtime_binary_hash_is_pinned_for_backend_lifetime(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / "llama-server"
+            executable.write_bytes(b"trusted pinned runtime test bytes")
+            executable.chmod(0o755)
+            backend = LlamaCppServerBackend(LlamaCppServerConfig(executable))
+
+            async def probe(args: list[str], timeout: float = 15.0):
+                if args != ["--version"]:
+                    raise AssertionError(args)
+                text = f"version: 1.1.0-dev (build 12854, commit {LLAMA_CPP_SOURCE_COMMIT[:9]})"
+                return type("Probe", (), {"returncode": 0, "stdout": text, "stderr": ""})()
+
+            backend._run_probe = probe
+            await backend._verify_runtime()
+            self.assertEqual(backend._runtime_sha256, hashlib.sha256(executable.read_bytes()).hexdigest())
+            executable.write_bytes(b"changed after verification")
+            with self.assertRaisesRegex(InferenceError, "changed after this platform verified"):
+                await backend._verify_runtime()
 
     async def test_model_identity_and_declared_quantization_must_match(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -316,6 +415,7 @@ class LlamaServerAdapterTests(unittest.IsolatedAsyncioTestCase):
         config = LlamaCppServerConfig("unused", device_mode="cuda", gpu_layers=4)
         hardware = HardwareSnapshot("test", "x86_64", 8, 16_000, 8_000, (), ())
         backend = LlamaCppServerBackend(config, hardware)
+        backend._resolve_executable = lambda: str(Path(__file__).resolve())
 
         async def version_probe(args: list[str], timeout: float = 15.0):
             return type("Probe", (), {

@@ -2,7 +2,7 @@
 param(
     [Parameter(Mandatory = $true)][ValidatePattern('^[0-9a-f]{40}$')][string]$RepositoryRevision,
     [Parameter(Mandatory = $true)][ValidateRange(1, 1099511627776)][long]$MinimumRamBytes,
-    [Parameter(Mandatory = $true)][ValidateRange(1, 1099511627776)][long]$MinimumVramBytes,
+    [Parameter(Mandatory = $true)][ValidateRange(0, 1099511627776)][long]$MinimumVramBytes,
     [string]$ModelRoot = (Join-Path $env:LOCALAPPDATA 'BEAN-LYF\models'),
     [ValidateRange(512, 262144)][int]$InitialContextSize = 4096,
     [switch]$AcceptThirdPartyLicense
@@ -89,7 +89,9 @@ $targetDirectory = Join-Path $ModelRoot 'riishe-qwen35-9b-q4km'
 if (Test-Path -LiteralPath $targetDirectory) { throw "Refusing to overwrite existing model directory: $targetDirectory" }
 New-Item -ItemType Directory -Force -Path $ModelRoot | Out-Null
 $targetPath = Join-Path $targetDirectory $filename
-$partialPath = Join-Path $ModelRoot (".riishe-qwen35-9b-q4km.download-" + [guid]::NewGuid().ToString('N'))
+# Stable external staging destination lets download_model.py resume a verified
+# byte-range transfer on a later explicit installer invocation.
+$partialPath = Join-Path $ModelRoot '.riishe-qwen35-9b-q4km.download-staging'
 $url = "https://huggingface.co/$repo/resolve/$RepositoryRevision/$filename?download=true"
 $expectedBytes = [string][long]$fileMetadata.lfs.size
 $downloadHelper = Join-Path $PSScriptRoot 'download_model.py'
@@ -97,7 +99,7 @@ $downloadHelper = Join-Path $PSScriptRoot 'download_model.py'
     --expected-bytes $expectedBytes --expected-sha256 $expectedSha256 `
     --model-filename $filename
 if ($LASTEXITCODE -ne 0) {
-    throw "Pinned model download did not complete and verify (exit $LASTEXITCODE). Any incomplete temporary file was removed; rerun to retry."
+    throw "Pinned model download did not complete and verify (exit $LASTEXITCODE). Safe partial bytes from an interrupted transfer remain outside the Git checkout for range resume; checksum-invalid staging data is discarded. Rerun this explicit installer step to continue, or remove the hidden .download-staging partial and .partial.json files to restart from zero."
 }
 $download = Get-Item -LiteralPath $partialPath
 if ([long]$download.Length -ne [long]$fileMetadata.lfs.size -or

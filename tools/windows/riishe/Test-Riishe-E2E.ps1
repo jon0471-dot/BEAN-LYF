@@ -2,32 +2,38 @@
 param(
     [Parameter(Mandatory = $true)][string]$Executable,
     [Parameter(Mandatory = $true)][string]$ModelDirectory,
-    [Parameter(Mandatory = $true)][ValidateRange(1, 10000)][int]$GpuLayers,
+    [ValidateSet('CPU', 'CUDA')][string]$DeviceMode = 'CPU',
+    [ValidateRange(0, 10000)][int]$GpuLayers = 0,
     [ValidateRange(0, 31)][int]$DeviceIndex = 0,
     [ValidateRange(512, 262144)][int]$ContextSize = 4096,
     [switch]$ConfirmNetworkDisconnected
 )
 $ErrorActionPreference = 'Stop'
+if (($DeviceMode -eq 'CPU' -and $GpuLayers -ne 0) -or ($DeviceMode -eq 'CUDA' -and $GpuLayers -lt 1)) {
+    throw 'CPU mode requires GpuLayers=0; CUDA mode requires a positive explicit GpuLayers value.'
+}
+$deviceModeLower = $DeviceMode.ToLowerInvariant()
 if (-not $ConfirmNetworkDisconnected) {
     throw 'For the offline acceptance test, install/verify everything first, disconnect external network access manually, then rerun with -ConfirmNetworkDisconnected.'
 }
 $runtimePath = (Resolve-Path -LiteralPath $Executable).Path
 $modelPath = (Resolve-Path -LiteralPath $ModelDirectory).Path
-& (Join-Path $PSScriptRoot 'Validate-Model.ps1') -ModelDirectory $modelPath -ContextSize $ContextSize
-& (Join-Path $PSScriptRoot 'Verify-Runtime.ps1') -Executable $runtimePath -Mode CUDA -DeviceIndex $DeviceIndex
+& (Join-Path $PSScriptRoot 'Validate-Model.ps1') -ModelDirectory $modelPath -DeviceMode $DeviceMode -ContextSize $ContextSize
+& (Join-Path $PSScriptRoot 'Verify-Runtime.ps1') -Executable $runtimePath -Mode $DeviceMode -DeviceIndex $DeviceIndex
 $beanAi = Get-Command bean-ai -ErrorAction SilentlyContinue
 if (-not $beanAi) { throw 'bean-ai must be installed and on PATH.' }
 $verificationRoot = Join-Path $env:LOCALAPPDATA 'BEAN-LYF\verification'
 New-Item -ItemType Directory -Force -Path $verificationRoot | Out-Null
 $hardwareRecordFile = Get-ChildItem -LiteralPath $verificationRoot -Filter 'hardware-preflight-*.json' -File |
     Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
-if (-not $hardwareRecordFile) {
-    throw 'Run Preflight.ps1 -RequireCuda within the last 24 hours; no current hardware/resource evidence exists.'
-}
+if (-not $hardwareRecordFile) { throw 'Run Preflight.ps1 within the last 24 hours; no current hardware/resource evidence exists.' }
 if ($hardwareRecordFile.LastWriteTimeUtc -lt [DateTime]::UtcNow.AddHours(-24)) {
-    throw 'Run Preflight.ps1 -RequireCuda within the last 24 hours; no current hardware/resource evidence exists.'
+    throw 'Run Preflight.ps1 within the last 24 hours; no current hardware/resource evidence exists.'
 }
 $hardwareRecord = Get-Content -LiteralPath $hardwareRecordFile.FullName -Raw | ConvertFrom-Json
+if ($DeviceMode -eq 'CUDA' -and ($hardwareRecord.cuda_driver_toolkit_compatible -ne $true -or @($hardwareRecord.gpus).Count -eq 0)) {
+    throw 'CUDA acceptance requires fresh compatible NVIDIA GPU/driver/Toolkit preflight evidence.'
+}
 $dataRoot = Join-Path $env:LOCALAPPDATA 'BEAN-LYF\ai'
 $stamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ')
 
@@ -36,7 +42,7 @@ function Invoke-RealTurn([string]$Label, [string]$Prompt, [string]$ConversationI
     $stderrPath = Join-Path $verificationRoot "$Label-$stamp.stderr.txt"
     $chatArgs = @(
         'chat', '--data-dir', $dataRoot, '--model-dir', $modelPath,
-        '--llama-server', $runtimePath, '--device-mode', 'cuda',
+'--llama-server', $runtimePath, '--device-mode', $deviceModeLower,
         '--runtime-log-dir', $verificationRoot,
         '--context-size', "$ContextSize", '--gpu-layers', "$GpuLayers", '--device-index', "$DeviceIndex",
         '--conversation-id', $ConversationId, '--model-id', 'riishe-qwen35-9b-q4km',
@@ -57,14 +63,17 @@ function Invoke-RealTurn([string]$Label, [string]$Prompt, [string]$ConversationI
         throw "$Label completion metadata does not prove successful RIISHE routing."
     }
     $metadata = $completion.metadata
-    if ($metadata.backend_id -ne 'llama.cpp-server' -or $metadata.device_mode -ne 'cuda' -or
-        $metadata.cuda_device -ne "CUDA$DeviceIndex" -or
+    if ($metadata.backend_id -ne 'llama.cpp-server' -or $metadata.device_mode -ne $deviceModeLower -or
+        ($DeviceMode -eq 'CUDA' -and $metadata.cuda_device -ne "CUDA$DeviceIndex") -or
         $metadata.model_version -ne '5032137e231885dbd88e43b118c87b804b461a61' -or
         $metadata.model_sha256 -ne 'ef6f244d63abcba4f8d30b7cbd9369e9e798fc33cf21109889373f59af329c93') {
         throw "$Label metadata does not identify the expected local model/runtime."
     }
-    if ([long]$metadata.gpu_layers_reported -lt 1 -or [long]$metadata.gpu_layers_total -lt 1) {
+    if ($DeviceMode -eq 'CUDA' -and ([long]$metadata.gpu_layers_reported -lt 1 -or [long]$metadata.gpu_layers_total -lt 1)) {
         throw "$Label did not report actual GPU layer offload; do not claim CUDA inference."
+    }
+    if ($DeviceMode -eq 'CPU' -and ([long]$metadata.gpu_layers_reported -ne 0)) {
+        throw "$Label reported GPU offload in explicit CPU mode."
     }
     if ([bool]$metadata.memory_persisted -ne $Persist) {
         throw "$Label memory_persisted=$($metadata.memory_persisted) does not match explicit consent=$Persist."
@@ -72,9 +81,10 @@ function Invoke-RealTurn([string]$Label, [string]$Prompt, [string]$ConversationI
     if (-not $metadata.runtime_log_path -or -not (Test-Path -LiteralPath $metadata.runtime_log_path -PathType Leaf)) {
         throw "$Label runtime log path was not recorded or the log file is missing."
     }
-    foreach ($field in @('peak_process_rss_bytes', 'peak_device_memory_used_bytes',
-                         'server_prompt_tokens', 'server_prompt_ms',
-                         'server_generated_tokens', 'server_generation_ms')) {
+    $requiredMetrics = @('peak_process_rss_bytes', 'server_prompt_tokens', 'server_prompt_ms',
+                         'server_generated_tokens', 'server_generation_ms')
+    if ($DeviceMode -eq 'CUDA') { $requiredMetrics += 'peak_device_memory_used_bytes' }
+    foreach ($field in $requiredMetrics) {
         if ($null -eq $metadata.$field -or [double]$metadata.$field -le 0) {
             throw "$Label lacks positive measured resource/performance field '$field'; no complete evidence report can be issued."
         }
@@ -124,7 +134,7 @@ $timeoutLog = Join-Path $verificationRoot "riishe-timeout-$stamp.stderr.txt"
 $timeoutOut = Join-Path $verificationRoot "riishe-timeout-$stamp.stdout.txt"
 $timeoutArgs = @(
     'chat', '--data-dir', $dataRoot, '--model-dir', $modelPath,
-    '--llama-server', $runtimePath, '--device-mode', 'cuda', '--runtime-log-dir', $verificationRoot,
+    '--llama-server', $runtimePath, '--device-mode', $deviceModeLower, '--runtime-log-dir', $verificationRoot,
     '--context-size', "$ContextSize", '--gpu-layers', "$GpuLayers", '--device-index', "$DeviceIndex",
     '--conversation-id', "timeout-$stamp", '--model-id', 'riishe-qwen35-9b-q4km',
     '--prompt', 'Reply with a short sentence.', '--max-tokens', '256', '--timeout', '0.1'
@@ -139,7 +149,7 @@ if ($timeoutExit -eq 0 -or $timeoutText -notmatch '(?i)timed out') {
 
 $cancelHelper = Join-Path $PSScriptRoot 'cancel_chat.py'
 & python $cancelHelper --data-dir $dataRoot --model-dir $modelPath --llama-server $runtimePath `
-    --conversation-id "cancel-$stamp" --device-index $DeviceIndex --gpu-layers $GpuLayers --context-size $ContextSize `
+    --conversation-id "cancel-$stamp" --device-mode $deviceModeLower --device-index $DeviceIndex --gpu-layers $GpuLayers --context-size $ContextSize `
     --verification-dir $verificationRoot
 if ($LASTEXITCODE -ne 0) { throw 'Streaming cancellation did not complete cleanly; inspect cancellation logs.' }
 $cancellationRecordFile = Get-ChildItem -LiteralPath $verificationRoot -Filter 'cancel-*.result.txt' -File |
@@ -154,8 +164,8 @@ $report = [ordered]@{
     model_sha256 = 'ef6f244d63abcba4f8d30b7cbd9369e9e798fc33cf21109889373f59af329c93'
     hardware_preflight_file = $hardwareRecordFile.FullName
     hardware_preflight = $hardwareRecord
-    mode = 'CUDA, explicit offload; layer counts recorded per turn'
-    cuda_device_index = $DeviceIndex
+    mode = $DeviceMode
+    cuda_device_index = if ($DeviceMode -eq 'CUDA') { $DeviceIndex } else { $null }
     requested_gpu_layers = $GpuLayers
     first_turn = $first
     no_consent_turn = $noConsent

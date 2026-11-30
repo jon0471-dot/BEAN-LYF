@@ -8,19 +8,21 @@ from __future__ import annotations
 
 import asyncio
 import ctypes
+import hashlib
 import json
 import os
 import re
 import shutil
 import signal
 import subprocess
+import tempfile
 import time
 import uuid
 from collections import deque
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TextIO
+from typing import BinaryIO, TextIO
 
 from .gguf import GGUFError, GGUFIdentity, read_gguf_identity
 from .hardware import HardwareSnapshot, detect_hardware
@@ -53,7 +55,7 @@ class LlamaServerTimeout(LlamaServerError):
 class LlamaCppServerConfig:
     executable: Path | str
     device_mode: str = "cpu"
-    context_size: int = 8192
+    context_size: int = 4096
     gpu_layers: int = 0
     device_index: int = 0
     startup_timeout_seconds: float = 180.0
@@ -90,6 +92,54 @@ class LlamaCppServerConfig:
             raise ValueError("log_dir must be a non-empty local path when configured")
 
 
+class _ModelProcessLock:
+    """Per-user cross-process advisory lock preventing duplicate model loads."""
+
+    def __init__(self, stream: BinaryIO, path: Path) -> None:
+        self._stream: BinaryIO | None = stream
+        self.path = path
+
+    @classmethod
+    def acquire(cls, model_path: Path) -> "_ModelProcessLock":
+        canonical = os.path.normcase(str(model_path.resolve(strict=True)))
+        key = hashlib.sha256(os.fsencode(canonical)).hexdigest()
+        lock_dir = Path(tempfile.gettempdir()) / "bean-ai-runtime-locks"
+        lock_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path = lock_dir / f"llama-model-{key}.lock"
+        stream = path.open("a+b")
+        try:
+            stream.seek(0, os.SEEK_END)
+            if stream.tell() == 0:
+                stream.write(b"\0")
+                stream.flush()
+            stream.seek(0)
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BaseException:
+            stream.close()
+            raise
+        return cls(stream, path)
+
+    def release(self) -> None:
+        stream, self._stream = self._stream, None
+        if stream is None:
+            return
+        try:
+            stream.seek(0)
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+        finally:
+            stream.close()
+
+
 class LlamaCppServerBackend:
     """Own a single local llama-server process, loading one model at a time."""
 
@@ -109,12 +159,14 @@ class LlamaCppServerBackend:
         self._log_lock = asyncio.Lock()
         self._log_file: TextIO | None = None
         self._log_path: str | None = None
+        self._model_process_lock: _ModelProcessLock | None = None
         self._request_lock = asyncio.Lock()
         self._closed = False
         self._loaded_key: tuple[str, str, str] | None = None
         self._model_identity: GGUFIdentity | None = None
         self._resolved_executable: str | None = None
         self._runtime_version: str | None = None
+        self._runtime_sha256: str | None = None
         self._gpu_device: str | None = None
         self._gpu_layers_reported: int | None = None
         self._gpu_layers_total: int | None = None
@@ -161,7 +213,10 @@ class LlamaCppServerBackend:
             version = await self._run_probe(["--version"])
             output = (version.stdout + "\n" + version.stderr).strip()
             pinned_commit_prefix = LLAMA_CPP_SOURCE_COMMIT[:7]
-            build_pattern = rf"(?<![A-Za-z0-9]){re.escape(LLAMA_CPP_BUILD_NUMBER)}(?:[^0-9]|$)"
+            build_pattern = (
+                rf"(?:\b{re.escape(LLAMA_CPP_BUILD_NUMBER)}(?:[^0-9]|$)"
+                rf"|\bbuild\s+{LLAMA_CPP_BUILD_NUMBER.removeprefix('b')}(?:[^0-9]|$))"
+            )
             if (version.returncode != 0 or not re.search(build_pattern, output)
                     or pinned_commit_prefix not in output.lower()):
                 raise InferenceUnavailable(
@@ -170,6 +225,14 @@ class LlamaCppServerBackend:
                     f"output={output[-512:]!r}"
                 )
             self._runtime_version = output[:1024]
+        executable_path = Path(self._resolve_executable())
+        try:
+            executable_sha256 = await asyncio.to_thread(sha256_file, executable_path)
+        except OSError as exc:
+            raise InferenceUnavailable(f"Could not hash pinned llama-server executable: {exc}") from exc
+        if self._runtime_sha256 is not None and executable_sha256 != self._runtime_sha256:
+            raise InferenceUnavailable("llama-server executable changed after this platform verified it; restart and re-verify setup.")
+        self._runtime_sha256 = executable_sha256
         if self.config.device_mode == "cuda" and self._gpu_device is None:
             if not any(gpu.vendor == "nvidia" and gpu.compute_backend == "cuda" for gpu in self.hardware.gpus):
                 raise ResourceAdmissionError("CUDA was selected, but no NVIDIA CUDA-capable GPU was detected.")
@@ -277,6 +340,22 @@ class LlamaCppServerBackend:
                 )
         return identity
 
+    def _acquire_model_process_lock(self, registered: RegisteredModel) -> None:
+        if self._model_process_lock is not None:
+            return
+        try:
+            self._model_process_lock = _ModelProcessLock.acquire(registered.model_path)
+        except (BlockingIOError, OSError) as exc:
+            raise InferenceUnavailable(
+                "This user already has a BEAN AI llama-server loading the same model, "
+                "or the per-user runtime lock could not be acquired. Stop that service before retrying."
+            ) from exc
+
+    def _release_model_process_lock(self) -> None:
+        lock, self._model_process_lock = self._model_process_lock, None
+        if lock is not None:
+            lock.release()
+
     def _command(self, registered: RegisteredModel) -> list[str]:
         argv = [
             self._resolve_executable(), "--model", str(registered.model_path.resolve()),
@@ -361,7 +440,7 @@ class LlamaCppServerBackend:
         self._peak_gpu_used_bytes = None
         self._launch_started = time.monotonic()
         argv = self._command(registered)
-        self._open_log_file()
+        self._acquire_model_process_lock(registered)
         process_options = {
             "stdin": asyncio.subprocess.DEVNULL, "stdout": asyncio.subprocess.PIPE,
             "stderr": asyncio.subprocess.PIPE, "cwd": str(registered.root),
@@ -372,10 +451,16 @@ class LlamaCppServerBackend:
             # the CLI then performs an orderly server shutdown in its async finally path.
             process_options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
         try:
+            self._open_log_file()
             self._process = await asyncio.create_subprocess_exec(*argv, **process_options)
         except (OSError, ValueError) as exc:
             self._close_log_file()
+            self._release_model_process_lock()
             raise InferenceUnavailable(f"Could not launch local llama-server: {exc}") from exc
+        except BaseException:
+            self._close_log_file()
+            self._release_model_process_lock()
+            raise
         assert self._process.stdout is not None and self._process.stderr is not None
         self._stdout_task = asyncio.create_task(self._pump_logs(self._process.stdout, "stdout"))
         self._stderr_task = asyncio.create_task(self._pump_logs(self._process.stderr, "stderr"))
@@ -628,6 +713,7 @@ class LlamaCppServerBackend:
             "backend_id": self.backend_id,
             "backend_version": self._runtime_version or "unknown",
             "backend_source_commit": LLAMA_CPP_SOURCE_COMMIT,
+            "backend_binary_sha256": self._runtime_sha256 or "unknown",
             "model_id": registered.manifest.model_id,
             "model_version": registered.manifest.version,
             "model_sha256": registered.verified_sha256,
@@ -876,11 +962,11 @@ class LlamaCppServerBackend:
                     await asyncio.gather(task, return_exceptions=True)
         self._stdout_task = self._stderr_task = self._wait_task = None
         self._close_log_file()
+        self._release_model_process_lock()
 
     async def close(self) -> None:
-        if self._closed:
-            return
         self._closed = True
+        # _stop_process is idempotent, so a failed first shutdown can be retried.
         await self._stop_process()
 
 

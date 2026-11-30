@@ -15,8 +15,24 @@ New-Item -ItemType Directory -Force -Path $verificationRoot | Out-Null
 $stamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ')
 $version = (& $exePath --version 2>&1 | Out-String).Trim()
 if ($LASTEXITCODE -ne 0) { throw "llama-server --version failed: $version" }
-if ($version -notmatch '\bb12854(?:\D|$)' -or $version -notmatch '9fcc40d') {
+if ($version -notmatch '(?:\bb12854(?:\D|$)|\bbuild\s+12854(?:\D|$))' -or $version -notmatch '9fcc40d') {
     throw "Runtime pin mismatch. Required b12854 from $expectedCommit; got: $version"
+}
+$executableSha256 = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
+$matchingBuildRecord = $null
+foreach ($candidate in (Get-ChildItem -LiteralPath $verificationRoot -Filter 'runtime-build-*.json' -File -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTimeUtc -Descending)) {
+    try {
+        $record = Get-Content -LiteralPath $candidate.FullName -Raw | ConvertFrom-Json
+        if ($record.source_commit -eq $expectedCommit -and
+            [IO.Path]::GetFullPath([string]$record.executable) -eq [IO.Path]::GetFullPath($exePath)) {
+            $matchingBuildRecord = $record
+            break
+        }
+    } catch { continue }
+}
+if ($matchingBuildRecord -and $matchingBuildRecord.executable_sha256 -ne $executableSha256) {
+    throw 'Runtime executable SHA-256 differs from the successful pinned build record; refusing the modified binary.'
 }
 $deviceOutput = $null
 if ($Mode -eq 'CUDA') {
@@ -34,6 +50,8 @@ $record = [ordered]@{
     executable = $exePath
     mode = $Mode
     expected_source_commit = $expectedCommit
+    executable_sha256 = $executableSha256
+    matched_build_record = [bool]$matchingBuildRecord
     version_output = $version
     device_index = if ($Mode -eq 'CUDA') { $DeviceIndex } else { $null }
     llama_devices = $deviceOutput

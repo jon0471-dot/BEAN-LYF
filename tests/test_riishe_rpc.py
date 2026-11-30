@@ -78,6 +78,8 @@ class RiisheRPCIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(status["result"]["specialist"], "RIISHE")
             self.assertFalse(status["result"]["available"])
             self.assertFalse(status["result"]["operational"])
+            self.assertEqual(status["result"]["model_install_state"], "missing")
+            self.assertIn("not installed", status["result"]["reason"])
             rejected = await self._call(server, "riishe.chat.start", {
                 "conversation_id": "no-model", "prompt": "must not fabricate", "history_consent": False,
             })
@@ -113,6 +115,22 @@ class RiisheRPCIntegrationTests(unittest.IsolatedAsyncioTestCase):
             })
             self.assertEqual(deleted["result"]["deleted_messages"], 1)
             self.assertEqual(platform.memory.list_conversations()[0]["conversation_id"], "thread-b")
+        finally:
+            await platform.close()
+
+    async def test_invalid_riishe_manifest_is_reported_distinct_from_missing_model(self) -> None:
+        model_root = self.config.model_dirs[0]
+        model_root.mkdir(parents=True, exist_ok=True)
+        (model_root / "riishe-qwen35-invalid.bean-model.json").write_text("{invalid", encoding="utf-8")
+        platform = LocalAIPlatform(self.config)
+        await platform.start()
+        server = platform.start_rpc()
+        try:
+            status = await self._call(server, "riishe.status")
+            result = status["result"]
+            self.assertEqual(result["model_install_state"], "invalid")
+            self.assertIn("failed verification", result["reason"])
+            self.assertFalse(result["available"])
         finally:
             await platform.close()
 

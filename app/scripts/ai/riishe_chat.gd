@@ -239,14 +239,19 @@ func _refresh_status() -> void:
 	model_available = bool(result.get("available", false))
 	var route_status := str(result.get("route_status", "unavailable"))
 	if not model_available:
-		page_status.text = "RIISHE cannot generate with the current local model/runtime configuration."
+		page_status.text = "RIISHE unavailable. " + str(result.get("reason", "Check local model and runtime setup."))
 	elif result.get("operational", false):
 		page_status.text = "RIISHE local route: operational (a successful inference proof exists)."
 	else:
 		page_status.text = "RIISHE is configured but not yet verified by successful inference."
-	var model_line := "No verified RIISHE model is registered."
-	if result.get("model_installed", false):
-		model_line = "Model matched its manifest at service startup; it is rechecked before inference." if result.get("model_verified", false) else "Model verification failed."
+	var model_line := "Locked RIISHE model is not installed."
+	match str(result.get("model_install_state", "missing")):
+		"invalid":
+			model_line = "RIISHE model verification failed; review the local setup diagnostics."
+		"ambiguous":
+			model_line = "Multiple RIISHE models are registered; setup is ambiguous."
+		"verified":
+			model_line = "Model matched its manifest at service startup; it is rechecked before inference." if result.get("model_verified", false) else "Model verification failed."
 	var runtime_line := "Local inference runtime is not configured."
 	if result.get("runtime_configured", false) and not result.get("runtime_binary_present", false):
 		runtime_line = "Runtime is configured, but its local executable was not found."

@@ -133,6 +133,7 @@ def main():
                 'res://scripts/render/renderer.gd', 'res://scripts/render/creature_3d_renderer.gd',
                 'res://scripts/forge/creature_studio.gd',
                 'res://tests/riishe_page_checks.gd', 'res://tests/riishe_rpc_client_checks.gd',
+                'res://tests/riishe_real_inference_checks.gd',
                 'res://tests/forge_checks.gd', 'res://tests/m2_checks.gd',
                 'res://tests/foundation2_checks.gd', 'res://tests/forge_restart.gd',
                 'res://tests/creature_studio_checks.gd', 'res://tests/life_core_checks.gd',

@@ -187,13 +187,24 @@ jobs:
             $version = (Get-Module Pester).Version.ToString()
             Write-Host "PESTER_VERSION=$version"
             if ($version -ne '5.6.1') { throw "Expected Pester 5.6.1, found $version" }
-            $result = Invoke-Pester -Path '.\tests\windows\Run-Riishe.NativeArgs.Tests.ps1' -Output Detailed -PassThru -CI
+            $result = Invoke-Pester -Path '.\tests\windows\Run-Riishe.NativeArgs.Tests.ps1' -Output Detailed -PassThru
             Write-Host 'PESTER_INVOKE_RETURNED'
             Write-Host "PESTER_TOTAL=$($result.TotalCount) PESTER_PASSED=$($result.PassedCount) PESTER_FAILED=$($result.FailedCount) PESTER_SKIPPED=$($result.SkippedCount)"
             Write-Host "::notice title=Pester evidence::version=$version; total=$($result.TotalCount); passed=$($result.PassedCount); failed=$($result.FailedCount); skipped=$($result.SkippedCount)"
             foreach ($testResult in @($result.Tests)) {
               Write-Host "PESTER_TEST name=$($testResult.Name) result=$($testResult.Result)"
-              if ($testResult.Result -eq 'Failed') { Write-Host "::error title=Pester test failed::$($testResult.Name)" }
+              if ($testResult.Result -eq 'Failed') {
+                $failureDetail = ''
+                if ($testResult.ErrorRecord) {
+                  $failureDetail = [string]$testResult.ErrorRecord.Exception.Message
+                  if ($testResult.ErrorRecord.ScriptStackTrace) {
+                    $failureDetail += ' | ' + [string]$testResult.ErrorRecord.ScriptStackTrace
+                  }
+                }
+                $failureDetail = $failureDetail -replace '[\r\n]+', ' | '
+                Write-Host "PESTER_FAILURE_DETAIL name=$($testResult.Name) detail=$failureDetail"
+                Write-Host "::error title=Pester test failed::$($testResult.Name): $failureDetail"
+              }
             }
             $pesterSummary = [ordered]@{
               pester_version = $version
@@ -309,7 +320,7 @@ jobs:
             exit "$result"
           fi
 
-      - name: Connect the real Godot client to the Python service with test-only fake generation
+      - name: Integration mode — real Godot client and authenticated RPC with injected runtime fake
         shell: bash
         run: |
           set -o pipefail
