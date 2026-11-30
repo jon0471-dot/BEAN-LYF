@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import signal
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from bean_ai.core import AppConfig
@@ -42,6 +43,37 @@ class RiisheRPCIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await platform.start()
         server = platform.start_rpc()
         try:
+            health = await asyncio.to_thread(urlopen, server.address + "/health", timeout=3)
+            with health:
+                self.assertEqual(json.loads(health.read())["status"], "alive")
+
+            def malformed_request() -> int:
+                request = Request(
+                    server.address + "/rpc", data=b"{not-json", method="POST",
+                    headers={"Authorization": "Bearer " + server.token,
+                             "Content-Type": "application/json"},
+                )
+                try:
+                    urlopen(request, timeout=3)
+                except HTTPError as error:
+                    return error.code
+                return 0
+
+            self.assertEqual(await asyncio.to_thread(malformed_request), 400)
+            def unknown_request() -> int:
+                request = Request(
+                    server.address + "/rpc",
+                    data=json.dumps({"id": "unknown", "method": "not.a.real.method", "params": {}}).encode(),
+                    method="POST", headers={"Authorization": "Bearer " + server.token,
+                                             "Content-Type": "application/json"},
+                )
+                try:
+                    urlopen(request, timeout=3)
+                except HTTPError as error:
+                    return error.code
+                return 0
+
+            self.assertEqual(await asyncio.to_thread(unknown_request), 404)
             status = await self._call(server, "riishe.status")
             self.assertEqual(status["result"]["specialist"], "RIISHE")
             self.assertFalse(status["result"]["available"])
@@ -162,10 +194,14 @@ class RiisheRPCIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_serve_command_publishes_authenticated_loopback_and_cleans_connection_file(self) -> None:
         connection_file = self.root / "ui" / "connection.json"
+        process_options = {}
+        if sys.platform == "win32":
+            process_options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
         process = subprocess.Popen(
             [sys.executable, "-m", "bean_ai", "serve", "--data-dir", str(self.root / "service-data"),
              "--model-dir", str(self.root / "empty-models"), "--connection-file", str(connection_file)],
             cwd=Path(__file__).resolve().parents[1], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            **process_options,
         )
         try:
             deadline = time.monotonic() + 8
@@ -185,11 +221,44 @@ class RiisheRPCIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 )
         finally:
             if process.poll() is None:
-                process.terminate()
+                if sys.platform == "win32" and hasattr(signal, "CTRL_BREAK_EVENT"):
+                    process.send_signal(signal.CTRL_BREAK_EVENT)
+                else:
+                    process.terminate()
             stdout, stderr = await asyncio.to_thread(process.communicate, timeout=8)
         self.assertEqual(process.returncode, 0, stderr)
         self.assertFalse(connection_file.exists())
         self.assertNotIn(connection["token"], stdout + stderr)
+        with self.assertRaises(URLError):
+            await asyncio.to_thread(urlopen, connection["url"] + "/health", timeout=2)
+
+        restarted = subprocess.Popen(
+            [sys.executable, "-m", "bean_ai", "serve", "--data-dir", str(self.root / "service-data"),
+             "--model-dir", str(self.root / "empty-models"), "--connection-file", str(connection_file)],
+            cwd=Path(__file__).resolve().parents[1], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            **process_options,
+        )
+        try:
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline and restarted.poll() is None and not connection_file.exists():
+                await asyncio.sleep(0.02)
+            self.assertTrue(connection_file.is_file(), "service did not republish connection metadata after restart")
+            new_connection = json.loads(connection_file.read_text(encoding="utf-8"))
+            self.assertNotEqual(new_connection["token"], connection["token"])
+            restarted_status = await asyncio.to_thread(
+                self._rpc, new_connection["url"], new_connection["token"], "riishe.status", {},
+            )
+            self.assertFalse(restarted_status["result"]["available"])
+        finally:
+            if restarted.poll() is None:
+                if sys.platform == "win32" and hasattr(signal, "CTRL_BREAK_EVENT"):
+                    restarted.send_signal(signal.CTRL_BREAK_EVENT)
+                else:
+                    restarted.terminate()
+            restart_stdout, restart_stderr = await asyncio.to_thread(restarted.communicate, timeout=8)
+        self.assertEqual(restarted.returncode, 0, restart_stderr)
+        self.assertNotIn(new_connection["token"], restart_stdout + restart_stderr)
+        self.assertFalse(connection_file.exists())
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import signal
 import sys
 from pathlib import Path
@@ -248,11 +249,23 @@ async def _serve(args: argparse.Namespace) -> int:
                           "connection_file": str(connection_path), "local_only": True}), flush=True)
         stop = asyncio.Event()
         loop = asyncio.get_running_loop()
-        for signum in (signal.SIGINT, signal.SIGTERM):
+        stop_signals = [signal.SIGINT, signal.SIGTERM]
+        if os.name == "nt" and hasattr(signal, "SIGBREAK"):
+            stop_signals.append(signal.SIGBREAK)
+
+        def request_stop(*_args: object) -> None:
+            loop.call_soon_threadsafe(stop.set)
+
+        for signum in stop_signals:
             try:
                 loop.add_signal_handler(signum, stop.set)
             except (NotImplementedError, RuntimeError, ValueError):
-                pass
+                # Windows' Proactor loop does not implement add_signal_handler;
+                # keep console shutdown orderly through Python's signal API.
+                try:
+                    signal.signal(signum, request_stop)
+                except (OSError, RuntimeError, ValueError):
+                    pass
         await stop.wait()
         return 0
     finally:
