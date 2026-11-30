@@ -186,9 +186,18 @@ jobs:
             Write-Host "PESTER_VERSION=$version"
             if ($version -ne '5.6.1') { throw "Expected Pester 5.6.1, found $version" }
             $result = Invoke-Pester -Path '.\tests\windows\Run-Riishe.NativeArgs.Tests.ps1' -Output Detailed -PassThru -CI
-            $result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $env:RIISHE_EVIDENCE 'pester-result.json') -Encoding UTF8
+            Write-Host 'PESTER_INVOKE_RETURNED'
             Write-Host "PESTER_TOTAL=$($result.TotalCount) PESTER_PASSED=$($result.PassedCount) PESTER_FAILED=$($result.FailedCount) PESTER_SKIPPED=$($result.SkippedCount)"
+            foreach ($testResult in @($result.Tests)) {
+              Write-Host "PESTER_TEST name=$($testResult.Name) result=$($testResult.Result)"
+              if ($testResult.Result -eq 'Failed') { Write-Host "::error title=Pester test failed::$($testResult.Name)" }
+            }
+            $result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $env:RIISHE_EVIDENCE 'pester-result.json') -Encoding UTF8
             if ($result.FailedCount -ne 0 -or $result.PassedCount -lt 5) { throw 'Required Pester launch/lifecycle tests failed or did not run.' }
+          } catch {
+            Write-Host "::error title=Pester workflow step exception::$($_.Exception.Message)"
+            Write-Host "PESTER_STEP_EXCEPTION=$($_.Exception.ToString())"
+            throw
           } finally {
             Stop-Transcript | Out-Null
           }
