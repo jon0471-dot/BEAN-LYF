@@ -192,7 +192,14 @@ jobs:
               Write-Host "PESTER_TEST name=$($testResult.Name) result=$($testResult.Result)"
               if ($testResult.Result -eq 'Failed') { Write-Host "::error title=Pester test failed::$($testResult.Name)" }
             }
-            $result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $env:RIISHE_EVIDENCE 'pester-result.json') -Encoding UTF8
+            $pesterSummary = [ordered]@{
+              pester_version = $version
+              total = [int]$result.TotalCount
+              passed = [int]$result.PassedCount
+              failed = [int]$result.FailedCount
+              skipped = [int]$result.SkippedCount
+            }
+            $pesterSummary | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $env:RIISHE_EVIDENCE 'pester-result.json') -Encoding UTF8
             if ($result.FailedCount -ne 0 -or $result.PassedCount -lt 5) { throw 'Required Pester launch/lifecycle tests failed or did not run.' }
           } catch {
             Write-Host "::error title=Pester workflow step exception::$($_.Exception.Message)"
