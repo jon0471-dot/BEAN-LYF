@@ -410,8 +410,6 @@ func _poll_until_finished(request_id: String) -> void:
 					_refresh_history()
 					_refresh_status()
 				break
-			if not result.get("error", "").is_empty():
-				page_status.text = str(result.error)
 			break
 		_update_send_state()
 		await get_tree().create_timer(0.15).timeout
