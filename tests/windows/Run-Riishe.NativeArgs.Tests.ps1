@@ -30,7 +30,7 @@ Write-Host "STUB_VALIDATE_CONTEXT=$ContextSize"
 [CmdletBinding()]
 param([string]$Executable, [string]$Mode, [int]$DeviceIndex)
 if (-not (Test-Path -LiteralPath $Executable -PathType Leaf)) { throw 'stub runtime path missing' }
-Write-Host "STUB_RUNTIME_MODE=$Mode DEVICE=$DeviceIndex"
+Write-Output "STUB_RUNTIME_MODE=$Mode DEVICE=$DeviceIndex"
 '@ | Set-Content -LiteralPath (Join-Path $script:launchRoot 'Verify-Runtime.ps1') -Encoding UTF8
 
         $script:stubExe = Join-Path $script:stubBin 'bean-ai.exe'
