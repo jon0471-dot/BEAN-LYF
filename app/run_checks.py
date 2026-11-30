@@ -22,7 +22,14 @@ def run(command, env):
     print('$', ' '.join(command), flush=True)
     try:
         result = subprocess.run(command, env=env, check=False, timeout=90, capture_output=True, text=True)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
+        # Preserve partial output: parser/runtime tests can hang after printing
+        # their last successful phase marker, which is essential for diagnosis.
+        for output, stream in ((exc.stdout, sys.stdout), (exc.stderr, sys.stderr)):
+            if output:
+                if isinstance(output, bytes):
+                    output = output.decode(errors='replace')
+                print(output, end='' if output.endswith('\\n') else '\\n', file=stream, flush=True)
         print('ERROR: check timed out after 90 seconds', file=sys.stderr, flush=True)
         return 1
     except OSError as exc:
