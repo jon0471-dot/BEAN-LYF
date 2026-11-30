@@ -254,3 +254,81 @@ jobs:
           path: ${{ runner.temp }}/riishe-m51d-evidence/**
           if-no-files-found: warn
           retention-days: 30
+
+  godot-official-linux:
+    name: Official Godot 4.7.2 headless project verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the triggering revision
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Download and verify official Godot 4.7.2 standard
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/godot-4.7.2" "$RUNNER_TEMP/riishe-godot-evidence"
+          cd "$RUNNER_TEMP/godot-4.7.2"
+          curl --fail --location --retry 3 \
+            --output Godot_v4.7.2-stable_linux.x86_64.zip \
+            https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip
+          echo 'cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e4  Godot_v4.7.2-stable_linux.x86_64.zip' \
+            | sha256sum --check --strict
+          unzip -q Godot_v4.7.2-stable_linux.x86_64.zip
+          chmod +x Godot_v4.7.2-stable_linux.x86_64
+          ./Godot_v4.7.2-stable_linux.x86_64 --version | tee "$RUNNER_TEMP/riishe-godot-evidence/godot-version.txt"
+          grep -q '^4\.7\.2\.stable\.official' "$RUNNER_TEMP/riishe-godot-evidence/godot-version.txt"
+          sha256sum Godot_v4.7.2-stable_linux.x86_64 \
+            | tee "$RUNNER_TEMP/riishe-godot-evidence/godot-binary-sha256.txt"
+          echo "GODOT_BIN=$RUNNER_TEMP/godot-4.7.2/Godot_v4.7.2-stable_linux.x86_64" >> "$GITHUB_ENV"
+
+      - name: Run Godot imports, parser/regressions, RIISHE page callbacks, and main scene
+        shell: bash
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/riishe-godot-evidence/godot-run-checks.log"
+          set +e
+          python app/run_checks.py "$GODOT_BIN" 2>&1 | tee "$log"
+          result=${PIPESTATUS[0]}
+          set -e
+          if [ "$result" -ne 0 ]; then
+            detail=$(
+              {
+                echo '--- Godot error/failure lines ---'
+                grep -E '^(ERROR:|SCRIPT ERROR:|FAIL )' "$log" | tail -n 40 || true
+                echo '--- final runner output ---'
+                tail -n 50 "$log"
+              } | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/ | /g' | cut -c1-10000
+            )
+            echo "::error title=Official Godot check failure::$detail"
+            exit "$result"
+          fi
+
+      - name: Connect the real Godot client to the Python service with test-only fake generation
+        shell: bash
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/riishe-godot-evidence/godot-python-rpc-integration.log"
+          set +e
+          RIISHE_GODOT_BIN="$GODOT_BIN" python -m unittest tests.test_riishe_godot_rpc -v 2>&1 | tee "$log"
+          result=${PIPESTATUS[0]}
+          set -e
+          if [ "$result" -ne 0 ]; then
+            detail=$(tail -n 80 "$log" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/ | /g' | cut -c1-10000)
+            echo "::error title=Godot Python RPC integration failure::$detail"
+            exit "$result"
+          fi
+
+      - name: Upload official Godot verification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: riishe-official-godot-4.7.2-${{ github.run_id }}
+          path: ${{ runner.temp }}/riishe-godot-evidence/**
+          if-no-files-found: warn
+          retention-days: 30

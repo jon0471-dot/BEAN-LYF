@@ -12,7 +12,8 @@ const AppServices = preload("res://scripts/core/app_services.gd")
 const Repository = preload("res://scripts/data/repository.gd")
 const LifeCore = preload("res://scripts/life/life_core.gd")
 const SimulationEngine = preload("res://scripts/life/simulation_engine.gd")
-const Environment = preload("res://scripts/world/environment.gd")
+const EnvironmentData = preload("res://scripts/world/environment.gd")
+const RiisheChat = preload("res://scripts/ai/riishe_chat.gd")
 const BG := Color("080d16")
 const PANEL := Color("101c29")
 const PANEL_ALT := Color("142231")
@@ -224,7 +225,7 @@ func _build_interface() -> void:
 	space.custom_minimum_size.y = 35
 	rail_stack.add_child(space)
 	rail_stack.add_child(_label("WORKSPACE", 10, MUTED))
-	for entry in [["home", "01   Overview"], ["collection", "02   Collection"], ["forge", "03   Creature Forge"], ["studio", "04   Creature Studio"], ["environment", "05   Environment"], ["life", "06   Life Core"], ["memory", "07   Memory"], ["assets", "08   Assets"], ["settings", "09   Settings"], ["data", "10   Local data"]]:
+	for entry in [["home", "01   Overview"], ["collection", "02   Collection"], ["forge", "03   Creature Forge"], ["studio", "04   Creature Studio"], ["environment", "05   Environment"], ["life", "06   Life Core"], ["memory", "07   Memory"], ["assets", "08   Assets"], ["settings", "09   Settings"], ["data", "10   Local data"], ["riishe", "11   RIISHE Chat"]]:
 		var button := _button(entry[1])
 		button.pressed.connect(_navigate.bind(entry[0]))
 		rail_stack.add_child(button)
@@ -233,7 +234,7 @@ func _build_interface() -> void:
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	rail_stack.add_child(spacer)
 	rail_stack.add_child(_label("M3  /  PROCEDURAL STUDIO", 10, GREEN))
-	rail_stack.add_child(_label("Local construction works offline.\nBEAN AI service jobs are not connected.", 11, MUTED))
+	rail_stack.add_child(_label("Local construction works offline.\nRIISHE uses a separately started local AI service.", 11, MUTED))
 	var main := _stack(16)
 	main.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(main)
@@ -269,7 +270,8 @@ func _build_interface() -> void:
 	pages["assets"] = _assets_page()
 	pages["settings"] = _settings_page()
 	pages["data"] = _data_page()
-	for key in ["home", "collection", "forge", "studio", "environment", "life", "memory", "assets", "settings", "data"]:
+	pages["riishe"] = RiisheChat.new()
+	for key in ["home", "collection", "forge", "studio", "environment", "life", "memory", "assets", "settings", "data", "riishe"]:
 		page_host.add_child(pages[key])
 	notify_label = _label("", 12, GREEN)
 	main.add_child(notify_label)
@@ -445,7 +447,8 @@ func _refresh_collection(_arg = null) -> void:
 	collection_status.text = "%d saved creature(s). Select one, then open it in the Forge." % readable
 
 func _rename_collection_selection() -> void:
-	var index := collection_list.selected
+	var selected_items: PackedInt32Array = collection_list.get_selected_items()
+	var index: int = selected_items[0] if not selected_items.is_empty() else -1
 	if index < 0:
 		collection_status.text = "Select a creature first."
 		return
@@ -459,7 +462,8 @@ func _rename_collection_selection() -> void:
 		collection_status.text = result.error
 
 func _trash_collection_selection() -> void:
-	var index := collection_list.selected
+	var selected_items: PackedInt32Array = collection_list.get_selected_items()
+	var index: int = selected_items[0] if not selected_items.is_empty() else -1
 	if index < 0:
 		collection_status.text = "Select a creature first."
 		return
@@ -473,7 +477,8 @@ func _trash_collection_selection() -> void:
 		collection_status.text = result.error
 
 func _open_collection_selection() -> void:
-	var index := collection_list.selected
+	var selected_items: PackedInt32Array = collection_list.get_selected_items()
+	var index: int = selected_items[0] if not selected_items.is_empty() else -1
 	if index < 0:
 		collection_status.text = "Select a creature first."
 		return
@@ -717,7 +722,7 @@ func _life_environment_changed(index: int) -> void:
 
 func _life_load_environment(environment_id: String) -> void:
 	if environment_id.is_empty():
-		life_world = Environment.fresh("Default habitat")
+		life_world = EnvironmentData.fresh("Default habitat")
 		life_world.id = "00000000-0000-4000-8000-000000000001"
 	else:
 		var loaded: Dictionary = repo.environments.load_latest(environment_id)
@@ -1216,7 +1221,7 @@ func _navigate(id: String) -> void:
 	current_page = id
 	for key in pages:
 		pages[key].visible = key == id
-	nav[key].modulate = Color.WHITE if key == id else Color("9cafbc")
+		nav[key].modulate = Color.WHITE if key == id else Color("9cafbc")
 	if id == "data":
 		_refresh_data()
 	elif id == "settings":
@@ -1233,7 +1238,7 @@ func _navigate(id: String) -> void:
 		_refresh_memory()
 	elif id == "assets":
 		_refresh_assets()
-	var titles := {"home": ["YOUR WORKSPACE  /  01", "Overview"], "collection": ["YOUR WORKSPACE  /  02", "Collection"], "forge": ["YOUR WORKSPACE  /  03", "Creature Forge"], "studio": ["YOUR WORKSPACE  /  04", "Creature Studio"], "environment": ["YOUR WORKSPACE  /  05", "Environment Studio"], "life": ["YOUR WORKSPACE  /  06", "Life Core"], "memory": ["YOUR WORKSPACE  /  07", "Memory & Learning"], "assets": ["YOUR WORKSPACE  /  08", "Asset Library"], "settings": ["YOUR WORKSPACE  /  09", "Settings"], "data": ["YOUR WORKSPACE  /  10", "Local data"]}
+	var titles := {"home": ["YOUR WORKSPACE  /  01", "Overview"], "collection": ["YOUR WORKSPACE  /  02", "Collection"], "forge": ["YOUR WORKSPACE  /  03", "Creature Forge"], "studio": ["YOUR WORKSPACE  /  04", "Creature Studio"], "environment": ["YOUR WORKSPACE  /  05", "Environment Studio"], "life": ["YOUR WORKSPACE  /  06", "Life Core"], "memory": ["YOUR WORKSPACE  /  07", "Memory & Learning"], "assets": ["YOUR WORKSPACE  /  08", "Asset Library"], "settings": ["YOUR WORKSPACE  /  09", "Settings"], "data": ["YOUR WORKSPACE  /  10", "Local data"], "riishe": ["LOCAL INTELLIGENCE  /  11", "RIISHE Chat"]}
 	page_index.text = titles[id][0]
 	page_title.text = titles[id][1]
 

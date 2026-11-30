@@ -16,6 +16,16 @@ python3 -m bean_ai generate-ngram /external/models/demo.checkpoint.json 'a promp
 python3 -m unittest discover -s tests -v
 ```
 
+The Godot desktop shell has a dedicated RIISHE page that uses the independent Python platform over authenticated loopback JSON-RPC. Start the service separately, pointing `--connection-file` to the app's `user://ai/connection.json` (the page displays its resolved location):
+
+```sh
+python3 -m bean_ai serve --data-dir <local-ai-data> --model-dir <model-dir> \
+  --llama-server <pinned-llama-server> --device-mode cpu \
+  --connection-file <BEAN-LYF-user-data>/ai/connection.json
+```
+
+CUDA mode requires explicit positive `--gpu-layers` and a compatible locally built runtime. The service can start without a model/runtime to expose an honest unavailable status; it will not synthesize an answer. It writes an exclusive connection record containing a random bearer token and removes that record on orderly shutdown. The desktop client accepts only `http://127.0.0.1:<port>` and the token from that file.
+
 The training command requires the operator to supply provenance/license labels; it does not verify rights. Model files, checkpoints, manifests, SQLite data, and runtime executables belong in user-selected external data/model directories, not source control.
 
 To build the optional text adapter from the upstream [llama.cpp](https://github.com/ggml-org/llama.cpp) source, follow its platform-specific build instructions. A typical CMake build is:
@@ -63,14 +73,15 @@ The 4 GiB RAM figure above is illustrative only; replace it with a measured requ
 - `agents.py` / `skills.py` / `memory.py`: persistent agent definition/state, goals, hashed declarative skills, tool allowlists, SQLite history and lexical retrieval. Memory and chat history writes require explicit per-call user approval.
 - `modalities.py` / `adapters.py`: validated typed requests and verified local file references for text/image/audio/video/3D, with bounded operation parameters. The text adapter dispatches only to the matching verified n-gram or llama.cpp backend; the other modality adapters explicitly fail closed until a real compatible adapter is installed. No multimodal model is claimed.
 - `tools.py`: bounded JSON-schema subset, in-process allowlisted handlers, dual agent/invocation grants, digest-only audit, and a read-only path-confined file reader. There is no generic shell tool or arbitrary code execution sandbox.
-- `api.py`: authenticated loopback-only JSON RPC on 127.0.0.1, bounded bodies, no CORS and no payload logging.
+- `api.py` / `system.py`: authenticated loopback-only JSON RPC on 127.0.0.1, bounded bodies, no CORS and no payload logging. RIISHE endpoints provide status, consent-gated conversation list/read/delete, generation start/poll/cancel/close, and job cleanup; token events are returned in bounded polls. `bean-ai serve` writes an exclusive connection record for the Godot UI and removes it on orderly shutdown.
+- `app/scripts/ai/riishe_chat.gd` / `riishe_chat_client.gd`: dedicated BEAN LYF navigation page and local RPC client. The UI presents real runtime output only, with explicit history consent, conversation switching/deletion, streamed token updates, and cancellation. It still requires the independent Python service to be started with a user-selected model/runtime setup.
 - `life_core.py`: optional explicit-consent, read-only snapshot adapter; AI suggestions are detached outputs and never mutate Life Core state.
 
 ## Specialist scope and current availability
 
 The ownership table is fixed: RIISHE handles conversation/reasoning/instruction understanding; GIFTZ programming/coding/technical execution; LAXII image creation/editing/visual creation; JAZMII video/editing/motion graphics; NIIKI 3D/VFX/rigging/animation; GANGZII sound/speech/design/audio processing. A route is available only when a verified local manifest declares the exact specialist and required modality and a compatible backend is registered. Current bundled backends are the small text n-gram implementation and optional text-only llama.cpp CLI. No image, video, 3D, or audio model adapter is bundled; those specialists must remain unavailable unless an actual compatible local backend is installed and its inference is demonstrated. The n-gram trainer deliberately tags its output `small_statistical_demo`, not RIISHE or GIFTZ.
 
-No model weights are present in this repository. The existing `app/scripts/ai/*.gd` files are the previous Godot-bound M5 draft and remain separate/unmodified; they are not dependencies of `bean_ai`.
+No model weights are present in this repository. The Godot UI is an optional client of the authenticated Python RPC bridge; the Python AI platform remains independently usable and does not import or require Godot. Existing local AI foundation files are not silently loaded as alternate inference backends.
 
 ## Training boundary
 

@@ -8,7 +8,7 @@ const Migrations = preload("res://scripts/data/migrations.gd")
 const Renderer = preload("res://scripts/render/renderer.gd")
 const Blueprint = preload("res://scripts/forge/blueprint.gd")
 const LifeCore = preload("res://scripts/life/life_core.gd")
-const Environment = preload("res://scripts/world/environment.gd")
+const EnvironmentData = preload("res://scripts/world/environment.gd")
 var passed := 0
 var failed := 0
 func check(ok: bool, message: String) -> void:
@@ -68,9 +68,21 @@ func _run() -> void:
 	var life_saved: Dictionary = repo.save_life_profile(profile.profile, 0)
 	check(life_saved.error.is_empty(), "repository saves life profile")
 	var reloaded_life: Dictionary = repo.get_life_profile(creature.id)
-	check(reloaded_life.profile.instincts.curiosity == 0.9 and reloaded_life.profile.goals.size() == 1, "life profile round trip preserves edits")
+	var life_round_trip_ok: bool = reloaded_life.get("error", "").is_empty() and reloaded_life.has("profile")
+	if life_round_trip_ok:
+		check(reloaded_life.profile.instincts.curiosity == 0.9 and reloaded_life.profile.goals.size() == 1, "life profile round trip preserves edits")
+	else:
+		var life_path: String = repo.life.directory.path_join(creature.id).path_join("snapshot_%020d.json" % 1)
+		var disk_profile: Variant = JSON.parse_string(FileAccess.get_file_as_string(life_path))
+		var simulation: Dictionary = disk_profile.get("simulation", {}) if typeof(disk_profile) == TYPE_DICTIONARY else {}
+		var simulation_types := "tick=%s/%s seed=%s/%s rng=%s/%s" % [
+			str(simulation.get("tick")), str(typeof(simulation.get("tick"))),
+			str(simulation.get("seed")), str(typeof(simulation.get("seed"))),
+			str(simulation.get("rng_state")), str(typeof(simulation.get("rng_state")))
+		]
+		check(false, "life profile round trip reload failed: " + str(reloaded_life.get("error", "missing profile payload")) + " (" + simulation_types + ")")
 	var env_result: Dictionary = repo.create_environment("F2 Meadow")
-	check(env_result.error.is_empty() and Environment.validate(env_result.environment).is_empty(), "repository creates valid environment")
+	check(env_result.error.is_empty() and EnvironmentData.validate(env_result.environment).is_empty(), "repository creates valid environment")
 	check(repo.list_environments().size() == 1, "repository lists environments")
 	var asset_path := "user://f2_asset_source.txt"
 	var asset_out := FileAccess.open(asset_path, FileAccess.WRITE)
@@ -109,7 +121,9 @@ func _run() -> void:
 	# Restart: fresh repository instance reads the same data.
 	var repo2 = Repository.new("user://f2_creatures", "user://f2_life", "user://f2_envs", "user://f2_assets")
 	check(repo2.load_creature(legacy_model.id).blueprint.name == "Legacy Specimen", "fresh repository reads persisted creature")
-	check(repo2.get_life_profile(creature.id).profile.instincts.curiosity == 0.9, "fresh repository reads persisted life profile")
+	var restarted_life: Dictionary = repo2.get_life_profile(creature.id)
+	check(restarted_life.get("error", "").is_empty() and restarted_life.has("profile") and restarted_life.profile.instincts.curiosity == 0.9,
+		"fresh repository reads persisted life profile")
 	# Life behaviour/perception contracts.
 	check(LifeCore.validate_perception(LifeCore.perception()).is_empty(), "default perception validates")
 	check(LifeCore.validate_behaviour(LifeCore.behaviour("explore")).is_empty(), "valid behaviour validates")

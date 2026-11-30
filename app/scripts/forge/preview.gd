@@ -8,7 +8,7 @@ signal component_resized(index: int, new_width: float, new_height: float)
 signal component_rotated(index: int, new_rotation: float)
 signal drag_finished
 
-const Animation = preload("res://scripts/forge/animation.gd")
+const AnimationData = preload("res://scripts/forge/animation.gd")
 
 var blueprint: Dictionary = {}
 var animate := false
@@ -68,7 +68,7 @@ func _process(delta: float) -> void:
 func _effective_part(part: Dictionary) -> Dictionary:
 	var result: Dictionary = part.duplicate(true)
 	if playing and not animation.is_empty() and not reduced_motion:
-		var overrides: Dictionary = Animation.sample(animation, play_time)
+		var overrides: Dictionary = AnimationData.sample(animation, play_time)
 		if overrides.has(part.id):
 			for property in overrides[part.id]:
 				result[property] = overrides[part.id][property]
@@ -116,10 +116,10 @@ func _draw() -> void:
 			var outline := PackedVector2Array(polygon)
 			outline.append(polygon[0])
 			draw_polyline(outline, Color("39e6d0"), 2.0)
-			var pos := center + offset + world.pos
+			var pos: Vector2 = center + offset + world.pos
 			var half := Vector2(float(part.width), float(part.height)) / 2.0
-			var resize_handle := pos + Vector2(half.x, half.y).rotated(deg_to_rad(float(world.rot)))
-			var rotate_handle := pos + Vector2(0, -half.y - 20.0).rotated(deg_to_rad(float(world.rot)))
+			var resize_handle: Vector2 = pos + Vector2(half.x, half.y).rotated(deg_to_rad(float(world.rot)))
+			var rotate_handle: Vector2 = pos + Vector2(0, -half.y - 20.0).rotated(deg_to_rad(float(world.rot)))
 			draw_circle(resize_handle, 6.0, Color("39e6d0"))
 			draw_circle(rotate_handle, 6.0, Color("9278ff"))
 
@@ -165,10 +165,10 @@ func _gui_input(event: InputEvent) -> void:
 					_drag_start = {"x": float(part.x), "y": float(part.y), "width": float(part.width), "height": float(part.height), "rotation": float(part.get("rotation", 0.0))}
 					var world: Dictionary = _world_transform(part, {})
 					var center := size / 2.0
-					var pos := center + world.pos
+					var pos: Vector2 = center + world.pos
 					var half := Vector2(float(part.width), float(part.height)) / 2.0
-					var resize_handle := pos + Vector2(half.x, half.y).rotated(deg_to_rad(float(world.rot)))
-					var rotate_handle := pos + Vector2(0, -half.y - 20.0).rotated(deg_to_rad(float(world.rot)))
+					var resize_handle: Vector2 = pos + Vector2(half.x, half.y).rotated(deg_to_rad(float(world.rot)))
+					var rotate_handle: Vector2 = pos + Vector2(0, -half.y - 20.0).rotated(deg_to_rad(float(world.rot)))
 					if button.position.distance_to(resize_handle) < 12.0:
 						_drag_mode = "resize"
 					elif button.position.distance_to(rotate_handle) < 12.0:
@@ -196,8 +196,8 @@ func _gui_input(event: InputEvent) -> void:
 			var part: Dictionary = blueprint.components[_drag_index]
 			var world: Dictionary = _world_transform(part, {})
 			var center := size / 2.0
-			var to_start := _drag_start_mouse - (center + world.pos)
-			var to_now := motion.position - (center + world.pos)
+			var to_start: Vector2 = _drag_start_mouse - (center + world.pos)
+			var to_now: Vector2 = motion.position - (center + world.pos)
 			var angle_delta := rad_to_deg(to_now.angle() - to_start.angle())
 			var new_rot := wrapf(float(_drag_start.rotation) + angle_delta, -180.0, 180.0)
 			component_rotated.emit(_drag_index, new_rot)

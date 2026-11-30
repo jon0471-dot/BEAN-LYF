@@ -75,6 +75,36 @@ func validate(value: Dictionary) -> String:
 			return simulation_problem
 	return ""
 
+func _normalize_integer_field(target: Dictionary, key: String) -> void:
+	var raw: Variant = target.get(key)
+	if typeof(raw) != TYPE_FLOAT:
+		return
+	var number := float(raw)
+	if is_finite(number) and floorf(number) == number:
+		target[key] = int(number)
+
+func _normalize_profile_integer_fields(value: Dictionary) -> void:
+	_normalize_integer_field(value, "schema")
+	var memory: Variant = value.get("memory")
+	if typeof(memory) == TYPE_DICTIONARY and typeof(memory.get("entries")) == TYPE_ARRAY:
+		for entry in memory.entries:
+			if typeof(entry) == TYPE_DICTIONARY:
+				_normalize_integer_field(entry, "tick")
+	var simulation: Variant = value.get("simulation")
+	if typeof(simulation) != TYPE_DICTIONARY:
+		return
+	for key in ["schema", "tick", "seed", "rng_state", "accumulator_us"]:
+		_normalize_integer_field(simulation, key)
+	var cooldowns: Variant = simulation.get("resource_cooldowns")
+	if typeof(cooldowns) == TYPE_DICTIONARY:
+		for key in cooldowns.keys():
+			var cooldown: Variant = cooldowns[key]
+			if typeof(cooldown) == TYPE_FLOAT and is_finite(float(cooldown)) and floorf(float(cooldown)) == float(cooldown):
+				cooldowns[key] = int(cooldown)
+	var behaviour: Variant = simulation.get("current_behaviour")
+	if typeof(behaviour) == TYPE_DICTIONARY:
+		_normalize_integer_field(behaviour, "tick")
+
 func read_json(path: String) -> Dictionary:
 	var input := FileAccess.open(path, FileAccess.READ)
 	if input == null: return {"error": "Could not open file."}
@@ -86,6 +116,7 @@ func read_json(path: String) -> Dictionary:
 	if typeof(parser.data) != TYPE_DICTIONARY:
 		return {"error": "Life profile JSON must contain an object."}
 	var value: Dictionary = parser.data
+	_normalize_profile_integer_fields(value)
 	var problem: String = validate(value)
 	if not problem.is_empty(): return {"error": problem}
 	value.schema = int(value.schema)

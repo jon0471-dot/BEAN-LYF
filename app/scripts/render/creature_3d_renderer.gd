@@ -86,7 +86,8 @@ func create_canvas() -> SubViewportContainer:
 	camera.position = Vector3(0.0, 0.0, 5.8)
 	camera.current = true
 	camera.fov = 42.0
-	camera.look_at(Vector3.ZERO, Vector3.UP)
+	# The preview is assembled before it joins the scene tree. Its default -Z
+	# forward already points from this positive-Z position toward the origin.
 	scene_root.add_child(camera)
 	_create_animation_player()
 	return container

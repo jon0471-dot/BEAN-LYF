@@ -22,7 +22,14 @@ def run(command, env):
     print('$', ' '.join(command), flush=True)
     try:
         result = subprocess.run(command, env=env, check=False, timeout=90, capture_output=True, text=True)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
+        # Preserve partial output: parser/runtime tests can hang after printing
+        # their last successful phase marker, which is essential for diagnosis.
+        for output, stream in ((exc.stdout, sys.stdout), (exc.stderr, sys.stderr)):
+            if output:
+                if isinstance(output, bytes):
+                    output = output.decode(errors='replace')
+                print(output, end='' if output.endswith('\\n') else '\\n', file=stream, flush=True)
         print('ERROR: check timed out after 90 seconds', file=sys.stderr, flush=True)
         return 1
     except OSError as exc:
@@ -105,22 +112,27 @@ def main():
             [godot, '--version'],
             base + ['--editor', '--quit'],
             *[base + ['--check-only', '--script', script] for script in (
-                'res://scripts/main.gd', 'res://scripts/orbit_art.gd',
+                'res://scripts/life/simulation_engine.gd', 'res://scripts/forge/preview.gd',
+                'res://scripts/forge/forge.gd', 'res://scripts/forge/creature_spec.gd',
+                'res://scripts/data/repository.gd',
+                'res://scripts/ui/components.gd', 'res://scripts/main.gd', 'res://scripts/orbit_art.gd',
                 'res://scripts/session_log.gd', 'res://scripts/settings_store.gd',
                 'res://tests/foundation_checks.gd', 'res://tests/restart_check.gd',
                 'res://tests/concurrent_save.gd',
                 'res://scripts/forge/blueprint.gd', 'res://scripts/forge/interpreter.gd',
                 'res://scripts/forge/blueprint_store.gd', 'res://scripts/forge/preview.gd',
-                'res://scripts/forge/forge.gd', 'res://scripts/forge/animation.gd',
-                'res://scripts/life/life_core.gd', 'res://scripts/life/simulation_engine.gd',
+                'res://scripts/forge/animation.gd',
+                'res://scripts/life/life_core.gd',
                 'res://scripts/world/environment.gd',
                 'res://scripts/core/config.gd', 'res://scripts/core/app_state.gd',
-                'res://scripts/core/app_services.gd', 'res://scripts/core/model_capability_registry.gd', 'res://scripts/data/life_store.gd',
+                'res://scripts/core/app_services.gd', 'res://scripts/core/model_capability_registry.gd',
+                'res://scripts/ai/riishe_chat_client.gd', 'res://scripts/ai/riishe_chat.gd', 'res://scripts/data/life_store.gd',
                 'res://scripts/data/env_store.gd', 'res://scripts/data/asset_store.gd',
-                'res://scripts/data/repository.gd', 'res://scripts/data/migrations.gd', 'res://scripts/data/creature_project_store.gd',
-                'res://scripts/ui/theme.gd', 'res://scripts/ui/components.gd',
+                'res://scripts/data/migrations.gd', 'res://scripts/data/creature_project_store.gd',
+                'res://scripts/ui/theme.gd',
                 'res://scripts/render/renderer.gd', 'res://scripts/render/creature_3d_renderer.gd',
-                'res://scripts/forge/creature_spec.gd', 'res://scripts/forge/creature_studio.gd',
+                'res://scripts/forge/creature_studio.gd',
+                'res://tests/riishe_page_checks.gd', 'res://tests/riishe_rpc_client_checks.gd',
                 'res://tests/forge_checks.gd', 'res://tests/m2_checks.gd',
                 'res://tests/foundation2_checks.gd', 'res://tests/forge_restart.gd',
                 'res://tests/creature_studio_checks.gd', 'res://tests/life_core_checks.gd',
@@ -130,6 +142,7 @@ def main():
             base + ['--script', 'res://tests/m2_checks.gd'],
             base + ['--script', 'res://tests/foundation2_checks.gd'],
             base + ['--script', 'res://tests/creature_studio_checks.gd'],
+            base + ['--script', 'res://tests/riishe_page_checks.gd'],
             base + ['--script', 'res://tests/life_core_checks.gd'],
             base + ['--script', 'res://tests/forge_restart.gd', '--', 'write'],
             base + ['--script', 'res://tests/forge_restart.gd', '--', 'read'],

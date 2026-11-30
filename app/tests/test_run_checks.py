@@ -38,6 +38,17 @@ class RunnerTests(unittest.TestCase):
     def test_check_only_does_not_expect_runtime_diagnostics(self):
         self.assertEqual(self.invoke(['godot', '--check-only', '--script', 'res://tests/foundation_checks.gd']), 0)
 
+    def test_timeout_preserves_partial_output(self):
+        timeout = subprocess.TimeoutExpired(['godot'], 90, output=b'last phase\\n', stderr=b'partial error\\n')
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with patch.object(runner.subprocess, 'run', side_effect=timeout):
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                self.assertEqual(runner.run(['godot'], {}), 1)
+        self.assertIn('last phase', stdout.getvalue())
+        self.assertIn('partial error', stderr.getvalue())
+        self.assertIn('timed out after 90 seconds', stderr.getvalue())
+
     def test_nonzero_exit_propagates(self):
         self.assertEqual(self.invoke(['godot'], code=7), 7)
 

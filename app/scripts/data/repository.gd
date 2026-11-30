@@ -9,7 +9,7 @@ const LifeStore = preload("res://scripts/data/life_store.gd")
 const EnvironmentStore = preload("res://scripts/data/env_store.gd")
 const AssetStore = preload("res://scripts/data/asset_store.gd")
 const LifeCore = preload("res://scripts/life/life_core.gd")
-const Environment = preload("res://scripts/world/environment.gd")
+const EnvironmentData = preload("res://scripts/world/environment.gd")
 const Config = preload("res://scripts/core/config.gd")
 
 var creatures = null
@@ -60,7 +60,7 @@ func rename_creature(id: String, new_name: String) -> Dictionary:
 ## Nothing is permanently discarded; restore is a manual folder move.
 func trash_creature(id: String) -> Dictionary:
 	if not Blueprint.valid_id(id): return {"error": "Invalid creature ID."}
-	var source := creatures.directory.path_join(id)
+	var source: String = creatures.directory.path_join(id)
 	if not DirAccess.dir_exists_absolute(ProjectSettings.globalize_path(source)):
 		return {"error": "Creature folder unavailable."}
 	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(Config.TRASH_DIR)) != OK:
@@ -107,8 +107,8 @@ func list_environments() -> Array[Dictionary]:
 	return result
 
 func create_environment(name: String) -> Dictionary:
-	var env: Dictionary = Environment.fresh(name.strip_edges())
-	var problem: String = Environment.validate(env)
+	var env: Dictionary = EnvironmentData.fresh(name.strip_edges())
+	var problem: String = EnvironmentData.validate(env)
 	if not problem.is_empty(): return {"error": problem}
 	var saved: Dictionary = environments.save(env, 0)
 	if not saved.error.is_empty(): return {"error": saved.error}
