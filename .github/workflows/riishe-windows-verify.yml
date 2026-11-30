@@ -292,8 +292,10 @@ jobs:
         run: |
           set -o pipefail
           log="$RUNNER_TEMP/riishe-godot-evidence/godot-run-checks.log"
+          set +e
           python app/run_checks.py "$GODOT_BIN" 2>&1 | tee "$log"
           result=${PIPESTATUS[0]}
+          set -e
           if [ "$result" -ne 0 ]; then
             detail=$(tail -n 60 "$log" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/ | /g' | cut -c1-10000)
             echo "::error title=Official Godot check failure::$detail"
