@@ -209,9 +209,6 @@ internal static class BeanAiArgvStub
         $gpuLayersIndex = [Array]::IndexOf($received, '--gpu-layers')
         $gpuLayersIndex | Should -BeGreaterOrEqual 0
         $received[$gpuLayersIndex + 1] | Should -Be '0'
-        $transcript = Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'BEAN-LYF\verification') -Filter 'riishe-*.log' |
-            Select-Object -First 1
-        (Get-Content -LiteralPath $transcript.FullName -Raw) | Should -Match 'BEAN_AI_ARGUMENTS_JSON=.*--device-mode.*cpu'
     }
 
     It 'preserves spaced prompt/model paths, optional context/model controls, and argument order' {

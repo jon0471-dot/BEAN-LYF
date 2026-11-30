@@ -193,7 +193,18 @@ jobs:
             Write-Host "::notice title=Pester evidence::version=$version; total=$($result.TotalCount); passed=$($result.PassedCount); failed=$($result.FailedCount); skipped=$($result.SkippedCount)"
             foreach ($testResult in @($result.Tests)) {
               Write-Host "PESTER_TEST name=$($testResult.Name) result=$($testResult.Result)"
-              if ($testResult.Result -eq 'Failed') { Write-Host "::error title=Pester test failed::$($testResult.Name)" }
+              if ($testResult.Result -eq 'Failed') {
+                $failureDetail = ''
+                if ($testResult.ErrorRecord) {
+                  $failureDetail = [string]$testResult.ErrorRecord.Exception.Message
+                  if ($testResult.ErrorRecord.ScriptStackTrace) {
+                    $failureDetail += ' | ' + [string]$testResult.ErrorRecord.ScriptStackTrace
+                  }
+                }
+                $failureDetail = $failureDetail -replace '[\r\n]+', ' | '
+                Write-Host "PESTER_FAILURE_DETAIL name=$($testResult.Name) detail=$failureDetail"
+                Write-Host "::error title=Pester test failed::$($testResult.Name): $failureDetail"
+              }
             }
             $pesterSummary = [ordered]@{
               pester_version = $version
