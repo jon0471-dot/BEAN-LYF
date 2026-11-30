@@ -88,6 +88,7 @@ func _run() -> void:
 	check(migrated.schema == 2 and migrated.id == legacy.id and migrated.components[0].id == legacy.components[0].id, "migration preserves entity and component UUIDs")
 	check(migrated.components[0].parent_id == "" and migrated.components[0].rotation == 0.0 and migrated.animations.is_empty(), "migration fills hierarchy and animation defaults")
 	check(Blueprint.validate(migrated).is_empty(), "migrated blueprint validates")
+	print("FORGE CHECK PHASE: blueprint validation complete")
 	var store = Store.new("user://forge_test")
 	var saved: Dictionary = store.save(model, 0)
 	check(saved.error.is_empty(), "save structured draft")
@@ -119,10 +120,13 @@ func _run() -> void:
 	check(Blueprint.validate(parsed.blueprint).is_empty(), "interpreted blueprint validates")
 	check(Interpreter.interpret("").blueprint.components.is_empty(), "empty description creates no invented parts")
 	check(Interpreter.interpret("red").unsupported.has("unused modifier: red"), "unused description modifiers are disclosed")
+	print("FORGE CHECK PHASE: stores and interpreter complete")
 	var ui = Forge.new()
 	ui.store = Store.new("user://forge_ui")
 	root.add_child(ui)
+	print("FORGE CHECK PHASE: UI attached; awaiting frame")
 	await process_frame
+	print("FORGE CHECK PHASE: UI frame resumed")
 	ui.set_text_scale(125)
 	check(ui.get_child(0).get_theme_font_size("font_size") == 28, "Forge controls honor the workspace text scale")
 	ui._add_part()
@@ -158,6 +162,7 @@ func _run() -> void:
 	ui.prompt.text = "red body and 3 eyes with impossible telepathy"
 	ui._ask_interpret(); ui._confirmed(); ui.confirm.hide()
 	check(ui.model.components.size() == 4 and ui.notice.text.contains("telepathy"), "UI exposes interpreter output and unsupported terms")
+	print("FORGE CHECK PHASE: basic Forge UI actions complete")
 	# Hierarchy and animation editing through the Forge UI.
 	ui._ask_new(); ui._confirmed(); ui.confirm.hide()
 	ui._add_part()
@@ -203,6 +208,7 @@ func _run() -> void:
 	check(ui.model.animations.size() == 1, "UI undo restores deleted animation")
 	ui._save()
 	check(ui.open_draft(ui.model.id) and ui.model.animations.size() == 1, "custom animation survives save and reload")
+	print("FORGE CHECK PHASE: animation editing complete")
 	ui.queue_free()
 	await process_frame
 	print("FORGE RESULT ", passed, " passed, ", failed, " failed")
