@@ -8,7 +8,7 @@ signal component_resized(index: int, new_width: float, new_height: float)
 signal component_rotated(index: int, new_rotation: float)
 signal drag_finished
 
-const Animation = preload("res://scripts/forge/animation.gd")
+const AnimationData = preload("res://scripts/forge/animation.gd")
 
 var blueprint: Dictionary = {}
 var animate := false
@@ -68,7 +68,7 @@ func _process(delta: float) -> void:
 func _effective_part(part: Dictionary) -> Dictionary:
 	var result: Dictionary = part.duplicate(true)
 	if playing and not animation.is_empty() and not reduced_motion:
-		var overrides: Dictionary = Animation.sample(animation, play_time)
+		var overrides: Dictionary = AnimationData.sample(animation, play_time)
 		if overrides.has(part.id):
 			for property in overrides[part.id]:
 				result[property] = overrides[part.id][property]

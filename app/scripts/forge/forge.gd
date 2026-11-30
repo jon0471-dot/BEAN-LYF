@@ -5,7 +5,7 @@ const Blueprint = preload("res://scripts/forge/blueprint.gd")
 const Store = preload("res://scripts/forge/blueprint_store.gd")
 const Interpreter = preload("res://scripts/forge/interpreter.gd")
 const Preview = preload("res://scripts/forge/preview.gd")
-const Animation = preload("res://scripts/forge/animation.gd")
+const AnimationData = preload("res://scripts/forge/animation.gd")
 const Repository = preload("res://scripts/data/repository.gd")
 ## Compatibility alias: the unified repository owns the creature store.
 ## Tests and legacy callers may still assign/read `store`; the setter
@@ -554,7 +554,7 @@ func _anim_selected(index: int) -> void:
 		_refresh_animation_controls()
 		return
 	var preset_name: String = name.to_lower()
-	var created: Dictionary = Animation.preset(preset_name, model)
+	var created: Dictionary = AnimationData.preset(preset_name, model)
 	if created.is_empty():
 		notice.text = "Preset '%s' needs a %s component." % [preset_name, "eye" if preset_name == "blink" else "body"]
 		anim_current_name = ""
@@ -592,7 +592,7 @@ func _anim_add_keyframe() -> void:
 	for anim in candidate.animations:
 		if anim.name == anim_current_name:
 			var frames: Array = anim.tracks[0].keyframes
-			frames.append(Animation.keyframe(time, value))
+			frames.append(AnimationData.keyframe(time, value))
 			frames.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a.time) < float(b.time))
 	var error: String = Blueprint.validate(candidate)
 	if not error.is_empty():

@@ -60,7 +60,7 @@ func rename_creature(id: String, new_name: String) -> Dictionary:
 ## Nothing is permanently discarded; restore is a manual folder move.
 func trash_creature(id: String) -> Dictionary:
 	if not Blueprint.valid_id(id): return {"error": "Invalid creature ID."}
-	var source := creatures.directory.path_join(id)
+	var source: String = creatures.directory.path_join(id)
 	if not DirAccess.dir_exists_absolute(ProjectSettings.globalize_path(source)):
 		return {"error": "Creature folder unavailable."}
 	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(Config.TRASH_DIR)) != OK:

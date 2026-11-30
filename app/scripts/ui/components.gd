@@ -29,7 +29,7 @@ static func button(text: String, accent: bool = false) -> Button:
 
 static func card() -> PanelContainer:
 	var node := PanelContainer.new()
-	node.add_theme_stylebox_override("panel", ThemeTokens.style_box(ThemeTokens.PANEL))
+	node.add_theme_stylebox_override("panel", ThemeTokens.style_box(ThemeTokens.PANEL, ThemeTokens.BORDER))
 	return node
 
 static func stack(spacing: int = 12) -> VBoxContainer:
