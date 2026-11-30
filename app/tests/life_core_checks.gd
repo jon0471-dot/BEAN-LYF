@@ -3,7 +3,7 @@ extends SceneTree
 ## runner's isolated user-data directory; no live user files are touched.
 const Blueprint = preload("res://scripts/forge/blueprint.gd")
 const LifeCore = preload("res://scripts/life/life_core.gd")
-const Engine = preload("res://scripts/life/simulation_engine.gd")
+const SimulationEngine = preload("res://scripts/life/simulation_engine.gd")
 const EnvironmentData = preload("res://scripts/world/environment.gd")
 const LifeStore = preload("res://scripts/data/life_store.gd")
 const Repository = preload("res://scripts/data/repository.gd")
@@ -57,7 +57,7 @@ func _run() -> void:
 	profile.simulation.needs = {"energy": 1.0, "hunger": 0.98, "rest": 1.0, "curiosity": 0.0, "comfort": 1.0, "social": 1.0}
 	var world := EnvironmentData.fresh("Need test habitat")
 	world.objects.append(EnvironmentData.world_object("food", world.width * 0.5, world.height * 0.5))
-	var engine := Engine.new()
+	var engine := SimulationEngine.new()
 	check(engine.bind(profile, world) == "", "engine binds valid profile and environment")
 	var initial_hunger := float(profile.simulation.needs.hunger)
 	var one_step: Dictionary = engine.step_once()
@@ -73,7 +73,7 @@ func _run() -> void:
 	var goal_profile: Dictionary = repository.get_life_profile(creature.id).profile
 	goal_profile.simulation.needs = {"energy": 1.0, "hunger": 0.0, "rest": 1.0, "curiosity": 0.0, "comfort": 1.0, "social": 1.0}
 	goal_profile.goals = [LifeCore.goal("goal-explore", "Explore the habitat", 1.0)]
-	var goal_engine := Engine.new()
+	var goal_engine := SimulationEngine.new()
 	check(goal_engine.bind(goal_profile, EnvironmentData.fresh("Goal habitat")) == "", "goal engine binds")
 	var decision: Dictionary = goal_engine.select_decision()
 	check(decision.error.is_empty() and decision.decision.goal_id == "goal-explore", "highest-priority active goal wins deterministic selection")
@@ -88,13 +88,13 @@ func _run() -> void:
 	var behaviour_profile: Dictionary = repository.get_life_profile(creature.id).profile
 	var behaviour_world := EnvironmentData.fresh("Behaviour habitat")
 	behaviour_profile.simulation.needs = {"energy": 0.0, "hunger": 0.0, "rest": 0.0, "curiosity": 0.0, "comfort": 1.0, "social": 1.0}
-	var rest_engine := Engine.new()
+	var rest_engine := SimulationEngine.new()
 	check(rest_engine.bind(behaviour_profile, behaviour_world) == "", "rest engine binds")
 	check(rest_engine.step_once().error.is_empty() and behaviour_profile.simulation.current_behaviour.action == "rest", "low energy selects rest")
 
 	var explore_profile: Dictionary = repository.get_life_profile(creature.id).profile
 	explore_profile.simulation.needs = {"energy": 1.0, "hunger": 0.0, "rest": 1.0, "curiosity": 1.0, "comfort": 1.0, "social": 1.0}
-	var explore_engine := Engine.new()
+	var explore_engine := SimulationEngine.new()
 	check(explore_engine.bind(explore_profile, EnvironmentData.fresh("Explore habitat")) == "", "explore engine binds")
 	var old_position: Dictionary = explore_profile.simulation.position.duplicate(true)
 	check(explore_engine.step_once().error.is_empty() and explore_profile.simulation.current_behaviour.action == "explore", "high curiosity selects explore")
@@ -104,7 +104,7 @@ func _run() -> void:
 	social_profile.simulation.needs = {"energy": 1.0, "hunger": 0.0, "rest": 1.0, "curiosity": 0.0, "comfort": 1.0, "social": 0.0}
 	var social_world := EnvironmentData.fresh("Social habitat")
 	social_world.placements.append(EnvironmentData.placement("00000000-0000-4000-8000-000000000099", social_world.width * 0.5, social_world.height * 0.5))
-	var social_engine := Engine.new()
+	var social_engine := SimulationEngine.new()
 	check(social_engine.bind(social_profile, social_world) == "", "social engine binds")
 	check(social_engine.step_once().error.is_empty() and social_profile.simulation.current_behaviour.action == "interact", "social need selects interaction when another entity is nearby")
 	check(bool(social_profile.simulation.social_applicable), "social need is applicable when another creature is present")
@@ -114,13 +114,13 @@ func _run() -> void:
 	var comfort_world := EnvironmentData.fresh("Shelter habitat")
 	comfort_world.objects.append(EnvironmentData.world_object("shelter", comfort_world.width * 0.5, comfort_world.height * 0.5))
 	comfort_world.conditions.temperature = 1.0
-	var comfort_engine := Engine.new()
+	var comfort_engine := SimulationEngine.new()
 	check(comfort_engine.bind(comfort_profile, comfort_world) == "", "comfort engine binds")
 	check(comfort_engine.step_once().error.is_empty() and comfort_profile.simulation.current_behaviour.action == "respond_environment", "environment mismatch selects responsive shelter behaviour")
 
 	# Fixed-step clock, pause/resume and configurable simulation speed.
 	var clock_profile: Dictionary = repository.get_life_profile(creature.id).profile
-	var clock_engine := Engine.new()
+	var clock_engine := SimulationEngine.new()
 	check(clock_engine.bind(clock_profile, EnvironmentData.fresh("Clock habitat")) == "", "clock engine binds")
 	check(clock_engine.start() == "", "simulation starts")
 	check(int(clock_engine.advance(0.5).ticks) == 0, "half a simulation second does not tick early")
@@ -140,8 +140,8 @@ func _run() -> void:
 	replay_a.simulation.needs = {"energy": 1.0, "hunger": 0.0, "rest": 1.0, "curiosity": 1.0, "comfort": 1.0, "social": 1.0}
 	var replay_b: Dictionary = replay_a.duplicate(true)
 	var replay_world := EnvironmentData.fresh("Replay habitat")
-	var replay_engine_a := Engine.new()
-	var replay_engine_b := Engine.new()
+	var replay_engine_a := SimulationEngine.new()
+	var replay_engine_b := SimulationEngine.new()
 	check(replay_engine_a.bind(replay_a, replay_world) == "" and replay_engine_b.bind(replay_b, replay_world) == "", "replay engines bind")
 	for _tick in range(32):
 		check(replay_engine_a.step_once().error.is_empty() and replay_engine_b.step_once().error.is_empty(), "paired deterministic replay steps")
@@ -182,7 +182,7 @@ func _run() -> void:
 	check(not LifeCore.validate_simulation({"schema": 1}, creature.id).is_empty(), "incomplete restored simulation state reports an error")
 	check(LifeCore.validate_goals([LifeCore.goal("x", "ok", 0.5), LifeCore.goal("x", "duplicate", 0.4)]) != "", "duplicate goal identities are rejected")
 	var configurable_profile: Dictionary = repository.get_life_profile(creature.id).profile
-	var configurable_engine := Engine.new()
+	var configurable_engine := SimulationEngine.new()
 	check(configurable_engine.bind(configurable_profile, EnvironmentData.fresh("Rules habitat")) == "", "configurable rule engine binds")
 	check(configurable_engine.configure_need_rule("hunger", 0.0, 0.5, 0.05, {}) == "", "need range and drift can be configured")
 	configurable_profile.simulation.needs.hunger = 0.3
