@@ -105,8 +105,9 @@ def main():
             [godot, '--version'],
             base + ['--editor', '--quit'],
             *[base + ['--check-only', '--script', script] for script in (
-                'res://scripts/life/simulation_engine.gd', 'res://scripts/forge/forge.gd',
-                'res://scripts/forge/creature_spec.gd', 'res://scripts/data/repository.gd',
+                'res://scripts/life/simulation_engine.gd', 'res://scripts/forge/preview.gd',
+                'res://scripts/forge/forge.gd', 'res://scripts/forge/creature_spec.gd',
+                'res://scripts/data/repository.gd',
                 'res://scripts/ui/components.gd', 'res://scripts/main.gd', 'res://scripts/orbit_art.gd',
                 'res://scripts/session_log.gd', 'res://scripts/settings_store.gd',
                 'res://tests/foundation_checks.gd', 'res://tests/restart_check.gd',
