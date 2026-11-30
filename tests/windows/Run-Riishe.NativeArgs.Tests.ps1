@@ -193,9 +193,11 @@ internal static class BeanAiArgvStub
     }
 
     It 'supports explicit CPU mode with zero GPU layers and verifies the runtime as CPU' {
-        & $script:launchScript -Executable $script:runtimePath -ModelDirectory $script:modelPath `
-            -Prompt 'CPU mode stays CPU' -ConversationId 'cpu-launch' -DeviceMode CPU -GpuLayers 0
+        $launchOutput = @(& $script:launchScript -Executable $script:runtimePath -ModelDirectory $script:modelPath `
+            -Prompt 'CPU mode stays CPU' -ConversationId 'cpu-launch' -DeviceMode CPU -GpuLayers 0 2>&1)
         $LASTEXITCODE | Should -Be 0
+        $capturedOutput = [string]::Join([Environment]::NewLine, @($launchOutput | ForEach-Object { $_.ToString() }))
+        $capturedOutput | Should -Match 'STUB_RUNTIME_MODE=CPU'
         $received = [string[]]@(
             Get-Content -LiteralPath $script:recordPath | ForEach-Object {
                 [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($_))
@@ -209,7 +211,7 @@ internal static class BeanAiArgvStub
         $received[$gpuLayersIndex + 1] | Should -Be '0'
         $transcript = Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'BEAN-LYF\verification') -Filter 'riishe-*.log' |
             Select-Object -First 1
-        (Get-Content -LiteralPath $transcript.FullName -Raw) | Should -Match 'STUB_RUNTIME_MODE=CPU'
+        (Get-Content -LiteralPath $transcript.FullName -Raw) | Should -Match 'BEAN_AI_ARGUMENTS_JSON=.*--device-mode.*cpu'
     }
 
     It 'preserves spaced prompt/model paths, optional context/model controls, and argument order' {
