@@ -42,6 +42,9 @@ func _run() -> void:
 	check(profile.identity.id == creature.id and profile.identity.name == creature.name, "life identity follows stable blueprint identity")
 	check(profile.simulation.creature_id == creature.id, "simulation state pins the stable creature ID")
 	check(LifeCore.validate_simulation(profile.simulation, creature.id).is_empty(), "fresh simulation state validates")
+	var signed_rng_profile: Dictionary = profile.simulation.duplicate(true)
+	signed_rng_profile.rng_state = -1
+	check(LifeCore.validate_simulation(signed_rng_profile, creature.id).is_empty(), "signed deterministic RNG state validates")
 	var legacy_blueprint := Blueprint.fresh()
 	legacy_blueprint.schema = Blueprint.LEGACY_VERSION
 	legacy_blueprint.components.append(Blueprint.component("body"))

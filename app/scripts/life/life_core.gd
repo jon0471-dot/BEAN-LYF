@@ -211,8 +211,8 @@ static func validate_simulation(value: Dictionary, identity_id: String = "") -> 
 		return "Unsupported simulation state schema."
 	if not Blueprint.valid_id(value.creature_id) or (not identity_id.is_empty() and value.creature_id != identity_id):
 		return "Simulation identity mismatch."
-	if typeof(value.tick) != TYPE_INT or value.tick < 0 or typeof(value.seed) != TYPE_INT or value.seed <= 0 or typeof(value.rng_state) != TYPE_INT or value.rng_state < 0:
-		return "Simulation tick or random seed is invalid."
+	if typeof(value.tick) != TYPE_INT or value.tick < 0 or typeof(value.seed) != TYPE_INT or value.seed <= 0 or typeof(value.rng_state) != TYPE_INT:
+		return "Simulation tick, random seed, or random state is invalid."
 	if typeof(value.running) != TYPE_BOOL or typeof(value.initialized) != TYPE_BOOL or typeof(value.social_applicable) != TYPE_BOOL:
 		return "Simulation flags are invalid."
 	if not [0.25, 0.5, 1.0, 2.0, 4.0].has(float(value.speed)):
