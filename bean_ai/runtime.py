@@ -4,9 +4,10 @@ from __future__ import annotations
 import asyncio
 import os
 import shutil
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import AsyncIterator, Protocol
+from typing import Protocol
 
 from .models import ModelError, ModelRegistry, RegisteredModel
 from .resources import ResourceManager, ResourceRequest
@@ -31,12 +32,42 @@ class InferenceRequest:
     max_tokens: int = 256
     temperature: float = 0.7
     version: str | None = None
+    messages: tuple[dict[str, str], ...] = ()
+    stop: tuple[str, ...] = ()
+    seed: int | None = None
+    top_p: float = 0.95
 
     def validate(self) -> None:
-        if not self.model_id or not isinstance(self.prompt, str) or not self.prompt.strip():
-            raise ValueError("model_id and a non-empty text prompt are required")
+        if not isinstance(self.model_id, str) or not self.model_id:
+            raise ValueError("model_id is required")
+        if not isinstance(self.prompt, str):
+            raise ValueError("prompt must be a string")
         if len(self.prompt.encode("utf-8")) > 1_048_576:
             raise ValueError("prompt exceeds the 1 MiB limit")
+        if not self.prompt.strip() and not self.messages:
+            raise ValueError("a non-empty prompt or chat messages are required")
+        if not isinstance(self.messages, tuple) or len(self.messages) > 256:
+            raise ValueError("messages must be a tuple containing at most 256 chat messages")
+        total_bytes = len(self.prompt.encode("utf-8"))
+        roles = {"system", "user", "assistant"}
+        for message in self.messages:
+            if (not isinstance(message, dict) or set(message) != {"role", "content"}
+                    or not isinstance(message.get("role"), str) or message["role"] not in roles
+                    or not isinstance(message.get("content"), str)):
+                raise ValueError("chat messages must contain only a supported role and string content")
+            total_bytes += len(message["content"].encode("utf-8"))
+        if self.messages and not any(message["role"] == "user" for message in self.messages):
+            raise ValueError("chat messages must contain at least one user turn")
+        if total_bytes > 1_048_576:
+            raise ValueError("prompt and chat history exceed the 1 MiB limit")
+        if not isinstance(self.stop, tuple) or len(self.stop) > 16 or any(
+            not isinstance(item, str) or not item or len(item) > 256 for item in self.stop
+        ):
+            raise ValueError("stop must be a tuple of at most 16 non-empty strings")
+        if self.seed is not None and (type(self.seed) is not int or self.seed < 0):
+            raise ValueError("seed must be a non-negative integer")
+        if isinstance(self.top_p, bool) or not isinstance(self.top_p, (int, float)) or not 0 < self.top_p <= 1:
+            raise ValueError("top_p must be in (0, 1]")
         if type(self.max_tokens) is not int or not 1 <= self.max_tokens <= 32768:
             raise ValueError("max_tokens must be an integer from 1 to 32768")
         if isinstance(self.temperature, bool) or not isinstance(self.temperature, (float, int)) or not 0 <= self.temperature <= 2:
@@ -244,9 +275,12 @@ class InferenceRuntime:
         if request.model_id != route.model.manifest.model_id:
             raise InferenceError("Request selected a different model than its specialist route.")
         import json
-        request_bytes = json.dumps({"model_id": request.model_id, "prompt": request.prompt,
-                                    "max_tokens": request.max_tokens, "temperature": request.temperature},
-                                   ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        request_bytes = json.dumps({
+            "model_id": request.model_id, "prompt": request.prompt,
+            "messages": request.messages, "max_tokens": request.max_tokens,
+            "temperature": request.temperature, "top_p": request.top_p,
+            "stop": request.stop, "seed": request.seed,
+        }, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
         output = bytearray()
         completed = False
         async for event in self.stream(request, cancel, queue_timeout):

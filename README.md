@@ -41,6 +41,7 @@ The CSV must contain a `frame_ms` column with one positive finite frame duration
 - [Architecture and contracts](SYSTEM_ARCHITECTURE.md)
 - [Stack and licensing evaluation](TECH_STACK_AND_LICENSES.md)
 - [Windows verification and benchmark protocol](docs/WINDOWS_VERIFICATION.md)
+- [M5.1 RIISHE local chat and llama.cpp adapter](docs/M5_1_RIISHE_LLAMA_CPP.md)
 - [Testing and gate status](TESTING_STRATEGY.md)
 - [Roadmap](MILESTONE_ROADMAP.md)
 - [Development-agent rules](AI_DEVELOPMENT_GUIDE.md)
