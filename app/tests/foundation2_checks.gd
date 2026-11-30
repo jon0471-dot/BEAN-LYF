@@ -8,7 +8,7 @@ const Migrations = preload("res://scripts/data/migrations.gd")
 const Renderer = preload("res://scripts/render/renderer.gd")
 const Blueprint = preload("res://scripts/forge/blueprint.gd")
 const LifeCore = preload("res://scripts/life/life_core.gd")
-const Environment = preload("res://scripts/world/environment.gd")
+const EnvironmentData = preload("res://scripts/world/environment.gd")
 var passed := 0
 var failed := 0
 func check(ok: bool, message: String) -> void:
@@ -70,7 +70,7 @@ func _run() -> void:
 	var reloaded_life: Dictionary = repo.get_life_profile(creature.id)
 	check(reloaded_life.profile.instincts.curiosity == 0.9 and reloaded_life.profile.goals.size() == 1, "life profile round trip preserves edits")
 	var env_result: Dictionary = repo.create_environment("F2 Meadow")
-	check(env_result.error.is_empty() and Environment.validate(env_result.environment).is_empty(), "repository creates valid environment")
+	check(env_result.error.is_empty() and EnvironmentData.validate(env_result.environment).is_empty(), "repository creates valid environment")
 	check(repo.list_environments().size() == 1, "repository lists environments")
 	var asset_path := "user://f2_asset_source.txt"
 	var asset_out := FileAccess.open(asset_path, FileAccess.WRITE)
