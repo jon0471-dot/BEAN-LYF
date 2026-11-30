@@ -22,6 +22,12 @@ var page_status: Label
 var runtime_status: Label
 var history_status: Label
 var consent_toggle: CheckButton
+var remote_session_toggle: CheckButton
+var selected_provider_id := "local"
+var remote_session_active := false
+var provider_indicator: Label
+var privacy_note: Label
+var confirm_remote: ConfirmationDialog
 var thread_list: ItemList
 var message_scroll: ScrollContainer
 var message_stack: VBoxContainer
@@ -86,6 +92,21 @@ func _build() -> void:
 	consent_toggle.button_pressed = false
 	consent_toggle.toggled.connect(_on_consent_toggled)
 	side.add_child(consent_toggle)
+	remote_session_toggle = CheckButton.new()
+	remote_session_toggle.text = "Activate remote session"
+	remote_session_toggle.button_pressed = false
+	remote_session_toggle.toggled.connect(_on_remote_session_toggled)
+	side.add_child(remote_session_toggle)
+	privacy_note = UI.status_line("Remote processing is off. Local chat remains the default.")
+	side.add_child(privacy_note)
+	confirm_remote = UI.confirm_dialog(
+		"Send this active conversation to OVHcloud?",
+		"Remote RIISHE sends your current message (up to 64 KiB), the default RIISHE system prompt, and up to 32 recent user/assistant messages from this active conversation (maximum 64 KiB) to OVHcloud's hosted Qwen3.5-9B. These leave your device and are subject to OVHcloud's current terms and retention policies. No other conversations, local memory database, files, credentials, tools, or permissions are sent. This does not imply zero retention or free usage. Remote activation lasts only for this app session; uncheck it to stop future remote requests. An already submitted request may still be processed or billed; use Stop to request best-effort cancellation.",
+		"Activate remote session"
+	)
+	confirm_remote.confirmed.connect(_confirm_remote_session)
+	confirm_remote.canceled.connect(_cancel_remote_session)
+	side.add_child(confirm_remote)
 	side.add_child(UI.label(
 		"When enabled, RIISHE may read and save this conversation in the local SQLite store. Turning it off stops future reads and saves; it does not delete existing history.",
 		12, Tokens.MUTED
@@ -110,6 +131,8 @@ func _build() -> void:
 	header.add_child(header_copy)
 	header_copy.add_child(UI.label("BEAN LYF  /  PRIMARY CONVERSATIONAL SPECIALIST", 10, Tokens.ION_CYAN))
 	header_copy.add_child(UI.label("Talk with RIISHE", 24, Tokens.MIST_WHITE))
+	provider_indicator = UI.status_line("Provider: Local — Local inference (default)")
+	header_copy.add_child(provider_indicator)
 	status_refresh = UI.button("Refresh status")
 	status_refresh.pressed.connect(_refresh_status)
 	header.add_child(status_refresh)
@@ -158,9 +181,9 @@ func _build() -> void:
 	composer_box.add_child(composer)
 	var composer_actions := HBoxContainer.new()
 	composer_box.add_child(composer_actions)
-	var privacy_note := UI.status_line("No tool execution. No cloud fallback. Local model only.")
-	privacy_note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	composer_actions.add_child(privacy_note)
+	var composer_privacy := UI.status_line("No tool execution. No cloud fallback.")
+	composer_privacy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	composer_actions.add_child(composer_privacy)
 	stop_button = UI.button("Stop generation")
 	stop_button.disabled = true
 	stop_button.pressed.connect(_on_stop_pressed)
@@ -181,6 +204,41 @@ func _start_new_conversation() -> void:
 	_update_delete_button()
 	_update_thread_list()
 	composer.grab_focus()
+
+
+func _on_remote_session_toggled(enabled: bool) -> void:
+	if selected_provider_id != "ovhcloud":
+		remote_session_toggle.set_block_signals(true)
+		remote_session_toggle.button_pressed = false
+		remote_session_toggle.set_block_signals(false)
+		remote_session_active = false
+		return
+	if enabled and not remote_session_active:
+		remote_session_toggle.set_block_signals(true)
+		remote_session_toggle.button_pressed = false
+		remote_session_toggle.set_block_signals(false)
+		confirm_remote.popup_centered()
+	elif not enabled:
+		remote_session_active = false
+		privacy_note.text = "Remote session is off. No future prompts will be sent to OVHcloud."
+		_update_send_state()
+
+
+func _confirm_remote_session() -> void:
+	remote_session_active = true
+	remote_session_toggle.set_block_signals(true)
+	remote_session_toggle.button_pressed = true
+	remote_session_toggle.set_block_signals(false)
+	privacy_note.text = "Remote session active: prompts and recent messages from this active thread are sent to OVHcloud."
+	_update_send_state()
+
+
+func _cancel_remote_session() -> void:
+	remote_session_active = false
+	remote_session_toggle.set_block_signals(true)
+	remote_session_toggle.button_pressed = false
+	remote_session_toggle.set_block_signals(false)
+	privacy_note.text = "Remote processing remains off."
 
 
 func _on_consent_toggled(enabled: bool) -> void:
@@ -237,14 +295,35 @@ func _refresh_status() -> void:
 		return
 	connected = true
 	model_available = bool(result.get("available", false))
+	var previous_provider_id := selected_provider_id
+	var previous_remote_session := remote_session_active
+	selected_provider_id = str(result.get("provider_id", "local"))
+	remote_session_active = previous_remote_session and selected_provider_id == previous_provider_id and model_available
+	remote_session_toggle.set_block_signals(true)
+	remote_session_toggle.button_pressed = remote_session_active
+	remote_session_toggle.set_block_signals(false)
+	remote_session_toggle.visible = selected_provider_id == "ovhcloud"
+	remote_session_toggle.disabled = selected_provider_id != "ovhcloud" or not model_available
+	if selected_provider_id == "ovhcloud":
+		provider_indicator.text = "Provider: %s" % str(result.get("provider_label", "Remote — OVHcloud Qwen3.5-9B"))
+		privacy_note.text = "Remote session active: prompts and recent messages from this active thread are sent to OVHcloud." if remote_session_active else "Remote processing is off. No request is sent until you activate and consent."
+	else:
+		provider_indicator.text = "Provider: Local — Local inference (default)"
+		privacy_note.text = "Remote processing is off. Local chat only; no cloud fallback."
 	var route_status := str(result.get("route_status", "unavailable"))
 	if not model_available:
-		page_status.text = "RIISHE unavailable. " + str(result.get("reason", "Check local model and runtime setup."))
+		page_status.text = "RIISHE unavailable. " + str(result.get("reason", "Check the selected provider configuration."))
+	elif selected_provider_id == "ovhcloud" and result.get("operational", false):
+		page_status.text = "Hosted OVHcloud Qwen3.5-9B has completed a successful request. This is not local-model acceptance."
+	elif selected_provider_id == "ovhcloud":
+		page_status.text = "OVHcloud credentials are configured. Endpoint availability is checked only after remote consent and generation."
 	elif result.get("operational", false):
-		page_status.text = "RIISHE local route: operational (a successful inference proof exists)."
+		page_status.text = "RIISHE local route: operational (a successful local inference proof exists)."
 	else:
-		page_status.text = "RIISHE is configured but not yet verified by successful inference."
+		page_status.text = "RIISHE local route is configured but not yet verified by successful inference."
 	var model_line := "Locked RIISHE model is not installed."
+	if selected_provider_id == "ovhcloud":
+		model_line = "Hosted model: OVHcloud Qwen3.5-9B (separate from the locked local GGUF)."
 	match str(result.get("model_install_state", "missing")):
 		"invalid":
 			model_line = "RIISHE model verification failed; review the local setup diagnostics."
@@ -252,7 +331,7 @@ func _refresh_status() -> void:
 			model_line = "Multiple RIISHE models are registered; setup is ambiguous."
 		"verified":
 			model_line = "Model matched its manifest at service startup; it is rechecked before inference." if result.get("model_verified", false) else "Model verification failed."
-	var runtime_line := "Local inference runtime is not configured."
+	var runtime_line := "Local inference runtime is not configured." if selected_provider_id == "local" else "Remote generation uses HTTPS; no local model runtime is used for this provider."
 	if result.get("runtime_configured", false) and not result.get("runtime_binary_present", false):
 		runtime_line = "Runtime is configured, but its local executable was not found."
 	elif result.get("runtime_configured", false) and not result.get("runtime_identity_verified", false):
@@ -359,17 +438,38 @@ func _on_send_pressed() -> void:
 		page_status.text = "Write a message before sending."
 		return
 	if not connected or not model_available:
-		page_status.text = "RIISHE cannot generate right now. Connect and verify a local model/runtime; no fallback response is available."
+		page_status.text = "RIISHE cannot generate right now. Check the selected provider configuration; no fallback response is available."
 		return
+	if selected_provider_id == "ovhcloud" and not remote_session_active:
+		page_status.text = "Activate the remote session and review its privacy disclosure before sending."
+		return
+	var remote_context: Array[Dictionary] = []
+	if selected_provider_id == "ovhcloud":
+		var first := maxi(0, current_messages.size() - 32)
+		var context_bytes := 0
+		for index in range(current_messages.size() - 1, first - 1, -1):
+			var item: Dictionary = current_messages[index]
+			var item_content = item.get("content", "")
+			if item.get("role", "") not in ["user", "assistant"] or typeof(item_content) != TYPE_STRING:
+				continue
+			var item_bytes := item_content.to_utf8_buffer().size()
+			if context_bytes + item_bytes > 65536:
+				break
+			remote_context.append({"role": item.role, "content": item.content})
+			context_bytes += item_bytes
+		remote_context.reverse()
 	composer.clear()
 	current_messages.append({"role": "user", "content": prompt})
 	_append_message("user", prompt)
 	assistant_output = null
 	_upsert_current_thread()
 	generation_active = true
-	page_status.text = "RIISHE is generating locally…"
+	page_status.text = "RIISHE is generating remotely via OVHcloud…" if selected_provider_id == "ovhcloud" else "RIISHE is generating locally…"
 	_update_send_state()
-	var started: Dictionary = await client.start_chat(current_id, prompt, consent)
+	var started: Dictionary = await client.start_chat(
+		current_id, prompt, consent, selected_provider_id == "ovhcloud" and remote_session_active,
+		remote_context,
+	)
 	if started.get("status", "") != "accepted":
 		generation_active = false
 		page_status.text = str(started.get("error", "The local request could not start."))
@@ -399,7 +499,7 @@ func _poll_until_finished(request_id: String) -> void:
 				else:
 					page_status.text = "Response complete. This turn was not saved."
 			elif event.get("kind", "") == "started":
-				page_status.text = "RIISHE is streaming a response from the local model…"
+				page_status.text = "RIISHE is streaming from OVHcloud Qwen3.5-9B…" if selected_provider_id == "ovhcloud" else "RIISHE is streaming a response from the local model…"
 		if result.get("status", "") != "running" and result.get("has_more", false):
 			await get_tree().create_timer(0.05).timeout
 			continue
@@ -408,7 +508,7 @@ func _poll_until_finished(request_id: String) -> void:
 			if result.get("status", "") == "cancelled":
 				page_status.text = "Generation stopped. Any partial text remains visible; this turn was not saved."
 			elif result.get("status", "") == "failed":
-				page_status.text = str(result.get("error", "Local generation failed."))
+				page_status.text = str(result.get("error", "Selected provider generation failed."))
 			elif result.get("status", "") == "completed":
 				_upsert_current_thread()
 				if consent:
@@ -450,7 +550,7 @@ func _append_message(role: String, content: String) -> Label:
 	))
 	var body := UI.stack(5)
 	bubble.add_child(body)
-	body.add_child(UI.label("RIISHE  /  LOCAL MODEL" if assistant else "YOU", 10,
+	body.add_child(UI.label(("RIISHE  /  OVHCLOUD QWEN3.5-9B" if selected_provider_id == "ovhcloud" else "RIISHE  /  LOCAL MODEL") if assistant else "YOU", 10,
 		Tokens.ION_CYAN if assistant else Tokens.PLASMA_VIOLET))
 	var message := UI.label(content, 14, Tokens.MIST_WHITE)
 	message.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -472,7 +572,7 @@ func _render_messages() -> void:
 	if current_messages.is_empty():
 		message_stack.add_child(UI.empty_state(
 			"A thoughtful conversation starts here.",
-			"Ask RIISHE a question or share an idea. Responses come only from the configured local model; no answer is invented when the runtime is unavailable."
+			"Ask RIISHE a question or share an idea. Responses come only from the explicitly selected provider; unavailable providers never receive a silent fallback."
 		))
 		return
 	for message in current_messages:
@@ -536,7 +636,7 @@ func _on_stop_pressed() -> void:
 	if not generation_active or active_request_id.is_empty():
 		return
 	stop_button.disabled = true
-	page_status.text = "Sending cancellation to the local runtime…"
+	page_status.text = "Sending cancellation to the selected provider…"
 	var result: Dictionary = await client.cancel_chat(active_request_id)
 	if result.get("status", "") == "error":
 		page_status.text = str(result.error)
@@ -556,7 +656,8 @@ func _finish_scroll() -> void:
 func _update_send_state() -> void:
 	if not is_instance_valid(send_button):
 		return
-	send_button.disabled = generation_active or not model_available or not connected
+	var remote_not_consented := selected_provider_id == "ovhcloud" and not remote_session_active
+	send_button.disabled = generation_active or not model_available or not connected or remote_not_consented
 	stop_button.disabled = not generation_active
 	composer.editable = not generation_active
 	_update_delete_button()
