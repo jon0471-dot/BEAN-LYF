@@ -161,9 +161,10 @@ internal static class BeanAiArgvStub
     It 'runs the committed launch script and passes basic chat argv exactly' {
         $prompt = 'Hello RIISHE.'
         $conversation = 'basic-launch'
-        & $script:launchScript -Executable $script:runtimePath -ModelDirectory $script:modelPath `
-            -Prompt $prompt -ConversationId $conversation -GpuLayers 24
+        $launchOutput = @(& $script:launchScript -Executable $script:runtimePath -ModelDirectory $script:modelPath `
+            -Prompt $prompt -ConversationId $conversation -GpuLayers 24 2>&1)
         $LASTEXITCODE | Should -Be 0
+        $capturedOutput = [string]::Join([Environment]::NewLine, @($launchOutput | ForEach-Object { $_.ToString() }))
 
         $dataPath = Join-Path $env:LOCALAPPDATA 'BEAN-LYF\ai'
         $verification = Join-Path $env:LOCALAPPDATA 'BEAN-LYF\verification'
@@ -186,8 +187,8 @@ internal static class BeanAiArgvStub
         $loggedJson = [regex]::Match($transcriptText, 'BEAN_AI_ARGUMENTS_JSON=(\[[^\r\n]+\])').Groups[1].Value
         (ConvertTo-Json -InputObject ([string[]]($loggedJson | ConvertFrom-Json)) -Compress) |
             Should -Be (ConvertTo-Json -InputObject $expected -Compress)
-        $transcriptText | Should -Match 'RIISHE_STUB_STDOUT_MARKER'
-        $transcriptText | Should -Match 'RIISHE_STUB_STDERR_MARKER'
+        $capturedOutput | Should -Match 'RIISHE_STUB_STDOUT_MARKER'
+        $capturedOutput | Should -Match 'RIISHE_STUB_STDERR_MARKER'
         $transcriptText | Should -Match 'BEAN_AI_NATIVE_EXIT_CODE=0'
     }
 
@@ -236,11 +237,14 @@ internal static class BeanAiArgvStub
     It 'forwards the short timeout to the native CLI and propagates its timeout exit code' {
         $env:BEAN_AI_STUB_MODE = 'timeout'
         $caught = $null
+        $timeoutOutput = [System.Collections.Generic.List[string]]::new()
         try {
             & $script:launchScript -Executable $script:runtimePath -ModelDirectory $script:modelPath `
-                -Prompt 'timeout regression' -ConversationId 'timeout-stub' -GpuLayers 24 -TimeoutSeconds 0.1
+                -Prompt 'timeout regression' -ConversationId 'timeout-stub' -GpuLayers 24 -TimeoutSeconds 0.1 2>&1 |
+                ForEach-Object { $timeoutOutput.Add($_.ToString()) }
         } catch { $caught = $_.Exception.Message }
         $caught | Should -Match 'native exit code 124'
+        $timeoutOutputText = [string]::Join([Environment]::NewLine, $timeoutOutput)
         $global:LASTEXITCODE | Should -Be 124
         $received = [string[]]@(
             Get-Content -LiteralPath $script:recordPath | ForEach-Object {
@@ -253,7 +257,9 @@ internal static class BeanAiArgvStub
         $transcript = Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA 'BEAN-LYF\verification') -Filter 'riishe-*.log' |
             Select-Object -First 1
         $transcriptText = Get-Content -LiteralPath $transcript.FullName -Raw
-        $transcriptText | Should -Match 'RIISHE_STUB_SIMULATED_CLI_TIMEOUT'
+        $timeoutOutputText | Should -Match 'RIISHE_STUB_STDOUT_MARKER'
+        $timeoutOutputText | Should -Match 'RIISHE_STUB_STDERR_MARKER'
+        $timeoutOutputText | Should -Match 'RIISHE_STUB_SIMULATED_CLI_TIMEOUT'
         $transcriptText | Should -Match 'BEAN_AI_NATIVE_EXIT_CODE=124'
     }
 

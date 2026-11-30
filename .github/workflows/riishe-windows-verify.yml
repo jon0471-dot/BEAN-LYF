@@ -186,6 +186,22 @@ jobs:
             Write-Host "PESTER_VERSION=$version"
             if ($version -ne '5.6.1') { throw "Expected Pester 5.6.1, found $version" }
             $result = Invoke-Pester -Path '.\tests\windows\Run-Riishe.NativeArgs.Tests.ps1' -Output Detailed -PassThru -CI
+            if ($result.FailedCount -ne 0) {
+              $failures = @($result.Tests | Where-Object { $_.Result -eq 'Failed' } | ForEach-Object {
+                [pscustomobject]@{
+                  name = $_.Name
+                  path = $_.Path
+                  result = $_.Result
+                  error_message = $_.ErrorRecord.Exception.Message
+                  stack_trace = $_.StackTrace
+                }
+              })
+              $failures | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $env:RIISHE_EVIDENCE 'pester-failures.json') -Encoding UTF8
+              foreach ($failure in $failures) {
+                Write-Host "PESTER_FAILURE_DETAILS=$($failure | ConvertTo-Json -Compress -Depth 6)"
+                Write-Host "::error title=Pester test failed::$($failure.name): $($failure.error_message)"
+              }
+            }
             $result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $env:RIISHE_EVIDENCE 'pester-result.json') -Encoding UTF8
             Write-Host "PESTER_TOTAL=$($result.TotalCount) PESTER_PASSED=$($result.PassedCount) PESTER_FAILED=$($result.FailedCount) PESTER_SKIPPED=$($result.SkippedCount)"
             if ($result.FailedCount -ne 0 -or $result.TotalCount -lt 5) { throw 'Required Pester launch/lifecycle tests failed or did not run.' }
