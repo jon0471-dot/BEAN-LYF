@@ -192,6 +192,26 @@ internal static class BeanAiArgvStub
         $transcriptText | Should -Match 'BEAN_AI_NATIVE_EXIT_CODE=0'
     }
 
+    It 'supports explicit CPU mode with zero GPU layers and verifies the runtime as CPU' {
+        & $script:launchScript -Executable $script:runtimePath -ModelDirectory $script:modelPath `
+            -Prompt 'CPU mode stays CPU' -ConversationId 'cpu-launch' -DeviceMode CPU -GpuLayers 0
+        $LASTEXITCODE | Should -Be 0
+        $received = [string[]]@(
+            Get-Content -LiteralPath $script:recordPath | ForEach-Object {
+                [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($_))
+            }
+        )
+        $deviceModeIndex = [Array]::IndexOf($received, '--device-mode')
+        $deviceModeIndex | Should -BeGreaterOrEqual 0
+        $received[$deviceModeIndex + 1] | Should -Be 'cpu'
+        $gpuLayersIndex = [Array]::IndexOf($received, '--gpu-layers')
+        $gpuLayersIndex | Should -BeGreaterOrEqual 0
+        $received[$gpuLayersIndex + 1] | Should -Be '0'
+        $transcript = Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'BEAN-LYF\verification') -Filter 'riishe-*.log' |
+            Select-Object -First 1
+        (Get-Content -LiteralPath $transcript.FullName -Raw) | Should -Match 'STUB_RUNTIME_MODE=CPU'
+    }
+
     It 'preserves spaced prompt/model paths, optional context/model controls, and argument order' {
         $prompt = 'Question with spaces: keep every word in one argv entry.'
         $conversation = 'combined-options'
@@ -291,5 +311,20 @@ internal static class BeanAiArgvStub
         $e2e | Should -Match '& \$beanAi\.Source @timeoutArgs'
         $stopPath = Join-Path $PSScriptRoot '..\..\tools\windows\riishe\Stop-Riishe.ps1'
         (Get-Content -LiteralPath $stopPath -Raw) | Should -Match 'CommandLine\.IndexOf\(\$resolvedModel'
+    }
+
+    It 'pins Windows runtime source identity and refuses a changed built executable' {
+        $runtimeRoot = Join-Path $PSScriptRoot '..\..\tools\windows\riishe'
+        $build = Get-Content -LiteralPath (Join-Path $runtimeRoot 'Build-Runtime.ps1') -Raw
+        $verify = Get-Content -LiteralPath (Join-Path $runtimeRoot 'Verify-Runtime.ps1') -Raw
+        $build | Should -Match '9fcc40d3d4c42d8187e567243f840899985929e0'
+        $build | Should -Match '240b2ec6828ead36be45c2b168aa486e41e97880'
+        $build | Should -Match 'src\\models\\qwen35\.cpp'
+        $build | Should -Match 'LLAMA_BUILD_SERVER=ON'
+        $build | Should -Match 'Get-FileHash -LiteralPath \$exe -Algorithm SHA256'
+        $build | Should -Match 'executable_sha256 = \$executableSha256'
+        $verify | Should -Match 'Get-FileHash -LiteralPath \$exePath -Algorithm SHA256'
+        $verify | Should -Match 'differs from the successful pinned build record'
+        $verify | Should -Match 'matched_build_record = \[bool\]\$matchingBuildRecord'
     }
 }

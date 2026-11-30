@@ -75,7 +75,7 @@ bean-ai chat `
   --data-dir "$env:LOCALAPPDATA\BEAN-LYF\ai" `
   --model-dir "D:\BEAN-LYF-Models" `
   --llama-server "D:\tools\llama.cpp\build\bin\Release\llama-server.exe" `
-  --device-mode cpu --context-size 8192 --gpu-layers 0 `
+  --device-mode cpu --context-size 4096 --gpu-layers 0 `
   --conversation-id "riishe-demo" `
   --prompt "Hello, RIISHE."
 ```
@@ -107,7 +107,7 @@ $RamBytes = [long](Read-Host 'Measured minimum system RAM required for this exac
   -MinimumRamBytes $RamBytes -MinimumVramBytes 0 -AcceptThirdPartyLicense
 ```
 
-Select a measured context size and run `bean-ai chat --device-mode cpu --gpu-layers 0`; the backend refuses admission if current measured available RAM is below the manifest requirement. CPU mode may be slow and is not evidence that a particular machine can run the 9B model. The CUDA E2E script below deliberately remains CUDA-specific and requires actual layer-offload evidence.
+The `bean-ai infer`, `bean-ai chat`, `bean-ai serve`, and Python adapter defaults use a conservative 4096-token context; no advertised maximum context is allocated by default. You may choose a different context explicitly only after assessing memory for that target/model. Run `bean-ai chat --device-mode cpu --gpu-layers 0`; the backend refuses admission if current measured available RAM is below the manifest requirement. CPU mode may be slow and is not evidence that a particular machine can run the 9B model. The CUDA E2E script below deliberately remains CUDA-specific and requires actual layer-offload evidence.
 
 To connect the existing Godot page to genuine local inference, first install/validate the model and runtime as above. Start the independent service with the exact same model/runtime arguments and the connection file path displayed by the RIISHE page:
 
@@ -125,7 +125,7 @@ Keep that service process running while using RIISHE Chat; the RPC server and in
 
 ### M5.1-D.1 launch and evidence capture
 
-`Run-Riishe.ps1` resolves the installed `bean-ai` native executable, builds one explicit argument array, invokes it with PowerShell array splatting, and leaves native stdout/stderr attached to the terminal/transcript. The transcript records `BEAN_AI_ARGUMENTS_JSON` (each argv item separately) and `BEAN_AI_NATIVE_EXIT_CODE`; nonzero CLI status remains in `$global:LASTEXITCODE` and raises a diagnostic rather than being hidden. Do not replace the argument array with a shell command string.
+`Run-Riishe.ps1` resolves the installed `bean-ai` native executable, builds one explicit argument array, invokes it with PowerShell array splatting, and leaves native stdout/stderr attached to the terminal/transcript. Its default is explicit CUDA mode to preserve existing behavior; use `-DeviceMode CPU -GpuLayers 0` for a CPU build, or `-DeviceMode CUDA -GpuLayers <positive-measured-count>` for CUDA. The selected mode is also passed to `Verify-Runtime.ps1`; invalid layer/mode combinations fail before launch, without silent fallback. The transcript records `BEAN_AI_ARGUMENTS_JSON` (each argv item separately) and `BEAN_AI_NATIVE_EXIT_CODE`; nonzero CLI status remains in `$global:LASTEXITCODE` and raises a diagnostic rather than being hidden. Do not replace the argument array with a shell command string.
 
 From the repository root, capture the exact PowerShell version and launch one real turn (replace paths and GPU layer count only after reviewing preflight/model measurements):
 

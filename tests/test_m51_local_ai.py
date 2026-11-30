@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import signal
 import struct
 import tempfile
@@ -86,6 +87,28 @@ class GGUFIdentityTests(unittest.TestCase):
                 read_gguf_identity(path)
 
 
+class RuntimeDefaultsTests(unittest.TestCase):
+    def test_cli_and_adapter_defaults_use_conservative_4096_context(self) -> None:
+        from bean_ai.__main__ import _parser
+
+        parser = _parser()
+        chat = parser.parse_args([
+            "chat", "--data-dir", "data", "--model-dir", "models", "--llama-server", "llama-server",
+            "--conversation-id", "default-context", "--prompt", "hello",
+        ])
+        serve = parser.parse_args([
+            "serve", "--data-dir", "data", "--model-dir", "models", "--connection-file", "connection.json",
+        ])
+        infer = parser.parse_args([
+            "infer", "--data-dir", "data", "--model-dir", "models", "--specialist", "RIISHE",
+            "--model-id", "riishe-qwen35-9b-q4km", "--prompt", "hello",
+        ])
+        self.assertEqual(chat.context_size, 4096)
+        self.assertEqual(serve.context_size, 4096)
+        self.assertEqual(infer.context_size, 4096)
+        self.assertEqual(LlamaCppServerConfig("llama-server").context_size, 4096)
+
+
 class InferenceRequestChatValidationTests(unittest.TestCase):
     def test_chat_messages_and_generation_options_are_validated(self) -> None:
         request = InferenceRequest(
@@ -134,6 +157,41 @@ class LlamaServerAdapterTests(unittest.IsolatedAsyncioTestCase):
                     first.release()
                 second = _ModelProcessLock.acquire(model)
                 second.release()
+
+    @unittest.skipUnless(os.environ.get("BEAN_LLAMA_CPP_SERVER"), "pinned llama-server integration executable not configured")
+    async def test_real_server_model_load_failure_is_reaped_and_restartable(self) -> None:
+        """Negative real-process check only: the synthetic header is not inferable."""
+        executable = Path(os.environ["BEAN_LLAMA_CPP_SERVER"]).resolve(strict=True)
+        original_spawn = asyncio.create_subprocess_exec
+        children = []
+
+        async def capture_spawn(*args, **kwargs):
+            child = await original_spawn(*args, **kwargs)
+            children.append(child)
+            return child
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            registered = self._registered_fixture(root)
+            identity = read_gguf_identity(registered.model_path)
+            backend = LlamaCppServerBackend(LlamaCppServerConfig(
+                executable, device_mode="cpu", context_size=4096,
+                startup_timeout_seconds=10, shutdown_timeout_seconds=2,
+            ))
+            with mock.patch("bean_ai.llama_server.asyncio.create_subprocess_exec", side_effect=capture_spawn):
+                for _attempt in range(2):
+                    with self.assertRaisesRegex(InferenceError, "exited during startup") as failure:
+                        await backend._ensure_started(registered, identity)
+                    self.assertIn("failed to load model", str(failure.exception))
+                    self.assertEqual(len(children), _attempt + 1)
+                    self.assertIsNotNone(children[-1].returncode)
+                    self.assertFalse(backend._process)
+                    self.assertIsNone(backend._port)
+                    self.assertIsNone(backend._model_process_lock)
+                    self.assertNotIn("listening on", backend._logs().lower())
+            await backend.close()
+            self.assertIsNone(backend._process)
+            self.assertIsNone(backend._port)
 
     async def test_version_probe_requires_both_build_and_source_pin(self) -> None:
         config = LlamaCppServerConfig("unused")

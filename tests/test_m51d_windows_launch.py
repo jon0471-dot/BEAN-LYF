@@ -30,7 +30,7 @@ class RiisheLaunchStaticTests(unittest.TestCase):
         block = match.group(1)
         ordered_fragments = (
             "'chat'", "'--data-dir', $dataRoot", "'--model-dir', $modelPath",
-            "'--llama-server', $runtimePath", "'--device-mode', 'cuda'",
+            "'--llama-server', $runtimePath", "'--device-mode', $DeviceMode.ToLowerInvariant()",
             "'--runtime-log-dir', $verificationRoot", "'--context-size', \"$ContextSize\"",
             "'--gpu-layers', \"$GpuLayers\"", "'--device-index', \"$DeviceIndex\"",
             "'--conversation-id', $ConversationId", "'--model-id', 'riishe-qwen35-9b-q4km'",
@@ -63,7 +63,10 @@ class RiisheLaunchStaticTests(unittest.TestCase):
             "[Parameter(Mandatory = $true)][string]$ModelDirectory",
             "[Parameter(Mandatory = $true)][ValidateNotNullOrEmpty()][string]$Prompt",
             "[Parameter(Mandatory = $true)][ValidatePattern('^[A-Za-z0-9._-]{1,96}$')][string]$ConversationId",
-            "[Parameter(Mandatory = $true)][ValidateRange(1, 10000)][int]$GpuLayers",
+            "[ValidateSet('CPU', 'CUDA')][string]$DeviceMode = 'CUDA'",
+            "[ValidateRange(0, 10000)][int]$GpuLayers = 0",
+            "CUDA mode requires an explicit positive GpuLayers value",
+            "CPU mode requires GpuLayers=0",
             "llama-server executable was not found:",
             "Model directory was not found:",
             "bean-ai must resolve to an installed native executable",

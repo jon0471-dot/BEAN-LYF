@@ -55,7 +55,7 @@ class LlamaServerTimeout(LlamaServerError):
 class LlamaCppServerConfig:
     executable: Path | str
     device_mode: str = "cpu"
-    context_size: int = 8192
+    context_size: int = 4096
     gpu_layers: int = 0
     device_index: int = 0
     startup_timeout_seconds: float = 180.0

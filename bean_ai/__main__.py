@@ -52,7 +52,7 @@ def _parser() -> argparse.ArgumentParser:
     infer.add_argument("--llama-cli", type=Path, help="legacy per-request llama-cli executable")
     infer.add_argument("--llama-server", type=Path, help="pinned local llama-server executable")
     infer.add_argument("--device-mode", choices=("cpu", "cuda"), default="cpu")
-    infer.add_argument("--context-size", type=int, default=8192)
+    infer.add_argument("--context-size", type=int, default=4096)
     infer.add_argument("--gpu-layers", type=int, default=0,
                        help="explicit CUDA layer offload count; required and positive in CUDA mode")
     infer.add_argument("--device-index", type=int, default=0)
@@ -65,7 +65,7 @@ def _parser() -> argparse.ArgumentParser:
     chat.add_argument("--llama-server", type=Path, required=True)
     chat.add_argument("--device-mode", choices=("cpu", "cuda"), default="cpu",
                       help="explicit CPU or NVIDIA CUDA execution; there is no implicit fallback")
-    chat.add_argument("--context-size", type=int, default=8192,
+    chat.add_argument("--context-size", type=int, default=4096,
                       help="explicit context allocation in tokens; must not exceed GGUF metadata")
     chat.add_argument("--gpu-layers", type=int, default=0,
                       help="explicit positive CUDA offload layer count; must be 0 in CPU mode")
@@ -89,7 +89,7 @@ def _parser() -> argparse.ArgumentParser:
     serve.add_argument("--llama-server", type=Path,
                        help="pinned local llama-server executable; omitted means RIISHE is unavailable")
     serve.add_argument("--device-mode", choices=("cpu", "cuda"), default="cpu")
-    serve.add_argument("--context-size", type=int, default=8192)
+    serve.add_argument("--context-size", type=int, default=4096)
     serve.add_argument("--gpu-layers", type=int, default=0)
     serve.add_argument("--device-index", type=int, default=0)
     serve.add_argument("--runtime-log-dir", type=Path)

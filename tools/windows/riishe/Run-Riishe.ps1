@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory = $true)][string]$ModelDirectory,
     [Parameter(Mandatory = $true)][ValidateNotNullOrEmpty()][string]$Prompt,
     [Parameter(Mandatory = $true)][ValidatePattern('^[A-Za-z0-9._-]{1,96}$')][string]$ConversationId,
-    [Parameter(Mandatory = $true)][ValidateRange(1, 10000)][int]$GpuLayers,
+    [ValidateSet('CPU', 'CUDA')][string]$DeviceMode = 'CUDA',
+    [ValidateRange(0, 10000)][int]$GpuLayers = 0,
     [ValidateRange(0, 31)][int]$DeviceIndex = 0,
     [ValidateRange(512, 262144)][int]$ContextSize = 4096,
     [ValidateRange(1, 32768)][int]$MaxTokens = 256,
@@ -12,6 +13,12 @@ param(
     [switch]$PersistHistory
 )
 $ErrorActionPreference = 'Stop'
+if ($DeviceMode -eq 'CUDA' -and $GpuLayers -lt 1) {
+    throw 'CUDA mode requires an explicit positive GpuLayers value; no CPU fallback will be selected.'
+}
+if ($DeviceMode -eq 'CPU' -and $GpuLayers -ne 0) {
+    throw 'CPU mode requires GpuLayers=0; no implicit device change will be selected.'
+}
 if (-not (Test-Path -LiteralPath $Executable -PathType Leaf)) {
     throw "llama-server executable was not found: $Executable"
 }
@@ -22,7 +29,7 @@ $runtimePath = (Resolve-Path -LiteralPath $Executable).Path
 $modelPath = (Resolve-Path -LiteralPath $ModelDirectory).Path
 if ([IO.Path]::GetFileName($runtimePath) -ne 'llama-server.exe') { throw 'Executable must be the verified llama-server.exe path.' }
 & (Join-Path $PSScriptRoot 'Validate-Model.ps1') -ModelDirectory $modelPath -ContextSize $ContextSize
-& (Join-Path $PSScriptRoot 'Verify-Runtime.ps1') -Executable $runtimePath -Mode CUDA -DeviceIndex $DeviceIndex
+& (Join-Path $PSScriptRoot 'Verify-Runtime.ps1') -Executable $runtimePath -Mode $DeviceMode -DeviceIndex $DeviceIndex
 $beanAi = Get-Command bean-ai -ErrorAction SilentlyContinue
 if (-not $beanAi) { throw 'bean-ai is not installed in this PowerShell environment. See the Windows installation guide.' }
 if ($beanAi.CommandType -ne 'Application' -or [string]::IsNullOrWhiteSpace([string]$beanAi.Source) -or
@@ -36,7 +43,7 @@ $transcriptPath = Join-Path $verificationRoot "riishe-$stamp.log"
 $dataRoot = Join-Path $env:LOCALAPPDATA 'BEAN-LYF\ai'
 $chatArgs = @(
     'chat', '--data-dir', $dataRoot, '--model-dir', $modelPath,
-    '--llama-server', $runtimePath, '--device-mode', 'cuda',
+    '--llama-server', $runtimePath, '--device-mode', $DeviceMode.ToLowerInvariant(),
     '--runtime-log-dir', $verificationRoot,
     '--context-size', "$ContextSize", '--gpu-layers', "$GpuLayers", '--device-index', "$DeviceIndex",
     '--conversation-id', $ConversationId, '--model-id', 'riishe-qwen35-9b-q4km',
