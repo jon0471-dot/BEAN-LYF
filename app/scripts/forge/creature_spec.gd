@@ -287,9 +287,9 @@ static func parse_prompt(prompt: String) -> Dictionary:
 	var tail_count := _number_before(lower, "tail", 0)
 	var horn_count := _number_before(lower, "horn", 0)
 	var traits: Array[String] = []
-	for trait in ["friendly", "curious", "cautious", "gentle", "playful", "shy", "bold", "calm"]:
-		if lower.contains(trait):
-			traits.append(trait)
+	for trait_name in ["friendly", "curious", "cautious", "gentle", "playful", "shy", "bold", "calm"]:
+		if lower.contains(trait_name):
+			traits.append(trait_name)
 	var requested_animations: Array[String] = []
 	for pair in [
 		["blink", "blink"],
