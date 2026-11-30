@@ -118,6 +118,8 @@ jobs:
             }
             $report | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $env:RIISHE_EVIDENCE 'windows-environment.json') -Encoding UTF8
             $report | ConvertTo-Json -Depth 8 | Write-Host
+            Write-Host "::notice title=Windows CI environment::image=$env:ImageOS/$env:ImageVersion; OS=$($os.Caption) build=$($os.BuildNumber); PowerShell=$($PSVersionTable.PSVersion); Python=$($report.python_version); dotnet=$($report.dotnet_version)"
+            Write-Host "::notice title=Inference evidence::$($report.gpu_inference_status) $($report.neural_inference_status)"
             # This committed preflight records CPU/RAM/GPU/driver/toolkit/disk. It does not
             # require CUDA and no model or llama.cpp build is downloaded on the hosted runner.
             & .\tools\windows\riishe\Preflight.ps1 -MinimumFreeDiskBytes 1
@@ -188,6 +190,7 @@ jobs:
             $result = Invoke-Pester -Path '.\tests\windows\Run-Riishe.NativeArgs.Tests.ps1' -Output Detailed -PassThru -CI
             Write-Host 'PESTER_INVOKE_RETURNED'
             Write-Host "PESTER_TOTAL=$($result.TotalCount) PESTER_PASSED=$($result.PassedCount) PESTER_FAILED=$($result.FailedCount) PESTER_SKIPPED=$($result.SkippedCount)"
+            Write-Host "::notice title=Pester evidence::version=$version; total=$($result.TotalCount); passed=$($result.PassedCount); failed=$($result.FailedCount); skipped=$($result.SkippedCount)"
             foreach ($testResult in @($result.Tests)) {
               Write-Host "PESTER_TEST name=$($testResult.Name) result=$($testResult.Result)"
               if ($testResult.Result -eq 'Failed') { Write-Host "::error title=Pester test failed::$($testResult.Name)" }
@@ -220,6 +223,11 @@ jobs:
             $code = $LASTEXITCODE
             Add-Content -LiteralPath $log "EXIT_CODE=$code"
             Write-Host "$Name EXIT_CODE=$code"
+            if ($code -eq 0 -and $Name -match '^(repository-tests|app-tests|m51-targeted-tests)$') {
+              $summaryMatch = [regex]::Match((Get-Content -LiteralPath $log -Raw), '(?m)^Ran (\d+) tests? in ([^\r\n]+)$')
+              if (-not $summaryMatch.Success) { throw "Could not extract unittest count from $Name output." }
+              Write-Host "::notice title=Python regression evidence::$Name passed $($summaryMatch.Groups[1].Value) tests in $($summaryMatch.Groups[2].Value)"
+            }
             if ($code -ne 0) { exit $code }
           }
           Invoke-LoggedPython -Name 'repository-tests' -Arguments @('-m', 'unittest', 'discover', '-s', 'tests', '-v')
