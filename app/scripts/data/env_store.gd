@@ -1,6 +1,6 @@
 extends RefCounted
 ## Environment snapshots: same revision/lock discipline as creature drafts.
-const Environment = preload("res://scripts/world/environment.gd")
+const EnvironmentData = preload("res://scripts/world/environment.gd")
 const Blueprint = preload("res://scripts/forge/blueprint.gd")
 const LIMIT := 262144
 var directory: String
@@ -17,7 +17,7 @@ func read_json(path: String) -> Dictionary:
 	var parser := JSON.new()
 	if parser.parse(text) != OK: return {"error": "Invalid JSON."}
 	var value = parser.data
-	var problem: String = Environment.validate(value)
+	var problem: String = EnvironmentData.validate(value)
 	if not problem.is_empty(): return {"error": problem}
 	value.schema = int(value.schema)
 	return {"environment": value, "error": ""}
@@ -52,7 +52,7 @@ func load_latest(id: String) -> Dictionary:
 	return loaded
 
 func save(value: Dictionary, expected_revision: int) -> Dictionary:
-	var problem: String = Environment.validate(value)
+	var problem: String = EnvironmentData.validate(value)
 	if not problem.is_empty(): return {"error": problem}
 	if expected_revision < 0 or expected_revision >= 9223372036854775806: return {"error": "Invalid revision."}
 	var path := directory.path_join(value.id)

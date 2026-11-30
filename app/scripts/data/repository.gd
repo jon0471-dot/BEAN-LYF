@@ -9,7 +9,7 @@ const LifeStore = preload("res://scripts/data/life_store.gd")
 const EnvironmentStore = preload("res://scripts/data/env_store.gd")
 const AssetStore = preload("res://scripts/data/asset_store.gd")
 const LifeCore = preload("res://scripts/life/life_core.gd")
-const Environment = preload("res://scripts/world/environment.gd")
+const EnvironmentData = preload("res://scripts/world/environment.gd")
 const Config = preload("res://scripts/core/config.gd")
 
 var creatures = null
@@ -107,8 +107,8 @@ func list_environments() -> Array[Dictionary]:
 	return result
 
 func create_environment(name: String) -> Dictionary:
-	var env: Dictionary = Environment.fresh(name.strip_edges())
-	var problem: String = Environment.validate(env)
+	var env: Dictionary = EnvironmentData.fresh(name.strip_edges())
+	var problem: String = EnvironmentData.validate(env)
 	if not problem.is_empty(): return {"error": problem}
 	var saved: Dictionary = environments.save(env, 0)
 	if not saved.error.is_empty(): return {"error": saved.error}

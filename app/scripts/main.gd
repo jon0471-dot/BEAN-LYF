@@ -12,7 +12,7 @@ const AppServices = preload("res://scripts/core/app_services.gd")
 const Repository = preload("res://scripts/data/repository.gd")
 const LifeCore = preload("res://scripts/life/life_core.gd")
 const SimulationEngine = preload("res://scripts/life/simulation_engine.gd")
-const Environment = preload("res://scripts/world/environment.gd")
+const EnvironmentData = preload("res://scripts/world/environment.gd")
 const RiisheChat = preload("res://scripts/ai/riishe_chat.gd")
 const BG := Color("080d16")
 const PANEL := Color("101c29")
@@ -447,7 +447,8 @@ func _refresh_collection(_arg = null) -> void:
 	collection_status.text = "%d saved creature(s). Select one, then open it in the Forge." % readable
 
 func _rename_collection_selection() -> void:
-	var index := collection_list.selected
+	var selected_items: PackedInt32Array = collection_list.get_selected_items()
+	var index: int = selected_items[0] if not selected_items.is_empty() else -1
 	if index < 0:
 		collection_status.text = "Select a creature first."
 		return
@@ -461,7 +462,8 @@ func _rename_collection_selection() -> void:
 		collection_status.text = result.error
 
 func _trash_collection_selection() -> void:
-	var index := collection_list.selected
+	var selected_items: PackedInt32Array = collection_list.get_selected_items()
+	var index: int = selected_items[0] if not selected_items.is_empty() else -1
 	if index < 0:
 		collection_status.text = "Select a creature first."
 		return
@@ -475,7 +477,8 @@ func _trash_collection_selection() -> void:
 		collection_status.text = result.error
 
 func _open_collection_selection() -> void:
-	var index := collection_list.selected
+	var selected_items: PackedInt32Array = collection_list.get_selected_items()
+	var index: int = selected_items[0] if not selected_items.is_empty() else -1
 	if index < 0:
 		collection_status.text = "Select a creature first."
 		return
@@ -719,7 +722,7 @@ func _life_environment_changed(index: int) -> void:
 
 func _life_load_environment(environment_id: String) -> void:
 	if environment_id.is_empty():
-		life_world = Environment.fresh("Default habitat")
+		life_world = EnvironmentData.fresh("Default habitat")
 		life_world.id = "00000000-0000-4000-8000-000000000001"
 	else:
 		var loaded: Dictionary = repo.environments.load_latest(environment_id)
@@ -1218,7 +1221,7 @@ func _navigate(id: String) -> void:
 	current_page = id
 	for key in pages:
 		pages[key].visible = key == id
-	nav[key].modulate = Color.WHITE if key == id else Color("9cafbc")
+		nav[key].modulate = Color.WHITE if key == id else Color("9cafbc")
 	if id == "data":
 		_refresh_data()
 	elif id == "settings":

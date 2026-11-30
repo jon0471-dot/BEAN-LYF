@@ -3,7 +3,7 @@ extends RefCounted
 ## The caller owns persistence and supplies a validated blueprint/profile/world.
 const Blueprint = preload("res://scripts/forge/blueprint.gd")
 const LifeCore = preload("res://scripts/life/life_core.gd")
-const Environment = preload("res://scripts/world/environment.gd")
+const EnvironmentData = preload("res://scripts/world/environment.gd")
 
 const TICK_US := 1000000
 const MAX_TICKS_PER_ADVANCE := 120
@@ -40,8 +40,8 @@ func bind(value: Dictionary, world: Dictionary = {}) -> String:
 	var problem := LifeCore.validate_simulation(value.simulation, str(value.get("creature_id", "")))
 	if not problem.is_empty():
 		return _fail(problem)
-	var candidate_world: Dictionary = world.duplicate(true) if not world.is_empty() else Environment.fresh("Default habitat")
-	problem = Environment.validate(candidate_world)
+	var candidate_world: Dictionary = world.duplicate(true) if not world.is_empty() else EnvironmentData.fresh("Default habitat")
+	problem = EnvironmentData.validate(candidate_world)
 	if not problem.is_empty():
 		return _fail("Environment is invalid: " + problem)
 	profile = value
@@ -124,7 +124,7 @@ func step_once() -> Dictionary:
 	var problem := LifeCore.validate_simulation(state, str(profile.creature_id))
 	if not problem.is_empty():
 		return {"error": _fail(problem), "events": []}
-	problem = Environment.validate(environment)
+	problem = EnvironmentData.validate(environment)
 	if not problem.is_empty():
 		return {"error": _fail("Environment is invalid: " + problem), "events": []}
 	_initialize_placement()
