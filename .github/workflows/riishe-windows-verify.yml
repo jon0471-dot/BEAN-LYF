@@ -297,7 +297,14 @@ jobs:
           result=${PIPESTATUS[0]}
           set -e
           if [ "$result" -ne 0 ]; then
-            detail=$(tail -n 60 "$log" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/ | /g' | cut -c1-10000)
+            detail=$(
+              {
+                echo '--- Godot error/failure lines ---'
+                grep -E '^(ERROR:|SCRIPT ERROR:|FAIL )' "$log" | tail -n 40 || true
+                echo '--- final runner output ---'
+                tail -n 50 "$log"
+              } | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/ | /g' | cut -c1-10000
+            )
             echo "::error title=Official Godot check failure::$detail"
             exit "$result"
           fi
