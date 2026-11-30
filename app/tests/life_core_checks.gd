@@ -144,7 +144,12 @@ func _run() -> void:
 	var replay_engine_b := SimulationEngine.new()
 	check(replay_engine_a.bind(replay_a, replay_world) == "" and replay_engine_b.bind(replay_b, replay_world) == "", "replay engines bind")
 	for _tick in range(32):
-		check(replay_engine_a.step_once().error.is_empty() and replay_engine_b.step_once().error.is_empty(), "paired deterministic replay steps")
+		var replay_step_a: Dictionary = replay_engine_a.step_once()
+		var replay_step_b: Dictionary = replay_engine_b.step_once()
+		var replay_steps_ok: bool = replay_step_a.get("error", "").is_empty() and replay_step_b.get("error", "").is_empty()
+		check(replay_steps_ok, "paired deterministic replay steps: A=%s B=%s" % [str(replay_step_a.get("error", "")), str(replay_step_b.get("error", ""))])
+		if not replay_steps_ok:
+			break
 	check(JSON.stringify(replay_a.simulation) == JSON.stringify(replay_b.simulation), "same controlled seed reproduces full simulation state")
 	check(JSON.stringify(replay_a.memory) == JSON.stringify(replay_b.memory), "same controlled seed reproduces memory events")
 	check(LifeCore.stable_seed(creature.id) == int(profile.simulation.seed), "identity-derived default seed is stable")
