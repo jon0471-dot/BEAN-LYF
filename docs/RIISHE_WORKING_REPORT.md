@@ -378,3 +378,86 @@ The real acceptance is deliberately CPU-only (`gpu_layers=0`) and enforces the a
 - **Real inference: unavailable/not attempted.** No model SHA was computed in this environment for this continuation, no pinned runtime was launched, and no model load, readiness, generated Qwen tokens, contextual Qwen answer, Godot real streaming, cancellation, restart, or recovery was observed. Previously measured available RAM (~3.77 GB) remains below the existing >10 GB conservative CPU requirement; no CUDA/GPU is present, no exact model artifact is staged, and this environment is prohibited from downloading the ~5.78 GB weights. Thus the acceptance harness's resource preflight cannot pass here. This is unavailable, not a model/runtime test failure.
 
 **Result:** the authenticated frontend-to-runtime integration gap is now addressed in source and a separate exact-lock real acceptance harness is available. The fake integration evidence remains explicitly separate from genuine model output. No run has yet proven actual locked Qwen tokens through Godot. M5.1-F/F.3 therefore remains **incomplete** pending a passing Real inference acceptance on a suitably provisioned machine.
+
+## M5.1-F.3 final acceptance attempt — no compatible execution host
+
+**Inspection and exact starting state (2026-11-29 UTC):** branch `arena/7fd2f066-bean-lyf`; local HEAD `4ba1fdc15b4cc664dd51b09d6036f600277b5d91`; `git ls-remote` for the same branch returned the identical SHA. The tracked tree was clean. The existing unrelated untracked audit, foundation scripts/tests, artifacts, and foundation document were left untouched. The latest F.3 Integration/Real inference sections and both test harnesses were reviewed. Production route remains Godot `riishe_chat_client.gd` → authenticated loopback RPC `riishe.chat.start` → `LocalAIPlatform._run_chat_job` / `stream_chat` → `RiiSheConversationService.stream_turn` → `LocalAIPlatform.stream` → `InferenceRuntime.stream_specialist`/`stream` → exact manifest-selected `LlamaCppServerBackend`. Integration injects a test backend only at test composition; Real inference requires the production backend class and exact lock. No acceptance or inference process was started.
+
+**Fresh execution-host inventory:** this Arena sandbox is Debian 12/Linux x86-64, 2 logical CPUs, total RAM `4,131,278,848` bytes, currently available RAM `3,797,803,008` bytes, swap `0`, and free disk `19,830,489,088` bytes. No NVIDIA device nodes, `nvidia-smi`, CUDA Toolkit/`nvcc`, PowerShell, MSVC, CMake, Godot, or llama-server executable are present. No RIISHE real-acceptance environment variables are configured. The only `*.bean-model.json` discovered in the checked workspace/cache/runtime/temp locations is an unrelated training-test manifest; the exact locked Qwen GGUF, its manifest, the pinned Windows runtime, and Godot executable are absent. The documented conservative CPU floor for a 5.78-GB file is approximately `10.82` decimal GB (computed from the displayed size as `ceil(5.78e9 × 1.5) + 2 GiB`), well above this sandbox's measured available RAM. Disk is not the blocker; RAM, OS/toolchain, model and runtime are.
+
+A Windows-hosted GitHub Actions job did run for the preceding implementation commit and passed its Windows/Python regressions plus Godot/Fake Integration. Its workflow reports no queryable NVIDIA GPU; it did not install/load Qwen or run Real inference. Querying the repository's self-hosted-runner inventory returned HTTP 403, and retrieving the hosted-runner evidence archive failed with `EOF` at the external artifact-storage redirect. Thus no compatible personal Windows host or currently measurable/usable authorized runner was established. Hosted-runner free RAM, VRAM, driver/CUDA versions and toolchain suitability are **unknown**, not inferred. No office PC was accessed, used, or asked to run tests.
+
+**Decision:** stop before model acquisition. No `Resolve-Model.ps1`, `Install-Model.ps1`, model download, runtime build, model SHA computation, server start, model load, or prompt was attempted in this continuation. The exact lock remains unchanged: `SoAIHQ/Qwen3.5-9B-GGUF` revision `5032137e231885dbd88e43b118c87b804b461a61`, `Qwen3.5-9B-Q4_K_M.gguf`, SHA-256 `ef6f244d63abcba4f8d30b7cbd9369e9e798fc33cf21109889373f59af329c93`; llama.cpp remains `9fcc40d3d4c42d8187e567243f840899985929e0` / build `b12854`. Real inference is **blocked/unavailable**, not failed. M5.1-F remains **incomplete**.
+
+### Windows first-run handoff (personal development machine only)
+
+Do not use the office PC. On a compatible x64 personal Windows machine, use the existing scripts and a CPU-only path first. Prerequisites: enough *measured available RAM* to satisfy `max(operator minimum RAM, ceil(exact model bytes × 1.5) + 2 GiB)`; model-volume free space for the exact GGUF plus the installer's 1-GiB margin and the acceptance preflight's 8-GiB free-space gate; Python 3.11+, Git, CMake, Visual Studio 2022 C++ build tools/Windows SDK in an x64 Developer PowerShell; and official Godot 4.7.2 console binary. CUDA is optional; this handoff uses CPU (`minimum_vram_bytes=0`, `gpu_layers=0`) and makes no GPU claim. Keep all model/build/package files outside the checkout.
+
+1. From the repository root, activate an isolated Python 3.11 environment and inventory the actual target host. `Resolve-Model.ps1` reads immutable repository metadata only; it does **not** download weights. Before the installer is invoked, compare the snapshot to the exact LFS size and stop if either disk or RAM fails:
+
+```powershell
+$Repo = (Get-Location).Path
+$ModelRoot = Join-Path $env:LOCALAPPDATA 'BEAN-LYF\models'
+$ModelDir = Join-Path $ModelRoot 'riishe-qwen35-9b-q4km'
+$PackageDir = Join-Path $env:LOCALAPPDATA 'BEAN-LYF\runtime-packages\llama-cpp-b12854-cpu'
+$venv = Join-Path $env:LOCALAPPDATA 'BEAN-LYF\python'
+py -3.11 -m venv $venv
+& (Join-Path $venv 'Scripts\Activate.ps1')
+python -m pip install .
+.\tools\windows\riishe\Preflight.ps1 -ModelRoot $ModelRoot -MinimumFreeDiskBytes 8589934592
+.\tools\windows\riishe\Resolve-Model.ps1
+$lockPath = Join-Path $env:LOCALAPPDATA 'BEAN-LYF\verification\model-lock-5032137e231885dbd88e43b118c87b804b461a61.json'
+$lock = Get-Content -LiteralPath $lockPath -Raw | ConvertFrom-Json
+$hwPath = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'BEAN-LYF\verification') -Filter 'hardware-preflight-*.json' |
+  Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+$hw = Get-Content -LiteralPath $hwPath.FullName -Raw | ConvertFrom-Json
+$requiredRam = [long][Math]::Ceiling([double]$lock.expected_bytes * 1.5) + 2GB
+if ([long]$hw.available_ram_bytes -lt $requiredRam) {
+  throw "STOP: CPU model preflight failed; need $requiredRam available RAM bytes, measured $($hw.available_ram_bytes). No weights have been installed."
+}
+$minimumPreInstallDisk = [long]$lock.expected_bytes + 1GB + 8GB
+if ([long]$hw.model_volume_free_bytes -lt $minimumPreInstallDisk) {
+  throw "STOP: need model size + 1-GiB install margin + 8-GiB post-install acceptance reserve ($minimumPreInstallDisk bytes); no weights have been installed."
+}
+"PASS: pre-download RAM/disk gate; required RAM=$requiredRam; measured available RAM=$($hw.available_ram_bytes); disk free=$($hw.model_volume_free_bytes)"
+```
+
+Review the resolver's recorded model-card/license/provenance before consenting to this third-party conversion. If that gate passes, use an x64 Visual Studio Developer PowerShell for the pinned CPU build/package, then explicitly install only the fixed revision. Do not use these steps on a host that failed the gate:
+
+```powershell
+.\tools\windows\riishe\Build-Runtime.ps1 -Mode CPU -BuildJobs 4
+$sourceExe = Join-Path $env:LOCALAPPDATA 'BEAN-LYF\runtime-source\llama.cpp-b12854\build\bin\Release\llama-server.exe'
+.\tools\windows\riishe\Package-Runtime.ps1 -Executable $sourceExe -Destination $PackageDir -Mode CPU
+.\tools\windows\riishe\Test-RuntimePackage.ps1 -PackageDirectory $PackageDir -Mode CPU
+$revision = '5032137e231885dbd88e43b118c87b804b461a61'
+.\tools\windows\riishe\Install-Model.ps1 -RepositoryRevision $revision `
+  -MinimumRamBytes $requiredRam -MinimumVramBytes 0 -ModelRoot $ModelRoot `
+  -InitialContextSize 4096 -AcceptThirdPartyLicense
+.\tools\windows\riishe\Validate-Model.ps1 -ModelDirectory $ModelDir -DeviceMode CPU -ContextSize 4096
+```
+
+2. First run the existing staged **CLI** real acceptance (it records hardware/resource data, actual CLI answers, token/performance metrics, runtime logs, timeout/cancellation and shutdown). Manually disconnect external networking only after setup is complete. This CLI check is not Godot/RPC evidence:
+
+```powershell
+.\tools\windows\riishe\Accept-Riishe.ps1 `
+  -PackageDirectory $PackageDir -ModelDirectory $ModelDir `
+  -DeviceMode CPU -GpuLayers 0 -ContextSize 4096 -ConfirmNetworkDisconnected
+```
+
+Expected CLI evidence is a saved `riishe-acceptance-*.json` with `status: passed`, capability `genuine-local-inference-acceptance-passed-for-this-run`, every stage `passed`, plus a linked `riishe-e2e-*.json` containing the locked model/runtime identity and measured per-turn resource/performance fields. Review actual text, hashes, stage statuses, and cleanup; a build/package pass alone is not inference.
+
+3. Separately execute the **Real inference Godot/RPC** test with the same installed artifact and package; do not run the fake Integration test as evidence for this stage:
+
+```powershell
+$env:RIISHE_REAL_GODOT_BIN = 'C:\Tools\Godot_v4.7.2-stable_win64_console.exe'
+$env:RIISHE_REAL_MODEL_ROOT = $ModelRoot
+$env:RIISHE_REAL_LLAMA_SERVER = Join-Path $PackageDir 'llama-server.exe'
+python -m unittest tests.test_riishe_godot_real_inference -v 2>&1 |
+  Tee-Object -FilePath (Join-Path $env:LOCALAPPDATA 'BEAN-LYF\verification\riishe-godot-real-inference.txt')
+```
+
+A pass must show `OK` (one acceptance test), locked model/runtime identity, `REAL_ACCEPTANCE_FIRST_RUN=passed`, and `REAL_ACCEPTANCE_RESTART_RECOVERY=passed`; the Godot script internally requires a unique genuine response, streamed token text, contextual follow-up, independent conversation, live cancellation, and a successful post-cancel request. The Python runner then closes/recreates the platform and demands another generation. Any skip (especially the resource-preflight skip), fake backend, zero generated characters, missing loaded status, SHA/build mismatch, or failed assertion is **not** a pass. The current Python wrapper captures Godot child output and does not retain the raw Godot transcript or per-turn memory metrics; preserve the CLI acceptance's measured-resource artifacts separately, and do not claim Godot-path resource measurements that were not recorded.
+
+**Common diagnostics:** `Preflight.ps1` reports measured CPU/RAM/disk/GPU/driver/CUDA and stops on insufficient disk or incomplete CUDA prerequisites. The explicit pre-download gate above stops before `Install-Model.ps1` on insufficient available RAM. `Resolve-Model.ps1` must resolve the exact immutable model/base/converter revisions and licenses; it states no weights are downloaded. `Install-Model.ps1` refuses a different revision, pre-existing target directory, mismatched LFS size/SHA, or invalid GGUF identity; an incomplete/corrupt transfer is not an installed model. `Build-Runtime.ps1` requires Git/CMake/MSVC and the exact source/tree/build count; `Test-RuntimePackage.ps1`/`Verify-Runtime.ps1` report dependency, executable SHA, build identity, and CUDA enumeration mismatches. `Accept-Riishe.ps1` writes a `blocked-or-failed` structured record with the failing stage/error. The Godot Real inference unittest reports model-lock/resource/runtime assertions; inspect the captured unittest transcript and the acceptance logs. Never weaken a lock, lower a resource threshold, or substitute an artifact to turn a failure into a pass.
+
+No production or test code was modified during this final acceptance attempt. Only this report entry records the current measured blocker and first-run handoff. No inference or model acquisition was attempted; M5.1-F stays **incomplete** until a compatible authorized personal host passes the exact authenticated Godot-to-RIISHE Real inference test.
