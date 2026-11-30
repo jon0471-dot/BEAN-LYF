@@ -50,8 +50,8 @@ func run_all() -> void:
 		"personality traits extracted"
 	)
 	check(
-		project.get("specification", {}).get("audio_requirements", []).has("voice"),
-		"voice requirement recorded, not generated"
+		project.get("specification", {}).get("audio_requirements", []).has("movement_or_ambient_sfx"),
+		"ambient sound requirement recorded, not generated"
 	)
 	check(
 		project.get("specification", {}).get("vfx_requirements", []).has("glowing_particles"),
