@@ -367,7 +367,7 @@ func _nearest_available_object(kind: String) -> Dictionary:
 			var remembered_id := str(memory.get("target_id", ""))
 			for object in environment.get("objects", []):
 				if str(object.get("id", "")) == remembered_id and str(object.get("kind", "")) == "food" and int(profile.simulation.resource_cooldowns.get(remembered_id, 0)) <= int(profile.simulation.tick):
-				return object
+					return object
 	var nearest: Dictionary = {}
 	for object in environment.get("objects", []):
 		if str(object.get("kind", "")) != kind:
