@@ -1,65 +1,202 @@
 #requires -Version 5.1
 #requires -Modules Pester
 
-Describe 'RIISHE native CLI argument forwarding' {
+Describe 'RIISHE Windows launch and lifecycle' {
     BeforeAll {
         $script:tempRoot = Join-Path ([IO.Path]::GetTempPath()) ("bean-ai-argv-" + [guid]::NewGuid().ToString('N'))
-        New-Item -ItemType Directory -Path $script:tempRoot | Out-Null
-        $script:stubExe = Join-Path $script:tempRoot 'bean-ai-stub.exe'
-        $script:recordPath = Join-Path $script:tempRoot 'received-argv.base64.txt'
-        $script:launchScript = Join-Path $PSScriptRoot '..\..\tools\windows\riishe\Run-Riishe.ps1'
-        $script:oldRecord = $env:BEAN_AI_STUB_ARGV
-        $script:oldExit = $env:BEAN_AI_STUB_EXIT
-        $env:BEAN_AI_STUB_ARGV = $script:recordPath
+        $script:launchRoot = Join-Path $script:tempRoot 'workflow copy'
+        $script:stubBin = Join-Path $script:tempRoot 'native cli stub'
+        $script:modelPath = Join-Path $script:tempRoot 'Model Store\riishe qwen'
+        $script:runtimePath = Join-Path $script:tempRoot 'Runtime Tools\llama-server.exe'
+        New-Item -ItemType Directory -Force -Path $script:launchRoot, $script:stubBin, $script:modelPath, (Split-Path $script:runtimePath) | Out-Null
+        Set-Content -LiteralPath $script:runtimePath -Value 'test-only placeholder; runtime verifier is stubbed' -Encoding ASCII
 
-        $source = @'
+        $sourceLaunch = Join-Path $PSScriptRoot '..\..\tools\windows\riishe\Run-Riishe.ps1'
+        $script:launchScript = Join-Path $script:launchRoot 'Run-Riishe.ps1'
+        Copy-Item -LiteralPath $sourceLaunch -Destination $script:launchScript
+        $sourceHash = (Get-FileHash -LiteralPath $sourceLaunch -Algorithm SHA256).Hash
+        $copyHash = (Get-FileHash -LiteralPath $script:launchScript -Algorithm SHA256).Hash
+        if ($sourceHash -ne $copyHash) { throw 'The test copy differs from the committed Run-Riishe.ps1.' }
+
+        # The real committed Run-Riishe.ps1 is executed byte-for-byte. Only its
+        # model/runtime preflight dependencies are stubbed so no model is needed.
+        @'
+[CmdletBinding()]
+param([string]$ModelDirectory, [int]$ContextSize)
+if (-not (Test-Path -LiteralPath $ModelDirectory -PathType Container)) { throw 'stub model path missing' }
+Write-Host "STUB_VALIDATE_CONTEXT=$ContextSize"
+'@ | Set-Content -LiteralPath (Join-Path $script:launchRoot 'Validate-Model.ps1') -Encoding UTF8
+        @'
+[CmdletBinding()]
+param([string]$Executable, [string]$Mode, [int]$DeviceIndex)
+if (-not (Test-Path -LiteralPath $Executable -PathType Leaf)) { throw 'stub runtime path missing' }
+Write-Host "STUB_RUNTIME_MODE=$Mode DEVICE=$DeviceIndex"
+'@ | Set-Content -LiteralPath (Join-Path $script:launchRoot 'Verify-Runtime.ps1') -Encoding UTF8
+
+        $script:stubExe = Join-Path $script:stubBin 'bean-ai.exe'
+        $script:recordPath = Join-Path $script:tempRoot 'received-argv.base64.txt'
+        $script:cancelMarker = Join-Path $script:tempRoot 'cancel-signal.txt'
+        $stubProject = Join-Path $script:tempRoot 'NativeStub.csproj'
+        @'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>bean-ai</AssemblyName>
+    <UseAppHost>true</UseAppHost>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+</Project>
+'@ | Set-Content -LiteralPath $stubProject -Encoding UTF8
+        @'
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Text;
-public static class BeanAiArgvStub {
-    public static int Main(string[] args) {
+using System.Threading;
+
+internal static class BeanAiArgvStub
+{
+    private static volatile bool cancellationReceived;
+
+    private static int Main(string[] args)
+    {
         string target = Environment.GetEnvironmentVariable("BEAN_AI_STUB_ARGV");
         if (String.IsNullOrEmpty(target)) return 91;
         string[] encoded = new string[args.Length];
-        for (int i = 0; i < args.Length; i++) {
+        for (int i = 0; i < args.Length; i++)
             encoded[i] = Convert.ToBase64String(Encoding.UTF8.GetBytes(args[i]));
-        }
         File.WriteAllLines(target, encoded, new UTF8Encoding(false));
+
+        if (String.Equals(Environment.GetEnvironmentVariable("BEAN_AI_STUB_MODE"), "cancel", StringComparison.OrdinalIgnoreCase))
+        {
+            int pid = Process.GetCurrentProcess().Id;
+            string marker = Environment.GetEnvironmentVariable("BEAN_AI_STUB_CANCEL_MARKER");
+            File.WriteAllText(Environment.GetEnvironmentVariable("BEAN_AI_STUB_PID"), pid.ToString());
+            Console.CancelKeyPress += delegate(object sender, ConsoleCancelEventArgs e)
+            {
+                File.WriteAllText(marker, "ctrl-break-pid=" + pid.ToString());
+                cancellationReceived = true;
+                e.Cancel = false;
+            };
+            Console.Out.WriteLine("RIISHE_STUB_READY_FOR_CTRL_BREAK");
+            Console.Out.Flush();
+            DateTime deadline = DateTime.UtcNow.AddSeconds(12);
+            while (!cancellationReceived && DateTime.UtcNow < deadline) Thread.Sleep(25);
+            return cancellationReceived ? 0 : 42;
+        }
+
+        Console.Out.WriteLine("RIISHE_STUB_STDOUT_MARKER");
+        Console.Out.Flush();
+        Console.Error.WriteLine("RIISHE_STUB_STDERR_MARKER");
+        Console.Error.Flush();
+        if (String.Equals(Environment.GetEnvironmentVariable("BEAN_AI_STUB_MODE"), "timeout", StringComparison.OrdinalIgnoreCase))
+        {
+            Thread.Sleep(150);
+            Console.Error.WriteLine("RIISHE_STUB_SIMULATED_CLI_TIMEOUT");
+            Console.Error.Flush();
+            return 124;
+        }
+
         string configured = Environment.GetEnvironmentVariable("BEAN_AI_STUB_EXIT");
         return String.IsNullOrEmpty(configured) ? 0 : Int32.Parse(configured);
     }
 }
-'@
-        Add-Type -TypeDefinition $source -OutputAssembly $script:stubExe -OutputType ConsoleApplication -ErrorAction Stop
+'@ | Set-Content -LiteralPath (Join-Path $script:tempRoot 'Program.cs') -Encoding UTF8
+        & dotnet build $stubProject --configuration Release --output $script:stubBin --nologo
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $script:stubExe -PathType Leaf)) {
+            throw 'Could not build the Windows-native RIISHE CLI stub with dotnet.'
+        }
+
+        $script:oldPath = $env:PATH
+        $script:oldLocalAppData = $env:LOCALAPPDATA
+        $script:oldArgv = $env:BEAN_AI_STUB_ARGV
+        $script:oldExit = $env:BEAN_AI_STUB_EXIT
+        $script:oldMode = $env:BEAN_AI_STUB_MODE
+        $script:oldCancelMarker = $env:BEAN_AI_STUB_CANCEL_MARKER
+        $script:oldPid = $env:BEAN_AI_STUB_PID
+        $env:PATH = "$script:stubBin;$($script:oldPath)"
+        $env:BEAN_AI_STUB_ARGV = $script:recordPath
+        Remove-Item Env:BEAN_AI_STUB_EXIT, Env:BEAN_AI_STUB_MODE, Env:BEAN_AI_STUB_CANCEL_MARKER, Env:BEAN_AI_STUB_PID -ErrorAction SilentlyContinue
     }
 
     AfterAll {
-        if ($null -eq $script:oldRecord) { Remove-Item Env:BEAN_AI_STUB_ARGV -ErrorAction SilentlyContinue }
-        else { $env:BEAN_AI_STUB_ARGV = $script:oldRecord }
-        if ($null -eq $script:oldExit) { Remove-Item Env:BEAN_AI_STUB_EXIT -ErrorAction SilentlyContinue }
-        else { $env:BEAN_AI_STUB_EXIT = $script:oldExit }
+        foreach ($entry in @(
+            @{ Name = 'PATH'; Value = $script:oldPath },
+            @{ Name = 'LOCALAPPDATA'; Value = $script:oldLocalAppData },
+            @{ Name = 'BEAN_AI_STUB_ARGV'; Value = $script:oldArgv },
+            @{ Name = 'BEAN_AI_STUB_EXIT'; Value = $script:oldExit },
+            @{ Name = 'BEAN_AI_STUB_MODE'; Value = $script:oldMode },
+            @{ Name = 'BEAN_AI_STUB_CANCEL_MARKER'; Value = $script:oldCancelMarker },
+            @{ Name = 'BEAN_AI_STUB_PID'; Value = $script:oldPid }
+        )) {
+            if ($null -eq $entry.Value) { Remove-Item "Env:$($entry.Name)" -ErrorAction SilentlyContinue }
+            else { Set-Item "Env:$($entry.Name)" $entry.Value }
+        }
         if (Test-Path -LiteralPath $script:tempRoot) {
+            if ($env:RIISHE_EVIDENCE) {
+                $evidenceRoot = Join-Path $env:RIISHE_EVIDENCE 'native-launch-tests'
+                foreach ($file in (Get-ChildItem -LiteralPath $script:tempRoot -File -Recurse | Where-Object {
+                    $_.Name -like 'riishe-*.log' -or $_.Name -like 'cancel-*.*' -or $_.Name -eq 'received-argv.base64.txt'
+                })) {
+                    $relativePath = $file.FullName.Substring($script:tempRoot.Length).TrimStart([char]'\')
+                    $destination = Join-Path $evidenceRoot $relativePath
+                    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
+                    Copy-Item -LiteralPath $file.FullName -Destination $destination -Force
+                }
+            }
             Remove-Item -LiteralPath $script:tempRoot -Recurse -Force
         }
     }
 
     BeforeEach {
-        Remove-Item -LiteralPath $script:recordPath -Force -ErrorAction SilentlyContinue
-        Remove-Item Env:BEAN_AI_STUB_EXIT -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $script:recordPath, $script:cancelMarker -Force -ErrorAction SilentlyContinue
+        Remove-Item Env:BEAN_AI_STUB_EXIT, Env:BEAN_AI_STUB_MODE, Env:BEAN_AI_STUB_CANCEL_MARKER, Env:BEAN_AI_STUB_PID -ErrorAction SilentlyContinue
+        $env:BEAN_AI_STUB_ARGV = $script:recordPath
+        $env:LOCALAPPDATA = Join-Path $script:tempRoot ("Local App Data " + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Force -Path $env:LOCALAPPDATA | Out-Null
     }
 
-    It 'passes the exact ordered argv vector, preserving paths and prompts with spaces' {
+    It 'runs the committed launch script and passes basic chat argv exactly' {
+        $prompt = 'Hello RIISHE.'
+        $conversation = 'basic-launch'
+        & $script:launchScript -Executable $script:runtimePath -ModelDirectory $script:modelPath `
+            -Prompt $prompt -ConversationId $conversation -GpuLayers 24
+        $LASTEXITCODE | Should -Be 0
+
+        $dataPath = Join-Path $env:LOCALAPPDATA 'BEAN-LYF\ai'
+        $verification = Join-Path $env:LOCALAPPDATA 'BEAN-LYF\verification'
         $expected = [string[]]@(
-            'chat', '--data-dir', 'C:\Users\Test User\AppData\Local\BEAN LYF\ai',
-            '--model-dir', 'D:\Model Store\riishe qwen',
-            '--llama-server', 'D:\Tools\llama cpp\llama-server.exe',
-            '--device-mode', 'cuda', '--runtime-log-dir', 'C:\Logs\RIISHE Run',
-            '--context-size', '4096', '--gpu-layers', '48', '--device-index', '0',
-            '--conversation-id', 'launch-regression', '--model-id', 'riishe-qwen35-9b-q4km',
-            '--prompt', 'Explain why argv boundaries preserve this complete prompt.',
-            '--max-tokens', '256', '--timeout', '180', '--persist-history'
+            'chat', '--data-dir', $dataPath, '--model-dir', (Resolve-Path -LiteralPath $script:modelPath).Path,
+            '--llama-server', (Resolve-Path -LiteralPath $script:runtimePath).Path, '--device-mode', 'cuda',
+            '--runtime-log-dir', $verification, '--context-size', '4096', '--gpu-layers', '24', '--device-index', '0',
+            '--conversation-id', $conversation, '--model-id', 'riishe-qwen35-9b-q4km',
+            '--prompt', $prompt, '--max-tokens', '256', '--timeout', '180'
         )
-        & $script:stubExe @expected
+        $received = [string[]]@(
+            Get-Content -LiteralPath $script:recordPath | ForEach-Object {
+                [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($_))
+            }
+        )
+        (ConvertTo-Json -InputObject $received -Compress) | Should -Be (ConvertTo-Json -InputObject $expected -Compress)
+        $transcript = Get-ChildItem -LiteralPath $verification -Filter 'riishe-*.log' | Select-Object -First 1
+        $transcript | Should -Not -BeNullOrEmpty
+        $transcriptText = Get-Content -LiteralPath $transcript.FullName -Raw
+        $loggedJson = [regex]::Match($transcriptText, 'BEAN_AI_ARGUMENTS_JSON=(\[[^\r\n]+\])').Groups[1].Value
+        (ConvertTo-Json -InputObject ([string[]]($loggedJson | ConvertFrom-Json)) -Compress) |
+            Should -Be (ConvertTo-Json -InputObject $expected -Compress)
+        $transcriptText | Should -Match 'RIISHE_STUB_STDOUT_MARKER'
+        $transcriptText | Should -Match 'RIISHE_STUB_STDERR_MARKER'
+        $transcriptText | Should -Match 'BEAN_AI_NATIVE_EXIT_CODE=0'
+    }
+
+    It 'preserves spaced prompt/model paths, optional context/model controls, and argument order' {
+        $prompt = 'Question with spaces: keep every word in one argv entry.'
+        $conversation = 'combined-options'
+        & $script:launchScript -Executable $script:runtimePath -ModelDirectory $script:modelPath `
+            -Prompt $prompt -ConversationId $conversation -GpuLayers 48 -DeviceIndex 1 `
+            -ContextSize 8192 -MaxTokens 777 -TimeoutSeconds 45.5 -PersistHistory
         $LASTEXITCODE | Should -Be 0
 
         $received = [string[]]@(
@@ -67,30 +204,86 @@ public static class BeanAiArgvStub {
                 [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($_))
             }
         )
-        (ConvertTo-Json -InputObject $received -Compress) |
-            Should -Be (ConvertTo-Json -InputObject $expected -Compress)
+        $expected = [string[]]@(
+            'chat', '--data-dir', (Join-Path $env:LOCALAPPDATA 'BEAN-LYF\ai'),
+            '--model-dir', (Resolve-Path -LiteralPath $script:modelPath).Path,
+            '--llama-server', (Resolve-Path -LiteralPath $script:runtimePath).Path,
+            '--device-mode', 'cuda', '--runtime-log-dir', (Join-Path $env:LOCALAPPDATA 'BEAN-LYF\verification'),
+            '--context-size', '8192', '--gpu-layers', '48', '--device-index', '1',
+            '--conversation-id', $conversation, '--model-id', 'riishe-qwen35-9b-q4km',
+            '--prompt', $prompt, '--max-tokens', '777', '--timeout', '45.5', '--persist-history'
+        )
+        (ConvertTo-Json -InputObject $received -Compress) | Should -Be (ConvertTo-Json -InputObject $expected -Compress)
     }
 
-    It 'preserves a nonzero native child-process exit code' {
+    It 'fails invalid parameters clearly and preserves a nonzero native exit code' {
+        { & $script:launchScript -Executable $script:runtimePath -ModelDirectory $script:modelPath `
+            -Prompt '' -ConversationId 'bad-prompt' -GpuLayers 24 } | Should -Throw '*Prompt*'
+
         $env:BEAN_AI_STUB_EXIT = '37'
-        $failureArgs = [string[]]@('chat', '--prompt', 'failure with spaces')
-        & $script:stubExe @failureArgs
-        $LASTEXITCODE | Should -Be 37
+        $caught = $null
+        try {
+            & $script:launchScript -Executable $script:runtimePath -ModelDirectory $script:modelPath `
+                -Prompt 'native failure status' -ConversationId 'exit-37' -GpuLayers 24
+        } catch { $caught = $_.Exception.Message }
+        $caught | Should -Match 'native exit code 37'
+        $global:LASTEXITCODE | Should -Be 37
+        $transcript = Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA 'BEAN-LYF\verification') -Filter 'riishe-*.log' |
+            Select-Object -First 1
+        (Get-Content -LiteralPath $transcript.FullName -Raw) | Should -Match 'BEAN_AI_NATIVE_EXIT_CODE=37'
+    }
+
+    It 'forwards the short timeout to the native CLI and propagates its timeout exit code' {
+        $env:BEAN_AI_STUB_MODE = 'timeout'
+        $caught = $null
+        try {
+            & $script:launchScript -Executable $script:runtimePath -ModelDirectory $script:modelPath `
+                -Prompt 'timeout regression' -ConversationId 'timeout-stub' -GpuLayers 24 -TimeoutSeconds 0.1
+        } catch { $caught = $_.Exception.Message }
+        $caught | Should -Match 'native exit code 124'
+        $global:LASTEXITCODE | Should -Be 124
         $received = [string[]]@(
             Get-Content -LiteralPath $script:recordPath | ForEach-Object {
                 [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($_))
             }
         )
-        (ConvertTo-Json -InputObject $received -Compress) |
-            Should -Be (ConvertTo-Json -InputObject ([string[]]@('chat', '--prompt', 'failure with spaces')) -Compress)
+        $timeoutIndex = [Array]::IndexOf($received, '--timeout')
+        $timeoutIndex | Should -BeGreaterOrEqual 0
+        $received[$timeoutIndex + 1] | Should -Be '0.1'
+        $transcript = Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA 'BEAN-LYF\verification') -Filter 'riishe-*.log' |
+            Select-Object -First 1
+        $transcriptText = Get-Content -LiteralPath $transcript.FullName -Raw
+        $transcriptText | Should -Match 'RIISHE_STUB_SIMULATED_CLI_TIMEOUT'
+        $transcriptText | Should -Match 'BEAN_AI_NATIVE_EXIT_CODE=124'
     }
 
-    It 'keeps Run-Riishe bound to its explicit chatArgs array and captures the native status' {
-        $scriptText = Get-Content -LiteralPath $script:launchScript -Raw
-        $scriptText | Should -Match '\& \$beanAi\.Source @chatArgs'
-        $scriptText | Should -Match '\$nativeExitCode = \[int\]\$LASTEXITCODE'
-        $scriptText | Should -Match '\$global:LASTEXITCODE = \$nativeExitCode'
-        $scriptText | Should -Not -Match '(?m)\$beanAi\.Source\s+@args\b'
-        $scriptText | Should -Not -Match '(?m)\$beanAi\.Source\s+\$args\b'
+    It 'routes CTRL+BREAK to the actual disposable CLI child and confirms that process exits' {
+        $env:BEAN_AI_STUB_MODE = 'cancel'
+        $env:BEAN_AI_STUB_CANCEL_MARKER = $script:cancelMarker
+        $pidRecord = Join-Path $script:tempRoot 'cancel-child.pid'
+        $env:BEAN_AI_STUB_PID = $pidRecord
+        $python = (Get-Command python -ErrorAction Stop).Source
+        $cancelHelper = Join-Path $PSScriptRoot '..\..\tools\windows\riishe\cancel_chat.py'
+        $verification = Join-Path $env:LOCALAPPDATA 'cancel verification'
+        $cancelData = Join-Path $env:LOCALAPPDATA 'cancel-data'
+        New-Item -ItemType Directory -Force -Path $verification, $cancelData | Out-Null
+        & $python $cancelHelper --data-dir $cancelData `
+            --model-dir $script:modelPath --llama-server $script:runtimePath --conversation-id 'cancel-native-stub' `
+            --gpu-layers 24 --device-index 0 --context-size 4096 --timeout 5 --verification-dir $verification
+        $LASTEXITCODE | Should -Be 0
+        $record = Get-Content -LiteralPath (Get-ChildItem -LiteralPath $verification -Filter 'cancel-*.result.txt' | Select-Object -First 1).FullName -Raw
+        $childPid = [int]([regex]::Match($record, 'chat_pid=(\d+)').Groups[1].Value)
+        (Get-Content -LiteralPath $script:cancelMarker -Raw) | Should -Be "ctrl-break-pid=$childPid"
+        Get-Process -Id $childPid -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+    }
+
+    It 'keeps the controlled timeout path and script-side lifecycle checks intact' {
+        $e2ePath = Join-Path $PSScriptRoot '..\..\tools\windows\riishe\Test-Riishe-E2E.ps1'
+        $e2e = Get-Content -LiteralPath $e2ePath -Raw
+        $e2e | Should -Match "'--timeout', '0\.1'"
+        $e2e | Should -Match 'timed out'
+        $e2e | Should -Match '& \$beanAi\.Source @timeoutArgs'
+        $stopPath = Join-Path $PSScriptRoot '..\..\tools\windows\riishe\Stop-Riishe.ps1'
+        (Get-Content -LiteralPath $stopPath -Raw) | Should -Match 'CommandLine\.IndexOf\(\$resolvedModel'
     }
 }
