@@ -85,10 +85,9 @@ func _run() -> void:
 
 	var cancel_conversation_id := page.current_id
 	page.composer.text = "cancel this test turn"
-	var pending_cancel_turn = page._on_send_pressed()
+	page.call_deferred("_on_send_pressed")
 	await create_timer(0.08).timeout
 	await page._on_stop_pressed()
-	await pending_cancel_turn
 	check(not page.generation_active and page.page_status.text.contains("Generation stopped"),
 		"Stop callback cancels the active service job")
 	var history_after_cancel: Dictionary = await page.client.get_conversation(cancel_conversation_id, true)
