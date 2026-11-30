@@ -92,6 +92,54 @@ The operator workflows are in `tools/windows/riishe/`; they deliberately refuse 
 4. Run `Validate-Model.ps1`, then perform an interactive real turn with `Run-Riishe.ps1`. It runs `bean-ai chat` (not a direct HTTP/curl probe), records the human-readable transcript and unique raw server log, and relies on the BEAN LYF backend's per-turn orderly shutdown. `Cancel-Riishe.ps1` delegates to `cancel_chat.py`, which sends CTRL+BREAK only after observing actual streamed stdout; it records exit and transcript evidence and never force-kills the CLI.
 5. With all dependencies installed, close other local GPU workloads, manually disconnect external networking, and run `Test-Riishe-E2E.ps1 ... -ConfirmNetworkDisconnected`. This performs real BEAN LYF RIISHE model turns, verifies no history rows were saved without consent, verifies contextual recall with explicit history consent, enforces the requested CUDA layer-offload evidence, checks the controlled timeout, cancellation and model-process shutdown, and writes a JSON transcript/performance/resource record. Every turn starts and closes its own server; do not accept the report if process checks, token-rate/resource fields, hash, or completion metadata are missing. The switch is an operator attestation, not an OS-level network-isolation measurement.
 
+### M5.1-D.1 launch and evidence capture
+
+`Run-Riishe.ps1` resolves the installed `bean-ai` native executable, builds one explicit argument array, invokes it with PowerShell array splatting, and leaves native stdout/stderr attached to the terminal/transcript. The transcript records `BEAN_AI_ARGUMENTS_JSON` (each argv item separately) and `BEAN_AI_NATIVE_EXIT_CODE`; nonzero CLI status remains in `$global:LASTEXITCODE` and raises a diagnostic rather than being hidden. Do not replace the argument array with a shell command string.
+
+From the repository root, capture the exact PowerShell version and launch one real turn (replace paths and GPU layer count only after reviewing preflight/model measurements):
+
+```powershell
+$verification = Join-Path $env:LOCALAPPDATA 'BEAN-LYF\verification'
+New-Item -ItemType Directory -Force $verification | Out-Null
+$PSVersionTable | ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 (Join-Path $verification 'powershell-version.json')
+$Launch = @{
+  Executable = "$env:LOCALAPPDATA\BEAN-LYF\runtime-source\llama.cpp-b12854\build\bin\Release\llama-server.exe"
+  ModelDirectory = "$env:LOCALAPPDATA\BEAN-LYF\models\riishe-qwen35-9b-q4km"
+  Prompt = 'Explain how PowerShell preserves a prompt containing spaces.'
+  ConversationId = 'riishe-launch-evidence'
+  GpuLayers = 48
+  DeviceIndex = 0
+  ContextSize = 4096
+}
+& .\tools\windows\riishe\Run-Riishe.ps1 @Launch
+$NativeExitCode = $LASTEXITCODE
+Write-Host "Captured native bean-ai exit code: $NativeExitCode"
+```
+
+The timestamped `riishe-*.log` transcript contains the argument-vector JSON, streamed model stdout, CLI stderr/completion metadata, native exit code, and script diagnostics. The `Test-Riishe-E2E.ps1` report separately links per-turn stdout/stderr, runtime logs, startup/shutdown checks, actual assistant text, cancellation/timeout outcomes, and measured performance fields. Preserve these local artifacts; review and redact private prompt/response content before sharing them.
+
+To verify Windows argument boundaries and native exit-code behavior independently of model inference, run the Pester native stub suite; it writes each actual argv element as Base64 to a temporary record, including values containing spaces:
+
+```powershell
+Invoke-Pester .\tests\windows\Run-Riishe.NativeArgs.Tests.ps1 -Output Detailed
+```
+
+The Pester suite is pending on a Windows host with PowerShell and Pester. Python static checks on non-Windows only verify the committed argument-vector definition and invocation; they do **not** prove PowerShell executed the script or that Windows forwarded arguments.
+
+Run the complete offline E2E command after installation and validation (the switch is only an operator attestation; it does not isolate the network):
+
+```powershell
+$E2E = @{
+  Executable = "$env:LOCALAPPDATA\BEAN-LYF\runtime-source\llama.cpp-b12854\build\bin\Release\llama-server.exe"
+  ModelDirectory = "$env:LOCALAPPDATA\BEAN-LYF\models\riishe-qwen35-9b-q4km"
+  GpuLayers = 48
+  DeviceIndex = 0
+  ContextSize = 4096
+  ConfirmNetworkDisconnected = $true
+}
+& .\tools\windows\riishe\Test-Riishe-E2E.ps1 @E2E
+```
+
 Example (replace paths and layer count only after reviewing preflight/model measurements):
 
 ```powershell
@@ -102,14 +150,9 @@ Example (replace paths and layer count only after reviewing preflight/model meas
 $Revision = '5032137e231885dbd88e43b118c87b804b461a61'
 $RamBytes = [long](Read-Host 'Measured required system RAM in bytes')
 $VramBytes = [long](Read-Host 'Measured required GPU VRAM in bytes')
-$GpuLayers = [int](Read-Host 'Explicit GPU layer offload count from resource measurements')
-$DeviceIndex = [int](Read-Host 'NVIDIA device index selected from preflight')
 .\tools\windows\riishe\Install-Model.ps1 -RepositoryRevision $Revision `
   -MinimumRamBytes $RamBytes -MinimumVramBytes $VramBytes -AcceptThirdPartyLicense
-.\tools\windows\riishe\Test-Riishe-E2E.ps1 `
-  -Executable "$env:LOCALAPPDATA\BEAN-LYF\runtime-source\llama.cpp-b12854\build\bin\Release\llama-server.exe" `
-  -ModelDirectory "$env:LOCALAPPDATA\BEAN-LYF\models\riishe-qwen35-9b-q4km" `
-  -GpuLayers $GpuLayers -DeviceIndex $DeviceIndex -ConfirmNetworkDisconnected
+# Then use the single launch command and complete E2E command in the evidence-capture section above.
 ```
 
 The quoted revision and numeric values are operator inputs, not defaults to copy from this documentation. Review the immutable candidate lock and every log/report locally, then provide those artifacts to the maintainer without sending the model weights. A successful script is still subject to review of the evidence itself.
