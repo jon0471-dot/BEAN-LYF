@@ -165,7 +165,7 @@ func _run() -> void:
 	print("FORGE CHECK PHASE: basic Forge UI actions complete")
 	# Hierarchy and animation editing through the Forge UI.
 	ui._ask_new(); ui._confirmed(); ui.confirm.hide()
-	ui._add_part()
+	ui.kind.select(0); ui._add_part()
 	ui.kind.select(1); ui._add_part()
 	ui.selected = 1
 	ui.parent_select.select(1)
