@@ -22,6 +22,12 @@ static func _path(creature_id: String) -> String:
 	return ROOT.path_join(creature_id + ".json")
 
 
+static func _normalize_integer_field(target: Dictionary, key: String) -> void:
+	var value: Variant = target.get(key)
+	if typeof(value) == TYPE_FLOAT and is_finite(float(value)) and floorf(float(value)) == float(value):
+		target[key] = int(value)
+
+
 static func load_catalog() -> Dictionary:
 	var problem := ensure_root()
 	if not problem.is_empty():
@@ -67,11 +73,17 @@ static func load_creature(creature_id: String) -> Dictionary:
 	if typeof(parsed) != TYPE_DICTIONARY or not parsed.has_all(["blueprint", "life_profile"]):
 		return {"error": "Creature record is invalid."}
 	var bp: Dictionary = parsed.blueprint
+	_normalize_integer_field(bp, "schema")
+	if typeof(bp.get("body")) == TYPE_DICTIONARY:
+		_normalize_integer_field(bp.body, "eyes")
+	if typeof(bp.get("growth")) == TYPE_DICTIONARY:
+		_normalize_integer_field(bp.growth, "experience_to_grow")
 	var validation := TypedBlueprint.validate(bp)
 	if not validation.is_empty() or str(bp.id) != creature_id:
 		return {"error": "Saved creature blueprint failed validation: " + validation}
 	var life: Dictionary = parsed.life_profile
-	validation = LifeStore.validate_profile(life)
+	var life_store = LifeStore.new()
+	validation = life_store.validate(life)
 	if not validation.is_empty() or str(life.creature_id) != creature_id:
 		return {"error": "Saved creature life profile failed validation: " + validation}
 	return {
@@ -115,7 +127,8 @@ static func save_creature(
 	problem = TypedBlueprint.validate(blueprint)
 	if not problem.is_empty():
 		return {"error": problem}
-	problem = LifeStore.validate_profile(life_profile)
+	var life_store = LifeStore.new()
+	problem = life_store.validate(life_profile)
 	if not problem.is_empty():
 		return {"error": problem}
 	if (
@@ -167,7 +180,8 @@ static func create_life_profile(blueprint: Dictionary) -> Dictionary:
 	var validation := TypedBlueprint.validate(blueprint)
 	if not validation.is_empty():
 		return {"error": validation}
-	var profile := LifeStore.fresh_profile(str(blueprint.id), str(blueprint.name))
+	var life_store = LifeStore.new()
+	var profile: Dictionary = life_store.fresh_profile(str(blueprint.id), str(blueprint.name))
 	profile.identity.description = str(blueprint.description)
 	profile.identity.attributes = {
 		"species": str(blueprint.species),

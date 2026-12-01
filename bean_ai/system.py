@@ -17,6 +17,7 @@ from .core import AppConfig, EventBus, LifecycleState
 from .hardware import HardwareSnapshot, detect_hardware
 from .llama_server import LlamaCppServerBackend, LlamaCppServerConfig
 from .memory import MemoryStore
+from .creature_platform import CreaturePlatform, CreaturePlatformError
 from .models import ModelError, ModelRegistry
 from .ngram_backend import NGramBackend
 from .resources import ResourceManager
@@ -62,6 +63,7 @@ class LocalAIPlatform:
         self.registry: ModelRegistry | None = None
         self.resources: ResourceManager | None = None
         self.memory: MemoryStore | None = None
+        self.creatures: CreaturePlatform | None = None
         self.agents: AgentRuntime | None = None
         self.conversations: RiiSheConversationService | None = None
         self.tools: ToolRegistry | None = None
@@ -83,6 +85,7 @@ class LocalAIPlatform:
                 root.mkdir(parents=True, exist_ok=True)
             self.hardware = detect_hardware()
             self.memory = MemoryStore(self.config.database_path)
+            self.creatures = CreaturePlatform(self.config.database_path)
             self.registry = ModelRegistry(self.config.model_dirs)
             self._discover_manifests()
             ram = self.hardware.available_memory_bytes
@@ -122,6 +125,8 @@ class LocalAIPlatform:
                     await self.resources.close()
                 except Exception:
                     pass
+            if self.creatures:
+                self.creatures.close()
             if self.memory:
                 self.memory.close()
             raise
@@ -163,6 +168,19 @@ class LocalAIPlatform:
             "riishe.chat.poll": self._rpc_chat_poll,
             "riishe.chat.cancel": self._rpc_chat_cancel,
             "riishe.chat.close": self._rpc_chat_close,
+            "creature.status": self._rpc_creature_status,
+            "creature.sync.apply": self._rpc_creature_sync,
+            "creature.brain.get": self._rpc_creature_brain_get,
+            "creature.memories.search": self._rpc_creature_memories,
+            "creature.knowledge.add": self._rpc_creature_knowledge_add,
+            "creature.knowledge.forget": self._rpc_creature_knowledge_forget,
+            "creature.training.create": self._rpc_creature_training_create,
+            "creature.training.practice": self._rpc_creature_training_practice,
+            "creature.skills.list": self._rpc_creature_skills,
+            "creature.brain.decide": self._rpc_creature_decide,
+            "creature.action.request": self._rpc_creature_action_request,
+            "creature.action.result": self._rpc_creature_action_result,
+            "creature.activity.list": self._rpc_creature_activity,
         }
         self.rpc = LocalRPCServer(methods, port=port, max_body_bytes=16 * 1024 * 1024)
         self.rpc.start()
@@ -521,6 +539,94 @@ class LocalAIPlatform:
             self._chat_jobs.pop(request_id, None)
         return {"status": "success", "closed": True}
 
+    @staticmethod
+    def _creature_params(params: dict[str, Any], expected: set[str]) -> None:
+        if set(params) != expected or params.get("contract_version") != 1:
+            raise CreaturePlatformError("creature RPC contract version or fields are invalid")
+
+    @staticmethod
+    def _creature_error(exc: Exception) -> dict[str, Any]:
+        return {"status": "error", "error": str(exc)[:512]}
+
+    def _rpc_creature_status(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._creature_params(params, {"contract_version"})
+        assert self.creatures is not None
+        return {"status": "ready", **self.creatures.status()}
+
+    def _rpc_creature_sync(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._creature_params(params, {"contract_version", "event"})
+        assert self.creatures is not None
+        try:
+            return {"status": "success", **self.creatures.apply_event(params["event"])}
+        except CreaturePlatformError as exc:
+            return self._creature_error(exc)
+
+    def _rpc_creature_brain_get(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._creature_params(params, {"contract_version", "creature_id"})
+        assert self.creatures is not None
+        try:
+            return {"status": "success", **self.creatures.get_brain(params["creature_id"])}
+        except CreaturePlatformError as exc:
+            return self._creature_error(exc)
+
+    def _rpc_creature_memories(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._creature_params(params, {"contract_version", "creature_id", "query", "limit"})
+        assert self.creatures is not None
+        try:
+            return {"status": "success", **self.creatures.search_memories(params["creature_id"], params["query"], params["limit"])}
+        except CreaturePlatformError as exc:
+            return self._creature_error(exc)
+
+    def _rpc_creature_knowledge_add(self, params: dict[str, Any]) -> dict[str, Any]:
+        return self._rpc_creature_mutation(params, "knowledge.add")
+
+    def _rpc_creature_knowledge_forget(self, params: dict[str, Any]) -> dict[str, Any]:
+        return self._rpc_creature_mutation(params, "knowledge.forget")
+
+    def _rpc_creature_training_create(self, params: dict[str, Any]) -> dict[str, Any]:
+        return self._rpc_creature_mutation(params, "skill.lesson")
+
+    def _rpc_creature_training_practice(self, params: dict[str, Any]) -> dict[str, Any]:
+        return self._rpc_creature_mutation(params, "skill.practice")
+
+    def _rpc_creature_action_request(self, params: dict[str, Any]) -> dict[str, Any]:
+        return self._rpc_creature_mutation(params, "task.propose")
+
+    def _rpc_creature_action_result(self, params: dict[str, Any]) -> dict[str, Any]:
+        return self._rpc_creature_mutation(params, "task.result")
+
+    def _rpc_creature_mutation(self, params: dict[str, Any], expected_kind: str) -> dict[str, Any]:
+        self._creature_params(params, {"contract_version", "event"})
+        event = params["event"]
+        if not isinstance(event, dict) or event.get("kind") != expected_kind:
+            return {"status": "error", "error": "creature event does not match the requested operation"}
+        return self._rpc_creature_sync(params)
+
+    def _rpc_creature_skills(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._creature_params(params, {"contract_version", "creature_id"})
+        assert self.creatures is not None
+        try:
+            return {"status": "success", **self.creatures.list_skills(params["creature_id"])}
+        except CreaturePlatformError as exc:
+            return self._creature_error(exc)
+
+    def _rpc_creature_decide(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._creature_params(params, {"contract_version", "creature_id", "identity", "physical", "query"})
+        assert self.creatures is not None
+        try:
+            result = self.creatures.decide(params["creature_id"], params["identity"], params["physical"], params["query"])
+            return {"status": "success", **result}
+        except (CreaturePlatformError, TypeError, ValueError) as exc:
+            return self._creature_error(exc)
+
+    def _rpc_creature_activity(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._creature_params(params, {"contract_version", "creature_id", "limit"})
+        assert self.creatures is not None
+        try:
+            return {"status": "success", **self.creatures.list_tasks(params["creature_id"], params["limit"])}
+        except CreaturePlatformError as exc:
+            return self._creature_error(exc)
+
     def _rpc_status(self, _params: dict[str, Any]) -> dict[str, Any]:
         return {
             "state": self.state.value,
@@ -656,6 +762,8 @@ class LocalAIPlatform:
                     await self.resources.close()
                 except Exception as exc:
                     errors.append(f"Resource manager shutdown: {exc}")
+            if self.creatures:
+                self.creatures.close()
             if self.memory:
                 self.memory.close()
         finally:

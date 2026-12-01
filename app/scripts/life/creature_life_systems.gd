@@ -189,15 +189,15 @@ static func validate_profile_data(profile: Dictionary) -> String:
 			return "Creature skill mastery or confidence is invalid."
 		if typeof(skill.last_practiced_unix) != TYPE_INT or skill.last_practiced_unix < 0:
 			return "Creature skill practice timestamp is invalid."
-	for example in skill.examples:
-		if typeof(example) != TYPE_DICTIONARY or not example.has_all(["input", "expected", "kind"]):
-			return "Creature skill example is invalid."
-		if (
-			not _valid_text(example.input, 2000)
-			or not _valid_text(example.expected, 2000)
-			or example.kind not in ["demonstration", "instruction", "correction"]
-		):
-			return "Creature skill example text or type is invalid."
+		for example in skill.examples:
+			if typeof(example) != TYPE_DICTIONARY or not example.has_all(["input", "expected", "kind"]):
+				return "Creature skill example is invalid."
+			if (
+				not _valid_text(example.input, 2000)
+				or not _valid_text(example.expected, 2000)
+				or example.kind not in ["demonstration", "instruction", "correction"]
+			):
+				return "Creature skill example text or type is invalid."
 	if typeof(profile.agent_tasks) != TYPE_ARRAY or profile.agent_tasks.size() > 256:
 		return "Creature agent task audit is invalid."
 	for task in profile.agent_tasks:

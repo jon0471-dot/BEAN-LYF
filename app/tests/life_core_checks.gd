@@ -250,25 +250,34 @@ func _run() -> void:
 	check(corrected.error.is_empty() and corrected.blueprint.personality.temperament == "calm and affectionate", "typed creature draft supports validated manual correction")
 	check(not TypedBlueprint.validate({"schema": 1}).is_empty(), "malformed typed creature blueprints fail closed")
 	var draft: Dictionary = CreatureReview.draft_from_prompt("A gentle turquoise curious creature with two eyes")
-	check(draft.error.is_empty() and draft.generation_mode == "local_editable_draft_not_model_generation" and draft.provider_state.contains("No configured language model"), "local parser preview is labeled honestly and never claims inference")
-	var reviewed_projection: Dictionary = CreatureReview.to_forge_blueprint(draft.blueprint, draft.project)
-	check(reviewed_projection.error.is_empty() and reviewed_projection.blueprint.id == draft.blueprint.id, "reviewed typed creature projects into existing stable-ID Forge collection format")
-	var instantiated: Dictionary = repository.save_creature(reviewed_projection.blueprint, 0)
-	check(instantiated.error.is_empty(), "reviewed creature is saved in existing collection repository")
-	var typed_life: Dictionary = repository.get_life_profile(draft.blueprint.id)
-	var typed_profile: Dictionary = typed_life.profile
-	typed_profile.identity.attributes = {"species": draft.blueprint.species, "traits": "curious", "habitat": draft.blueprint.body.habitat, "preference_food": "berry", "needs_profile": JSON.stringify(draft.blueprint.needs_profile)}
-	var habitat_created: Dictionary = repository.create_environment("Typed Creature Habitat")
-	typed_profile.simulation.environment_id = habitat_created.environment.id
-	typed_profile.simulation.position = {"x": habitat_created.environment.width * 0.5, "y": habitat_created.environment.height * 0.5}
-	var typed_life_saved: Dictionary = repository.save_life_profile(typed_profile, int(typed_life.revision))
-	habitat_created.environment.placements.append(EnvironmentData.placement(str(draft.blueprint.id), typed_profile.simulation.position.x, typed_profile.simulation.position.y))
-	var habitat_saved: Dictionary = repository.environments.save(habitat_created.environment, int(habitat_created.revision))
-	var typed_archive: Dictionary = CreatureTypedCatalog.save_creature(draft.blueprint, typed_profile, 0)
-	check(typed_life_saved.error.is_empty() and habitat_saved.error.is_empty() and typed_archive.error.is_empty(), "typed creature, life state and habitat placement persist together through existing stores")
-	var placed_habitat: Dictionary = repository.environments.load_latest(habitat_created.environment.id)
-	check(placed_habitat.error.is_empty() and placed_habitat.environment.placements.size() == 1 and placed_habitat.environment.placements[0].creature_id == draft.blueprint.id, "creature instantiation creates a persistent habitat placement")
-	check(CreatureTypedCatalog.load_creature(str(draft.blueprint.id)).error.is_empty(), "complete typed blueprint archive survives reload")
+	var draft_valid: bool = str(draft.get("error", "")).is_empty()
+	check(draft_valid and draft.get("generation_mode", "") == "local_editable_draft_not_model_generation" and str(draft.get("provider_state", "")).contains("No configured language model"), "local parser preview is labeled honestly and never claims inference")
+	if not draft_valid:
+		check(false, "local typed creature draft returned a validation error: " + str(draft.get("error", "missing error detail")))
+	else:
+		var unsafe_project: Dictionary = draft.project.duplicate(true)
+		unsafe_project.specification.proportions.body_width = 21.0
+		var unsafe_typed: Dictionary = TypedBlueprint.from_project(unsafe_project)
+		check(not TypedBlueprint.validate(unsafe_typed).is_empty(), "typed creature projection does not sanitize out-of-range body proportions")
+		var reviewed_projection: Dictionary = CreatureReview.to_forge_blueprint(draft.blueprint, draft.project)
+		check(reviewed_projection.error.is_empty() and reviewed_projection.blueprint.id == draft.blueprint.id, "reviewed typed creature projects into existing stable-ID Forge collection format")
+		var instantiated: Dictionary = repository.save_creature(reviewed_projection.blueprint, 0)
+		check(instantiated.error.is_empty(), "reviewed creature is saved in existing collection repository")
+		var typed_life: Dictionary = repository.get_life_profile(draft.blueprint.id)
+		var typed_profile: Dictionary = typed_life.profile
+		typed_profile.identity.attributes = {"species": draft.blueprint.species, "traits": "curious", "habitat": draft.blueprint.body.habitat, "preference_food": "berry", "needs_profile": JSON.stringify(draft.blueprint.needs_profile)}
+		var habitat_created: Dictionary = repository.create_environment("Typed Creature Habitat")
+		typed_profile.simulation.environment_id = habitat_created.environment.id
+		typed_profile.simulation.position = {"x": habitat_created.environment.width * 0.5, "y": habitat_created.environment.height * 0.5}
+		var typed_life_saved: Dictionary = repository.save_life_profile(typed_profile, int(typed_life.revision))
+		habitat_created.environment.placements.append(EnvironmentData.placement(str(draft.blueprint.id), typed_profile.simulation.position.x, typed_profile.simulation.position.y))
+		var habitat_saved: Dictionary = repository.environments.save(habitat_created.environment, int(habitat_created.revision))
+		var typed_archive: Dictionary = CreatureTypedCatalog.save_creature(draft.blueprint, typed_profile, 0)
+		check(typed_life_saved.error.is_empty() and habitat_saved.error.is_empty() and typed_archive.error.is_empty(), "typed creature, life state and habitat placement persist together through existing stores")
+		var placed_habitat: Dictionary = repository.environments.load_latest(habitat_created.environment.id)
+		check(placed_habitat.error.is_empty() and placed_habitat.environment.placements.size() == 1 and placed_habitat.environment.placements[0].creature_id == draft.blueprint.id, "creature instantiation creates a persistent habitat placement")
+		var typed_reloaded: Dictionary = CreatureTypedCatalog.load_creature(str(draft.blueprint.id))
+		check(typed_reloaded.error.is_empty(), "complete typed blueprint archive survives reload: " + str(typed_reloaded.get("error", "")))
 
 	print("M5.2 LIFE CORE: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)

@@ -2,13 +2,13 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+import uuid
 from pathlib import Path
 
 from bean_ai.adapters import AdapterError, MultimodalAdapterRegistry
@@ -718,56 +718,106 @@ class LifeCoreBoundaryTests(unittest.TestCase):
 
 
 class CreaturePlatformTests(unittest.TestCase):
-    def test_persistent_owner_and_creature_isolation(self):
+    @staticmethod
+    def _event(creature_id, sequence, kind, payload, event_id=None):
+        return {"schema_version": 1, "event_id": event_id or str(uuid.uuid4()),
+                "sequence": sequence, "creature_id": creature_id, "kind": kind, "payload": payload}
+
+    def _create_synced_brain(self, platform, creature_id, *, life_revision=1, sequence=1):
+        identity = CreaturePlatform.canonical_identity(creature_id, life_revision, name="Fern", description="A creature")
+        physical = {"needs": {"hunger": 0.9, "energy": 0.8, "rest": 0.8, "curiosity": 0.5, "comfort": 0.8, "social": 0.8},
+                    "development": {"health": 1.0, "thirst": 0.2, "mood": 0.6}, "habitat_id": "habitat-1"}
+        event = self._event(creature_id, sequence, "life.snapshot", {"identity": identity, "physical": physical})
+        return event, identity, physical, platform.apply_event(event)
+
+    def test_identity_sync_idempotency_replay_isolation_and_restart(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "creatures.sqlite3"
+            path = Path(directory) / "platform.sqlite3"
+            creature_a, creature_b = str(uuid.uuid4()), str(uuid.uuid4())
             platform = CreaturePlatform(path)
-            first = platform.create("owner-a", "Fern")
-            second = platform.create("owner-a", "Moss")
-            profile_a = first["profile"]["creature_id"]
-            profile_b = second["profile"]["creature_id"]
-            platform.feed("owner-a", profile_a, "berry", preference="berry")
-            with self.assertRaises(CreaturePlatformError):
-                platform.load("owner-b", profile_a)
-            self.assertEqual(platform.load("owner-a", profile_b)["profile"]["development"]["trust"], 0.0)
+            life_event, _, _, synced = self._create_synced_brain(platform, creature_a)
+            self.assertEqual(synced["life_revision"], 1)
+            knowledge_event = self._event(creature_a, 2, "knowledge.add", {
+                "item_id": str(uuid.uuid4()), "source": "Owner field note",
+                "text": "Moonflowers open at night", "owner_confirmed": True})
+            added = platform.apply_event(knowledge_event)
+            duplicate = platform.apply_event(knowledge_event)
+            self.assertFalse(added["duplicate"])
+            self.assertTrue(duplicate["duplicate"])
+            self.assertEqual(added["cognitive_revision"], duplicate["cognitive_revision"])
+            self._create_synced_brain(platform, creature_b)
+            self.assertEqual(len(platform.get_brain(creature_b)["brain"]["knowledge"]), 0)
             platform.close()
             restarted = CreaturePlatform(path)
-            loaded = restarted.load("owner-a", profile_a)
-            self.assertEqual(loaded["revision"], 2)
-            self.assertGreater(loaded["profile"]["development"]["trust"], 0.0)
+            recovered = restarted.get_brain(creature_a)
+            self.assertEqual(recovered["identity"]["creature_id"], creature_a)
+            self.assertEqual(len(recovered["brain"]["knowledge"]), 1)
+            self.assertEqual(recovered["last_sequence"], 2)
+            memories = restarted.search_memories(creature_a, "moonflowers night")
+            self.assertEqual(len(memories["memories"]), 1)
+            # Replaying after service restart is still idempotent.
+            self.assertTrue(restarted.apply_event(knowledge_event)["duplicate"])
+            with self.assertRaises(CreaturePlatformError):
+                restarted.apply_event(self._event(creature_a, 3, "knowledge.add", {
+                    "item_id": str(uuid.uuid4()), "source": "implicit", "text": "No consent"}))
+            self.assertEqual(restarted.get_brain(creature_a)["last_sequence"], 2)
             restarted.close()
 
-    def test_consent_knowledge_deletion_and_owner_taught_skill(self):
+    def test_training_persists_and_stale_identity_updates_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
-            platform = CreaturePlatform(Path(directory) / "life.sqlite3")
-            creature_id = platform.create("owner", "Fern")["profile"]["creature_id"]
-            with self.assertRaises(CreaturePlatformError):
-                platform.introduce_knowledge("owner", creature_id, "note", "private fact")
-            introduced = platform.introduce_knowledge("owner", creature_id, "garden notebook", "Moonflowers open at night", owner_confirmed=True)
-            knowledge_id = introduced["result"]["knowledge_id"]
-            self.assertEqual(len(introduced["profile"]["knowledge"]), 1)
-            forgotten = platform.forget_knowledge("owner", creature_id, knowledge_id)
-            self.assertEqual(forgotten["profile"]["knowledge"], [])
-            self.assertEqual(forgotten["profile"]["memories"], [])
-            lesson = platform.teach("owner", creature_id, "gentle greeting", "owner returns", "approach slowly")
-            practiced = platform.record_practice("owner", creature_id, lesson["result"]["skill_id"], "owner returns", success=True, feedback="calm")
-            self.assertGreater(practiced["result"]["mastery"], 0.0)
-            self.assertEqual(practiced["profile"]["skills"][0]["successes"], 1)
+            path = Path(directory) / "platform.sqlite3"
+            creature_id = str(uuid.uuid4())
+            platform = CreaturePlatform(path)
+            _, identity, physical, _ = self._create_synced_brain(platform, creature_id)
+            stale_identity = CreaturePlatform.canonical_identity(creature_id, 0, name="Fern", description="A creature")
+            with self.assertRaisesRegex(CreaturePlatformError, "stale Life Core state"):
+                platform.decide(creature_id, stale_identity, physical)
+            lesson = self._event(creature_id, 2, "skill.lesson", {
+                "name": "gentle greeting", "description": "Greet calmly", "input": "owner returns",
+                "expected": "approach slowly", "kind": "demonstration"})
+            lesson_result = platform.apply_event(lesson)
+            skill_id = lesson_result["result"]["skill_id"]
+            practice = self._event(creature_id, 3, "skill.practice", {
+                "skill_id": skill_id, "input": "owner returns", "owner_success": True, "feedback": "calm"})
+            platform.apply_event(practice)
+            skill = platform.list_skills(creature_id)["skills"][0]
+            self.assertGreater(skill["mastery"], 0.0)
+            self.assertEqual(len(skill["practice_history"]), 1)
+            decision = platform.decide(creature_id, identity, physical, "gentle greeting")
+            self.assertEqual(decision["reasoning_mode"], "deterministic_life_policy_not_language_model")
+            self.assertEqual(decision["action"], "seek_resources")
             platform.close()
+            restarted = CreaturePlatform(path)
+            restored = restarted.list_skills(creature_id)["skills"][0]
+            self.assertEqual(restored["id"], skill_id)
+            self.assertEqual(restored["successes"], 1)
+            self.assertEqual(len(restored["practice_history"]), 1)
+            restarted.close()
 
-    def test_safe_deterministic_cycle_and_task_permission_boundary(self):
+    def test_permission_boundary_and_unsupported_actions_fail_closed(self):
         with tempfile.TemporaryDirectory() as directory:
-            platform = CreaturePlatform(Path(directory) / "life.sqlite3")
-            creature_id = platform.create("owner", "Fern")["profile"]["creature_id"]
-            proposed = platform.propose_task("owner", creature_id, "run a script", "execute code", "execute_code")
-            self.assertEqual(proposed["result"]["status"], "awaiting_approval")
+            platform = CreaturePlatform(Path(directory) / "platform.sqlite3")
+            creature_id = str(uuid.uuid4())
+            self._create_synced_brain(platform, creature_id)
+            unsupported = self._event(creature_id, 2, "task.propose", {
+                "task_id": str(uuid.uuid4()), "request": "run code", "objective": "execute arbitrary code",
+                "action": "execute_code", "owner_approved": True})
+            denied = platform.apply_event(unsupported)
+            self.assertEqual(denied["result"]["task"]["status"], "denied")
+            safe = self._event(creature_id, 3, "task.propose", {
+                "task_id": str(uuid.uuid4()), "request": "rest", "objective": "recover",
+                "action": "rest", "owner_approved": True})
+            proposed = platform.apply_event(safe)
+            self.assertEqual(proposed["result"]["task"]["permission"], "allowed_safe_in_app")
+            result = self._event(creature_id, 4, "task.result", {
+                "task_id": proposed["result"]["task"]["id"], "result": "Rested in habitat", "success": True})
+            platform.apply_event(result)
+            activity = platform.list_tasks(creature_id)
+            self.assertEqual(activity["tasks"][-1]["status"], "completed")
             with self.assertRaises(CreaturePlatformError):
-                platform.feed("owner", creature_id, "shell")
-            cycle = platform.run_cycle("owner", creature_id)
-            self.assertEqual(cycle["result"]["task"]["capability"], "idle")
-            self.assertEqual(cycle["result"]["reasoning_mode"], "deterministic_life_policy_not_language_model")
-            self.assertEqual(cycle["result"]["language_provider"], "not_used_by_this_deterministic_cycle")
-            self.assertTrue(any(task["permission"] == "awaiting_owner_approval" for task in cycle["profile"]["tasks"]))
+                platform.apply_event(self._event(creature_id, 6, "task.propose", {
+                    "task_id": str(uuid.uuid4()), "request": "skip", "objective": "skip sequence", "action": "idle"}))
+            self.assertEqual(platform.get_brain(creature_id)["last_sequence"], 4)
             platform.close()
 
 

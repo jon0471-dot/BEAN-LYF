@@ -55,6 +55,33 @@ GODOT = os.environ.get("RIISHE_GODOT_BIN", "")
 
 @unittest.skipUnless(GODOT and Path(GODOT).is_file(), "official Godot binary not configured")
 class RiisheGodotRPCIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_real_creature_brain_godot_client_syncs_recovers_and_isolates(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="bean-creature-godot-rpc-") as temporary:
+            base = Path(temporary)
+            platform = LocalAIPlatform(AppConfig(base / "data", (base / "models",)))
+            await platform.start()
+            server = platform.start_rpc()
+            try:
+                home = base / "godot-home"
+                home.mkdir()
+                env = os.environ.copy()
+                env.update({
+                    "HOME": str(home), "XDG_DATA_HOME": str(home / ".local" / "share"),
+                    "XDG_CONFIG_HOME": str(home / ".config"), "XDG_CACHE_HOME": str(home / ".cache"),
+                    "GODOT_SILENCE_ROOT_WARNING": "1",
+                })
+                result = await asyncio.to_thread(
+                    subprocess.run,
+                    [GODOT, "--headless", "--path", str(ROOT / "app"), "--script",
+                     "res://tests/creature_brain_rpc_checks.gd", "--", server.address, server.token],
+                    cwd=ROOT, env=env, capture_output=True, text=True, timeout=180, check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + "\\n" + result.stderr)
+                self.assertIn("CREATURE GODOT RPC CHECKS:", result.stdout)
+                self.assertIn("0 failed", result.stdout)
+            finally:
+                await platform.close()
+
     async def test_real_frontend_client_streams_displays_switches_and_deletes(self) -> None:
         with tempfile.TemporaryDirectory(prefix="riishe-godot-rpc-") as temporary:
             base = Path(temporary)
