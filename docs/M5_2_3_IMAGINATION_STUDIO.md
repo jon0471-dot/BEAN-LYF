@@ -1,6 +1,6 @@
 # M5.2.3 — Imagination-to-Creature Studio
 
-**Status (2026-11-29): in progress; not accepted.** Work is on `arena/7fd2f066-bean-lyf`. Source changes have received a local GDScript grammar parse and the Python repository/application regression suites passed, but official Godot 4.7.2 import/runtime/rendering, restart acceptance, screenshots, and manual visual inspection have not yet run for this change. Do not treat this report as a release gate or visual sign-off.
+**Status (2026-11-29): in progress; not accepted.** Work is on `arena/7fd2f066-bean-lyf`. Source changes have received a local GDScript grammar parse and the Python repository/application regression suites passed. Official Godot 4.7.2 run `46569162025` was attempted, but failed during main-script parse checks (unresolved catalog symbol and inferred save-return types); the new runtime suite was not reached. Those reported source issues have been corrected locally and require a fresh official run. Rendering, restart acceptance, screenshots and manual visual inspection remain unverified. Do not treat this report as a release gate or visual sign-off.
 
 ## Scope and architecture
 
@@ -25,7 +25,7 @@ Drafts live in a separate, capped, revisioned local draft store. The Studio crea
 
 Local checks run in this continuation: `gdparse` accepted the edited/new GDScript files; `git diff --check` passed; `python -m unittest discover -s tests -q` passed 117 tests (4 skipped); and `python -m unittest discover -s app/tests -q` passed 12 tests. The first Python run caught an existing navigation-contract expectation after an initial insertion shifted RIISHE's position; navigation order was corrected and the full suite then passed. These checks do **not** compile GDScript in Godot or execute the new Godot test.
 
-The workflow now asks the official Godot 4.7.2 job to run the new suite and capture images as evidence, but it has not yet run on this working tree. The checkout has no local Godot executable. Historical M5.2.2 evidence remains headless CI run `46565790375` for `789aab2b56cbbd4bbed78312187548fdd47fb2d4`; it proved that the earlier engine tests passed, not visual sign-off. See [M5.2.2 living-creature report](M5_2_2_LIVING_CREATURES.md).
+The workflow asks the official Godot 4.7.2 job to run the new suite and capture images as evidence. Its latest run (`46569162025`) failed before executing the new suite; a corrected commit and rerun are required. The checkout has no local Godot executable. Historical M5.2.2 evidence remains headless CI run `46565790375` for `789aab2b56cbbd4bbed78312187548fdd47fb2d4`; it proved that the earlier engine tests passed, not visual sign-off. See [M5.2.2 living-creature report](M5_2_2_LIVING_CREATURES.md).
 
 ## Outstanding acceptance / limits
 

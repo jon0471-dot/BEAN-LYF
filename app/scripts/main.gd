@@ -1306,7 +1306,7 @@ func _approve_imagination_creature(raw_blueprint: Dictionary, requested_habitat_
 		candidate.id = ForgeBlueprint.uuid()
 		if not repo.load_creature(str(candidate.id)).get("error", "").is_empty():
 			candidate.id = ForgeBlueprint.uuid()
-		var created_profile: Dictionary = CreatureCatalog.create_life_profile(candidate)
+		var created_profile: Dictionary = CreatureTypedCatalog.create_life_profile(candidate)
 		if not str(created_profile.get("error", "")).is_empty():
 			return {"error": "Life Core initialization failed: " + str(created_profile.error)}
 		profile = created_profile.life_profile
@@ -1414,29 +1414,29 @@ func _approve_imagination_creature(raw_blueprint: Dictionary, requested_habitat_
 			CreatureTypedCatalog.save_creature(old_typed.blueprint, old_life.profile, int(saved_typed.revision))
 			repo.save_creature(old_forge.blueprint, int(saved_forge.revision))
 		else:
-			CreatureCatalog.delete_creature(str(candidate.id), true)
+			CreatureTypedCatalog.delete_creature(str(candidate.id), true)
 			repo.trash_creature(str(candidate.id))
 		return {"error": "Habitat placement failed: " + str(saved_environment.error) + ". Best-effort profile/Forge rollback was attempted."}
 	var saved_previous_environment: Dictionary = {}
 	if moving_existing:
 		saved_previous_environment = repo.environments.save(previous_environment, previous_environment_revision)
 		if not str(saved_previous_environment.get("error", "")).is_empty():
-			var target_restore_after_detach := repo.environments.save(environment_before, int(saved_environment.revision))
+			var target_restore_after_detach: Dictionary = repo.environments.save(environment_before, int(saved_environment.revision))
 			if editing_existing:
-				CreatureCatalog.save_creature(old_typed.blueprint, old_life.profile, int(saved_typed.revision))
+				CreatureTypedCatalog.save_creature(old_typed.blueprint, old_life.profile, int(saved_typed.revision))
 				repo.save_creature(old_forge.blueprint, int(saved_forge.revision))
 			return {"error": "Old habitat detach failed: " + str(saved_previous_environment.error) + ". Target rollback: " + str(target_restore_after_detach.get("error", "restored")) + ". Creature rollback was attempted."}
 	var saved_life: Dictionary = repo.save_life_profile(profile, life_revision_before)
 	if not str(saved_life.get("error", "")).is_empty():
-		var target_restore_after_life_failure := repo.environments.save(environment_before, int(saved_environment.revision))
+		var target_restore_after_life_failure: Dictionary = repo.environments.save(environment_before, int(saved_environment.revision))
 		var old_habitat_restore := {"error": "not required"}
 		if moving_existing:
 			old_habitat_restore = repo.environments.save(previous_environment_before, int(saved_previous_environment.revision))
 		if editing_existing:
-			CreatureCatalog.save_creature(old_typed.blueprint, old_life.profile, int(saved_typed.revision))
+			CreatureTypedCatalog.save_creature(old_typed.blueprint, old_life.profile, int(saved_typed.revision))
 			repo.save_creature(old_forge.blueprint, int(saved_forge.revision))
 		else:
-			CreatureCatalog.delete_creature(str(candidate.id), true)
+			CreatureTypedCatalog.delete_creature(str(candidate.id), true)
 			repo.trash_creature(str(candidate.id))
 		return {"error": "Life Core state failed to persist: " + str(saved_life.error) + ". Habitat rollback: " + str(target_restore_after_life_failure.get("error", "restored")) + "; previous habitat rollback: " + str(old_habitat_restore.get("error", "restored")) + ". Canonical/Forge rollback was attempted."}
 	if creature_brain_client != null:
