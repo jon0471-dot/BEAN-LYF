@@ -43,10 +43,11 @@ func _run() -> void:
 		"development": {"health": 1.0, "thirst": 0.2, "mood": 0.6}, "goals": [],
 	}
 	var snapshot: Dictionary = await client.synchronize_snapshot(profile, 1)
+	print("CREATURE_SNAPSHOT_RESULT=" + JSON.stringify(snapshot))
 	check(snapshot.get("status") == "success", "Godot snapshot is authenticated, versioned and acknowledged by Python")
 	var brain: Dictionary = await client.brain_get(creature_id)
 	check(brain.get("status") == "success" and brain.get("identity", {}).get("creature_id") == creature_id,
-		"Godot retrieves the exact canonical creature identity over RPC")
+		"Godot retrieves the exact canonical creature identity over RPC: " + JSON.stringify(brain))
 	var knowledge_id := Blueprint.uuid()
 	var queued: Dictionary = client.record_event(creature_id, "knowledge.add", {
 		"item_id": knowledge_id, "source": "Godot owner note", "text": "Fern recognizes moonflowers", "owner_confirmed": true,
