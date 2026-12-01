@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sqlite3
 import tempfile
 import unittest
 import uuid
@@ -110,6 +111,41 @@ class CreatureRPCIntegrationTests(unittest.IsolatedAsyncioTestCase):
             brain = await self._rpc(server, "creature.brain.get", {"contract_version": 1, "creature_id": creature_id})
             self.assertEqual(brain["result"]["last_sequence"], 3)
             self.assertEqual(brain["result"]["brain"]["knowledge"][0]["id"], knowledge_id)
+        finally:
+            await platform.close()
+
+    async def test_injected_event_persistence_failure_rolls_back_and_retry_is_idempotent(self) -> None:
+        platform = LocalAIPlatform(self.config)
+        await platform.start()
+        try:
+            creature_id = str(uuid.uuid4())
+            event = {
+                "schema_version": 1, "event_id": str(uuid.uuid4()), "sequence": 1,
+                "creature_id": creature_id, "kind": "life.snapshot",
+                "payload": {
+                    "identity": {"contract": "bean.creature.identity", "schema_version": 1,
+                        "creature_id": creature_id, "profile_schema": 3, "life_revision": 1,
+                        "name": "Failure fixture", "description": "Disposable SQLite transaction fixture"},
+                    "physical": {"needs": {}, "development": {}, "habitat_id": ""},
+                },
+            }
+            assert platform.creatures is not None
+            platform.creatures._db.execute(
+                "CREATE TRIGGER inject_creature_event_write_failure "
+                "BEFORE INSERT ON creature_events BEGIN SELECT RAISE(ABORT, 'injected persistence fault'); END"
+            )
+            with self.assertRaises(sqlite3.IntegrityError):
+                platform.creatures.apply_event(event)
+            self.assertIsNone(platform.creatures._brain_row(creature_id), "brain row must roll back with the failed event receipt")
+            self.assertEqual(platform.creatures._db.execute("SELECT COUNT(*) FROM creature_events").fetchone()[0], 0)
+            platform.creatures._db.execute("DROP TRIGGER inject_creature_event_write_failure")
+            accepted = platform.creatures.apply_event(event)
+            replay = platform.creatures.apply_event(event)
+            self.assertFalse(accepted["duplicate"])
+            self.assertTrue(replay["duplicate"])
+            brain = platform.creatures.get_brain(creature_id)
+            self.assertEqual(brain["last_sequence"], 1)
+            self.assertEqual(brain["cognitive_revision"], 1)
         finally:
             await platform.close()
 
