@@ -454,7 +454,7 @@ func _populate_controls() -> void:
 	for key in proportion_controls:
 		proportion_controls[key].set_value_no_signal(float(blueprint.body.proportions.get(key, 1.0)))
 	for key in count_controls:
-		var body_key := "eyes" if key == "eyes" else key
+		var body_key: String = "eyes" if key == "eyes" else str(key)
 		var value := int(blueprint.body.eyes) if key == "eyes" else int(blueprint.body.anatomy.get(body_key, 0))
 		count_controls[key].set_value_no_signal(value)
 	temperament_input.text = str(blueprint.personality.temperament)
@@ -772,7 +772,7 @@ func _load_creature_selected(index: int) -> void:
 	var creature_id := str(creature_select.get_item_metadata(index))
 	var typed := CreatureCatalog.load_creature(creature_id)
 	if not str(typed.get("error", "")).is_empty():
-		var legacy := repository.load_creature(creature_id)
+			var legacy: Dictionary = repository.load_creature(creature_id)
 		if not str(legacy.get("error", "")).is_empty():
 			status_label.text = str(legacy.error)
 			return
@@ -783,7 +783,7 @@ func _load_creature_selected(index: int) -> void:
 		target_creature_revision = int(typed.revision)
 	target_creature_id = creature_id
 	draft_prompt = str(blueprint.description)
-	var linked := draft_store.find_by_creature_id(creature_id) if draft_store != null else {"error": ""}
+	var linked: Dictionary = draft_store.find_by_creature_id(creature_id) if draft_store != null else {"error": ""}
 	if str(linked.get("error", "")).is_empty():
 		draft_id = str(linked.snapshot.draft_id)
 		draft_revision = int(linked.snapshot.revision)

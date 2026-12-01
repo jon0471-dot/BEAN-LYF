@@ -199,7 +199,8 @@ func _cleanup_old_snapshots(path: String) -> void:
 			snapshots.append(file)
 	snapshots.sort()
 	while snapshots.size() > MAX_REVISIONS + 1:
-		var obsolete: String = snapshots.pop_front()
+		var obsolete: String = snapshots[0]
+		snapshots.remove_at(0)
 		dir.remove(obsolete)
 
 
