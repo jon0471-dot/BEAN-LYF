@@ -132,6 +132,7 @@ func save_draft(draft_id: String, blueprint: Dictionary, prompt: String, expecte
 	if prompt.length() > 4000 or expected_revision < 0 or expected_revision >= 9223372036854775806:
 		return {"error": "Draft prompt or revision is outside its safe range."}
 	var candidate := TypedBlueprint.migrate(blueprint)
+	_normalize_blueprint_numbers(candidate)
 	var problem := TypedBlueprint.validate(candidate)
 	if not problem.is_empty():
 		return {"error": "Draft not saved: " + problem}

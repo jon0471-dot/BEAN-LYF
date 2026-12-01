@@ -149,7 +149,7 @@ func run_all() -> void:
 	for chunk_index in range(projected_appendage_chunks):
 		projected_appendages_json += str(updated_forge_properties.get("anatomy_appendages_%02d" % chunk_index, ""))
 	var projected_appendages: Variant = JSON.parse_string(projected_appendages_json)
-	check(projected_appendages == studio.blueprint.body.anatomy.appendages, "Forge projection retains every structured custom attachment without truncation")
+	check(projected_appendages == studio.blueprint.body.anatomy.appendages, "Forge projection retains every structured custom attachment without truncation (actual=%s; expected=%s)" % [JSON.stringify(projected_appendages), JSON.stringify(studio.blueprint.body.anatomy.appendages)])
 	studio._undo()
 	check(int(studio.blueprint.body.anatomy.limbs) == original_limb_count, "studio undo restores the prior anatomy blueprint")
 	studio._redo()
