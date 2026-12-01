@@ -143,7 +143,10 @@ func load_intent(draft_id: String, draft_revision: int) -> Dictionary:
 	var file := FileAccess.open(_path(key), FileAccess.READ)
 	if file == null or file.get_length() > MAX_BYTES:
 		return {"error": "Approval intent cannot be read or exceeds the safety bound."}
-	var value_data: Variant = JSON.parse_string(file.get_as_text())
+	var parser := JSON.new()
+	if parser.parse(file.get_as_text()) != OK:
+		return {"error": "Approval intent is truncated or invalid JSON; preserve for manual repair."}
+	var value_data: Variant = parser.data
 	if typeof(value_data) != TYPE_DICTIONARY:
 		return {"error": "Approval intent schema is invalid."}
 	var value: Dictionary = value_data
