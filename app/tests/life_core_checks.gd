@@ -250,7 +250,7 @@ func _run() -> void:
 	check(corrected.error.is_empty() and corrected.blueprint.personality.temperament == "calm and affectionate", "typed creature draft supports validated manual correction")
 	check(not TypedBlueprint.validate({"schema": 1}).is_empty(), "malformed typed creature blueprints fail closed")
 	var draft: Dictionary = CreatureReview.draft_from_prompt("A gentle turquoise curious creature with two eyes")
-	var draft_valid := draft.get("error", "").is_empty()
+	var draft_valid: bool = str(draft.get("error", "")).is_empty()
 	check(draft_valid and draft.get("generation_mode", "") == "local_editable_draft_not_model_generation" and str(draft.get("provider_state", "")).contains("No configured language model"), "local parser preview is labeled honestly and never claims inference")
 	if not draft_valid:
 		check(false, "local typed creature draft returned a validation error: " + str(draft.get("error", "missing error detail")))
