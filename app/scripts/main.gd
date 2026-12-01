@@ -1314,7 +1314,7 @@ func _approve_studio_creature(raw_blueprint: Dictionary, requested_habitat_id: S
 		if not current.get("error", "").is_empty() or int(current.revision) not in [draft_revision, draft_revision + 1]:
 			return {"error": "Draft revision changed; refusing stale approval retry."}
 		if str(entry.get("state", "")) == "COMPLETED":
-			return {"error": "", "creature_id": str(entry.creature_id), "blueprint_revision": int(entry.plan.typed_revision) + 1, "pending_sync": false}
+			return {"error": "", "creature_id": str(entry.creature_id), "operation_id": str(entry.operation_id), "blueprint_revision": int(entry.plan.typed_revision) + 1, "pending_sync": false}
 		return ApprovalRecovery.new(self, approval_journal).resume(entry)
 	if not current.get("error", "").is_empty() or int(current.revision) != draft_revision or str(current.snapshot.get("approved_creature_id", "")) != "":
 		return {"error": "Draft revision changed or is already approved; reload before approval."}
