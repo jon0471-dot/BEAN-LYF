@@ -43,7 +43,7 @@ func run_all() -> void:
 	var blueprint: Dictionary = TypedBlueprint.from_project(parsed.project)
 	check(TypedBlueprint.validate(blueprint).is_empty(), "interpreted draft converts into the canonical typed blueprint")
 	check(blueprint.body.plan == "aquatic" and blueprint.body.anatomy.segments >= 4 and blueprint.body.proportions.width > 1.0, "description maps body plan, segments, scale and proportions")
-	check(blueprint.body.eyes == 4 and blueprint.body.eye_layout == "clustered" and blueprint.body.anatomy.heads == 2, "description maps multi-head and eye-group layout")
+	check(blueprint.body.eyes == 4 and blueprint.body.eye_layout == "clustered" and blueprint.body.anatomy.heads == 2, "description maps multi-head and eye-group layout (eyes=%s, layout=%s, heads=%s)" % [str(blueprint.body.eyes), str(blueprint.body.eye_layout), str(blueprint.body.anatomy.heads)])
 	check(blueprint.personality.traits.has("protective") and blueprint.personality.traits.has("curious") and blueprint.personality.preferences.food == "nectar", "personality and food preferences are independent structured fields")
 	check(blueprint.behavior.daily_habits.has("nocturnal") and blueprint.behavior.special_abilities.has("gliding"), "daily habits and special abilities are structured behavior data")
 
@@ -85,15 +85,18 @@ func run_all() -> void:
 	changed.personality.traits = ["calm", "protective", "curious"]
 	changed.appearance_version += 1
 	var saved_second: Dictionary = draft_store.save_draft(draft_id, changed, prompt, 1)
-	check(saved_second.get("error", "").is_empty() and int(saved_second.revision) == 2, "draft revisions preserve iterative personality and appearance edits")
+	check(saved_second.get("error", "").is_empty() and int(saved_second.get("revision", 0)) == 2, "draft revisions preserve iterative personality and appearance edits (%s)" % str(saved_second))
 	var recovered: Dictionary = draft_store.load_latest(draft_id)
-	check(recovered.get("error", "").is_empty() and recovered.snapshot.blueprint.personality.temperament == "calm guardian", "saved draft recovers after store reload")
+	check(recovered.get("error", "").is_empty() and recovered.get("snapshot", {}).get("blueprint", {}).get("personality", {}).get("temperament", "") == "calm guardian", "saved draft recovers after store reload (%s)" % str(recovered.get("error", "recovered temperament mismatch")))
 	var stale: Dictionary = draft_store.save_draft(draft_id, custom, prompt, 1)
 	check(not stale.get("error", "").is_empty(), "draft store rejects stale revision writes")
 	var history: Dictionary = draft_store.load_history(draft_id)
-	check(history.get("error", "").is_empty() and history.history.size() == 2, "draft history retains prior accepted blueprints")
-	var restored: Dictionary = draft_store.save_draft(draft_id, history.history[0].blueprint, prompt, 2)
-	check(restored.get("error", "").is_empty() and draft_store.load_latest(draft_id).snapshot.blueprint.personality.temperament == custom.personality.temperament, "restoring an earlier revision creates a new reversible snapshot")
+	check(history.get("error", "").is_empty() and history.get("history", []).size() == 2, "draft history retains prior accepted blueprints (%s)" % str(history.get("error", "history length=%d" % history.get("history", []).size())))
+	var history_rows: Array = history.get("history", [])
+	var restore_blueprint: Dictionary = history_rows[0].get("blueprint", custom) if not history_rows.is_empty() else custom
+	var restored: Dictionary = draft_store.save_draft(draft_id, restore_blueprint, prompt, int(recovered.get("revision", 0)))
+	var restored_latest: Dictionary = draft_store.load_latest(draft_id)
+	check(restored.get("error", "").is_empty() and restored_latest.get("error", "").is_empty() and restored_latest.get("snapshot", {}).get("blueprint", {}).get("personality", {}).get("temperament", "") == custom.personality.temperament, "restoring an earlier revision creates a new reversible snapshot")
 
 	var renderer := Renderer3D.new()
 	root.add_child(renderer.create_canvas())
