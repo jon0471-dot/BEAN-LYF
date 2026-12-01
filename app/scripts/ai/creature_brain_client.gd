@@ -144,16 +144,31 @@ func _read_outbox(path: String, creature_id: String) -> Dictionary:
 	if file == null or file.get_length() > 16 * 1024 * 1024:
 		return {"error": "Creature outbox cannot be read or exceeds its 16 MiB safety bound."}
 	var value = JSON.parse_string(file.get_as_text())
-	if typeof(value) != TYPE_DICTIONARY or value.get("schema") != 1 or value.get("creature_id") != creature_id or typeof(value.get("events")) != TYPE_ARRAY or typeof(value.get("next_sequence")) != TYPE_INT:
+	if typeof(value) != TYPE_DICTIONARY or value.get("schema") != 1 or value.get("creature_id") != creature_id or typeof(value.get("events")) != TYPE_ARRAY:
 		return {"error": "Creature outbox is malformed; preserved for recovery and not overwritten."}
-	var expected := int(value.events[0].get("sequence", -1)) if not value.events.is_empty() and typeof(value.events[0]) == TYPE_DICTIONARY else int(value.next_sequence)
+	value.next_sequence = _integer(value.get("next_sequence", null))
+	if value.next_sequence == null:
+		return {"error": "Creature outbox next sequence is malformed; preserved for recovery."}
 	for event in value.events:
-		if typeof(event) != TYPE_DICTIONARY or not event.has_all(["schema_version", "event_id", "sequence", "creature_id", "kind", "payload"]) or int(event.sequence) != expected or str(event.creature_id) != creature_id:
+		if typeof(event) != TYPE_DICTIONARY:
+			return {"error": "Creature outbox sequence is corrupt; preserved for manual recovery."}
+		event["schema_version"] = _integer(event.get("schema_version", null))
+		event["sequence"] = _integer(event.get("sequence", null))
+	var expected := int(value.events[0].get("sequence", -1)) if not value.events.is_empty() else int(value.next_sequence)
+	for event in value.events:
+		if event.get("schema_version") == null or event.get("sequence") == null or not event.has_all(["schema_version", "event_id", "sequence", "creature_id", "kind", "payload"]) or int(event.sequence) != expected or str(event.creature_id) != creature_id:
 			return {"error": "Creature outbox sequence is corrupt; preserved for manual recovery."}
 		expected += 1
 	if int(value.next_sequence) != expected:
 		return {"error": "Creature outbox next sequence is inconsistent; preserved for recovery."}
 	return value
+
+static func _integer(value: Variant) -> Variant:
+	if typeof(value) == TYPE_INT:
+		return value
+	if typeof(value) == TYPE_FLOAT and is_finite(float(value)) and floorf(float(value)) == float(value):
+		return int(value)
+	return null
 
 func _write_outbox(path: String, outbox: Dictionary) -> bool:
 	var temporary := path + ".tmp"
