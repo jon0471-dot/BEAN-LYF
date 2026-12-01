@@ -19,6 +19,7 @@ const TypedCreatureBlueprint = preload("res://scripts/creature/creature_blueprin
 const SimulationEngine = preload("res://scripts/life/simulation_engine.gd")
 const EnvironmentData = preload("res://scripts/world/environment.gd")
 const RiisheChat = preload("res://scripts/ai/riishe_chat.gd")
+const CreatureBrainClient = preload("res://scripts/ai/creature_brain_client.gd")
 const BG := Color("080d16")
 const PANEL := Color("101c29")
 const PANEL_ALT := Color("142231")
@@ -79,6 +80,8 @@ var life_identity_attributes: TextEdit
 var life_autonomy: OptionButton
 var life_profile: Dictionary = {}
 var life_revision := 0
+var creature_brain_client: Node
+var brain_sync_status: Label
 var life_engine = null
 var life_world: Dictionary = {}
 var life_dirty_ticks := 0
@@ -128,6 +131,8 @@ var asset_dialog: FileDialog
 var notify_label: Label
 
 func _ready() -> void:
+	creature_brain_client = CreatureBrainClient.new()
+	add_child(creature_brain_client)
 	services.start()
 	env_store = services.environments
 	var logging_ok: bool = logger.start()
@@ -734,6 +739,12 @@ func _life_page() -> VBoxContainer:
 	brain_output = _label("No cycle run yet. This uses a deterministic policy, not language-model generation.", 12, MUTED)
 	brain_output.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	care_column.add_child(brain_output)
+	brain_sync_status = _label("Python creature brain: offline until the authenticated local service connection is configured.", 12, MUTED)
+	brain_sync_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	care_column.add_child(brain_sync_status)
+	var brain_sync_button := _button("Retry authenticated brain sync")
+	brain_sync_button.pressed.connect(_retry_creature_brain_sync)
+	care_column.add_child(brain_sync_button)
 	life_audit_status = _label("Owner-visible in-app action audit will appear here.", 12, MUTED)
 	life_audit_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	care_column.add_child(life_audit_status)
@@ -844,6 +855,11 @@ func _life_selected(index: int) -> void:
 	_refresh_life_environments()
 	life_status.text = "Loaded life profile (revision %d)." % life_revision
 	_refresh_life_simulation()
+	var queued_snapshot: Dictionary = creature_brain_client.queue_snapshot(life_profile, life_revision)
+	if queued_snapshot.get("status") == "queued":
+		call_deferred("_flush_creature_outbox", str(life_profile.creature_id))
+	elif brain_sync_status != null:
+		brain_sync_status.text = "Python creature brain · " + str(queued_snapshot.get("error", "offline"))
 
 func _refresh_life_environments() -> void:
 	if life_environment_select == null:
@@ -953,6 +969,38 @@ func _life_cancel_goal() -> void:
 	life_dirty_ticks += 1
 	_life_persist(true)
 	_refresh_life_simulation()
+
+func _queue_cognitive_event(kind: String, payload: Dictionary) -> Dictionary:
+	var snapshot: Dictionary = await _sync_current_snapshot()
+	if snapshot.get("status") == "error":
+		return snapshot
+	var queued: Dictionary = creature_brain_client.record_event(str(life_profile.creature_id), kind, payload)
+	if queued.get("status") != "queued":
+		return queued
+	var flushed: Dictionary = await creature_brain_client.flush(str(life_profile.creature_id))
+	if brain_sync_status != null:
+		brain_sync_status.text = "Python creature brain · " + str(flushed.get("message", flushed.get("error", flushed.get("status", "queued"))))
+	return flushed
+
+func _sync_current_snapshot() -> Dictionary:
+	if life_profile.is_empty() or creature_brain_client == null:
+		return {"status": "offline", "error": "Select a creature first."}
+	if life_dirty_ticks > 0:
+		_life_persist(true)
+	if life_dirty_ticks > 0:
+		return {"status": "error", "error": "Life Core save failed; Python synchronization was not attempted."}
+	var result: Dictionary = await creature_brain_client.synchronize_snapshot(life_profile, life_revision)
+	if brain_sync_status != null:
+		brain_sync_status.text = "Python creature brain · " + str(result.get("message", result.get("error", result.get("status", "unknown"))))
+	return result
+
+func _retry_creature_brain_sync() -> void:
+	await _sync_current_snapshot()
+
+func _flush_creature_outbox(creature_id: String) -> void:
+	var result: Dictionary = await creature_brain_client.flush(creature_id)
+	if brain_sync_status != null and not life_profile.is_empty() and str(life_profile.creature_id) == creature_id:
+		brain_sync_status.text = "Python creature brain · " + str(result.get("message", result.get("error", result.get("status", "queued"))))
 
 func _life_persist(force: bool) -> void:
 	if life_profile.is_empty() or (not force and life_dirty_ticks <= 0):
@@ -1074,10 +1122,13 @@ func _refresh_life_knowledge_options() -> void:
 
 func _life_forget_knowledge() -> void:
 	if life_profile.is_empty() or knowledge_select.selected < 0: care_status.text = "Select a creature and knowledge item first."; return
-	var error: String = CreatureSystems.forget_knowledge(life_profile, str(knowledge_select.get_item_metadata(knowledge_select.selected)))
+	var item_id := str(knowledge_select.get_item_metadata(knowledge_select.selected))
+	var error: String = CreatureSystems.forget_knowledge(life_profile, item_id)
 	if not error.is_empty(): care_status.text = error; return
 	life_dirty_ticks += 1; _refresh_life_knowledge_options()
-	care_status.text = "Knowledge and its linked memory were removed from this creature. Save to persist."
+	_life_persist(true)
+	var sync: Dictionary = await _queue_cognitive_event("knowledge.forget", {"item_id": item_id, "owner_confirmed": true})
+	care_status.text = "Knowledge and linked memory removed locally. Python sync: %s" % str(sync.get("status", "queued"))
 
 func _refresh_life_skill_options() -> void:
 	if skill_id_select == null or life_profile.is_empty(): return
@@ -1092,16 +1143,22 @@ func _life_feed() -> void:
 	var result: Dictionary = CreatureSystems.feed(life_profile, care_food_select.get_item_text(care_food_select.selected).to_lower(), str(life_profile.identity.attributes.get("preference_food", "")))
 	if not result.error.is_empty(): care_status.text = result.error; return
 	life_dirty_ticks += 1
-	care_status.text = "%s accepted its food; hunger %.2f → %.2f. Save to persist." % [str(life_profile.identity.name), float(result.hunger_before), float(result.hunger_after)]
+	_life_persist(true)
+	care_status.text = "%s accepted its food; hunger %.2f → %.2f." % [str(life_profile.identity.name), float(result.hunger_before), float(result.hunger_after)]
 	_refresh_life_development(); _refresh_life_simulation()
+	var sync: Dictionary = await _sync_current_snapshot()
+	care_status.text += " Python sync: %s" % str(sync.get("status", "queued"))
 
 func _life_water() -> void:
 	if life_profile.is_empty(): care_status.text = "Select a creature first."; return
 	var result: Dictionary = CreatureSystems.give_water(life_profile)
 	if not result.error.is_empty(): care_status.text = result.error; return
 	life_dirty_ticks += 1
-	care_status.text = "Offered water; thirst is now %.2f. Save to persist." % float(result.thirst)
+	_life_persist(true)
+	care_status.text = "Offered water; thirst is now %.2f." % float(result.thirst)
 	_refresh_life_development()
+	var sync: Dictionary = await _sync_current_snapshot()
+	care_status.text += " Python sync: %s" % str(sync.get("status", "queued"))
 
 func _life_introduce_knowledge() -> void:
 	if life_profile.is_empty(): care_status.text = "Select a creature first."; return
@@ -1110,7 +1167,12 @@ func _life_introduce_knowledge() -> void:
 	life_dirty_ticks += 1
 	knowledge_consent.button_pressed = false; knowledge_text.clear()
 	_refresh_life_knowledge_options()
-	care_status.text = "Knowledge added privately for %s with provenance '%s'. Save to persist; select it above and use Forget to remove it." % [str(life_profile.identity.name), str(result.knowledge.source)]
+	_life_persist(true)
+	var sync: Dictionary = await _queue_cognitive_event("knowledge.add", {
+		"item_id": str(result.knowledge.id), "source": str(result.knowledge.source),
+		"text": str(result.knowledge.text), "owner_confirmed": true,
+	})
+	care_status.text = "Knowledge added privately for %s with provenance '%s'. Python sync: %s" % [str(life_profile.identity.name), str(result.knowledge.source), str(sync.get("status", "queued"))]
 	_refresh_life_simulation()
 
 func _life_teach_skill() -> void:
@@ -1118,17 +1180,37 @@ func _life_teach_skill() -> void:
 	var result: Dictionary = CreatureSystems.teach_skill(life_profile, skill_name_input.text, skill_description_input.text, skill_example_input.text, skill_expected_input.text)
 	if not result.error.is_empty(): care_status.text = result.error; return
 	life_dirty_ticks += 1
-	_refresh_life_skill_options(); care_status.text = "Saved an owner-provided demonstration. This updates behavioral records, not model weights. Save to persist."
+	_refresh_life_skill_options()
+	_life_persist(true)
+	var skill_id := str(result.skill_id)
+	var sync: Dictionary = await _queue_cognitive_event("skill.lesson", {
+		"skill_id": skill_id, "name": str(skill_name_input.text), "description": str(skill_description_input.text),
+		"input": str(skill_example_input.text), "expected": str(skill_expected_input.text), "kind": "demonstration",
+	})
+	care_status.text = "Owner-provided demonstration saved locally; this changes records, not model weights. Python sync: %s" % str(sync.get("status", "queued"))
 
 func _life_record_practice() -> void:
 	if life_profile.is_empty() or skill_id_select.selected < 0: care_status.text = "Select a creature and a taught skill first."; return
-	var result: Dictionary = CreatureSystems.record_practice(life_profile, str(skill_id_select.get_item_metadata(skill_id_select.selected)), skill_example_input.text, practice_success.button_pressed, practice_feedback.text)
+	var skill_id := str(skill_id_select.get_item_metadata(skill_id_select.selected))
+	var result: Dictionary = CreatureSystems.record_practice(life_profile, skill_id, skill_example_input.text, practice_success.button_pressed, practice_feedback.text)
 	if not result.error.is_empty(): care_status.text = result.error; return
 	life_dirty_ticks += 1
-	_refresh_life_skill_options(); care_status.text = "Owner-rated practice recorded; mastery %.0f%% and confidence %.0f%%. Save to persist." % [float(result.mastery) * 100.0, float(result.confidence) * 100.0]
+	_refresh_life_skill_options()
+	_life_persist(true)
+	var sync: Dictionary = await _queue_cognitive_event("skill.practice", {
+		"skill_id": skill_id, "input": str(skill_example_input.text),
+		"owner_success": practice_success.button_pressed, "feedback": str(practice_feedback.text),
+	})
+	care_status.text = "Owner-rated practice recorded; mastery %.0f%% and confidence %.0f%%. Python sync: %s" % [float(result.mastery) * 100.0, float(result.confidence) * 100.0, str(sync.get("status", "queued"))]
 
 func _life_run_brain() -> void:
 	if life_profile.is_empty(): care_status.text = "Select a creature first."; return
+	var snapshot_sync: Dictionary = await _sync_current_snapshot()
+	var python_decision: Dictionary = {"status": "offline", "error": "Offline; local deterministic Life Core remains active."}
+	if snapshot_sync.get("status") == "success":
+		python_decision = await creature_brain_client.decide(str(life_profile.creature_id),
+			creature_brain_client.identity_for(life_profile, life_revision),
+			creature_brain_client.physical_for(life_profile), brain_query.text)
 	var observation := LifeCore.perception()
 	if not life_world.is_empty():
 		observation.visible_objects = life_world.get("objects", []).duplicate(true)
@@ -1139,8 +1221,27 @@ func _life_run_brain() -> void:
 	var result: Dictionary = CreatureBrain.cycle(life_profile, observation, brain_query.text)
 	if not result.error.is_empty(): care_status.text = result.error; return
 	life_dirty_ticks += 1
-	brain_output.text = "Deterministic care policy · %s\n%s" % [str(result.action), "\n".join(result.stages)]
-	care_status.text = "One safe care cycle completed for %s. Review the action and save to persist." % str(life_profile.identity.name)
+	if python_decision.get("status") == "success":
+		brain_output.text = "Authenticated Python brain · deterministic (no language model) · %s\n%s\n\nGodot-authorized Life Core action · %s\n%s" % [str(python_decision.action), "\n".join(python_decision.stages), str(result.action), "\n".join(result.stages)]
+	else:
+		brain_output.text = "Python creature brain offline; local Life Core remains functional.\n%s\n\nOffline deterministic local cycle · %s\n%s" % [str(python_decision.get("error", "No service acknowledgement.")), str(result.action), "\n".join(result.stages)]
+	_life_persist(true)
+	var task_id := str(result.task_id)
+	var proposal := creature_brain_client.record_event(str(life_profile.creature_id), "task.propose", {
+		"task_id": task_id, "request": "Autonomous care cycle for " + str(life_profile.identity.name),
+		"objective": "Respond to current creature needs", "action": str(result.action), "owner_approved": false,
+	})
+	if proposal.get("status") == "queued":
+		var task_result := creature_brain_client.record_event(str(life_profile.creature_id), "task.result", {
+			"task_id": task_id, "result": str(result.get("result", "Completed bounded local Life Core action: " + str(result.action))), "success": true,
+		})
+		if task_result.get("status") == "queued":
+			var activity_sync: Dictionary = await creature_brain_client.flush(str(life_profile.creature_id))
+			if brain_sync_status != null:
+				brain_sync_status.text = "Python creature brain · " + str(activity_sync.get("message", activity_sync.get("status", "queued")))
+	else:
+		brain_sync_status.text = "Action completed locally; Python action audit remains queued/unavailable: " + str(proposal.get("error", ""))
+	care_status.text = "One safe in-app care cycle completed for %s. Python brain status: %s" % [str(life_profile.identity.name), str(python_decision.get("status", "offline"))]
 	_refresh_life_development(); _refresh_life_audit(); _refresh_life_simulation()
 
 func _refresh_life_simulation() -> void:
