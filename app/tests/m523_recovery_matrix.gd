@@ -6,7 +6,7 @@ const Drafts = preload("res://scripts/creature/imagination_draft_store.gd")
 const Journal = preload("res://scripts/creature/approval_journal.gd")
 const Catalog = preload("res://scripts/creature/creature_catalog.gd")
 const Blueprint = preload("res://scripts/forge/blueprint.gd")
-const Environment = preload("res://scripts/world/environment.gd")
+const EnvironmentData = preload("res://scripts/world/environment.gd")
 const Spec = preload("res://scripts/forge/creature_spec.gd")
 const Typed = preload("res://scripts/creature/creature_blueprint.gd")
 const DRAFT_ID := "b9131b19-5e2b-4b90-82b8-54ca314c61fa"
@@ -68,7 +68,7 @@ func run_matrix() -> void:
 		var typed: Dictionary = Catalog.load_creature(existing_id)
 		candidate = typed.blueprint.duplicate(true)
 		expected_revision = int(typed.revision)
-		var new_habitat: Dictionary = repo.environments.save(Environment.fresh("Move destination"), 0)
+		var new_habitat: Dictionary = repo.environments.save(EnvironmentData.fresh("Move destination"), 0)
 		if not new_habitat.get("error", "").is_empty(): _fail("new habitat failed", 3); return
 		for row in repo.list_environments():
 			if str(row.id) != str(seeded.habitat_id): target_id = str(row.id)
