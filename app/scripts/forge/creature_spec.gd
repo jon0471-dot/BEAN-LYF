@@ -393,7 +393,7 @@ static func parse_prompt(prompt: String) -> Dictionary:
 			"body_plan": _body_plan(lower),
 			"material": "fur" if lower.contains("fur") or lower.contains("fuzzy") else "scales" if lower.contains("scale") else "feathers" if lower.contains("feather") else "translucent" if lower.contains("translucent") else "skin",
 			"eye_style": "slit" if lower.contains("slit pupil") else "oval" if lower.contains("oval eyes") else "expressive" if lower.contains("expressive") else "round",
-			"eye_layout": "asymmetric" if lower.contains("asymmetr") else "clustered" if lower.contains("cluster") else "vertical" if lower.contains("vertical eyes") else "paired",
+			"eye_layout": "clustered" if lower.contains("cluster") else "vertical" if lower.contains("vertical eyes") else "asymmetric" if lower.contains("asymmetric eyes") or lower.contains("asymmetrical eyes") else "paired",
 			"eye_color": "#edf3f8",
 			"mouth": "beak" if lower.contains("beak") else "muzzle" if lower.contains("muzzle") else "smile" if lower.contains("mouth") or lower.contains("smile") else "none",
 			"pattern": "stripes" if lower.contains("stripe") else "dots" if lower.contains("dots") or lower.contains("polka") else "speckles" if lower.contains("speckle") else "solid",

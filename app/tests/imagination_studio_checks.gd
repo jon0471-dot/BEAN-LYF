@@ -136,7 +136,7 @@ func run_all() -> void:
 	studio._interpret_prompt()
 	check(studio.blueprint.get("creation", {}).get("model_used", true) == false and not studio.blueprint.is_empty(), "studio creates a labeled deterministic draft without requiring an inference provider")
 	var forge_projection: Dictionary = studio.forge_preview.get("blueprint")
-	check(forge_projection.get("properties", {}).get("body_plan", "") == "aquatic", "existing Forge 2D projection mirrors the current typed body plan")
+	check(forge_projection.get("properties", {}).get("body_plan", "") == "aquatic", "existing Forge 2D projection mirrors the current typed body plan (%s; status=%s)" % [str(forge_projection.get("properties", {})), str(studio.forge_preview_status.text)])
 	var original_limb_count := int(studio.blueprint.body.anatomy.limbs)
 	studio.count_controls.limbs.value = float(original_limb_count + 1)
 	check(int(studio.blueprint.body.anatomy.limbs) == original_limb_count + 1 and studio.renderer.mesh_nodes.size() > 0, "structured anatomy edit updates canonical draft and live 3D preview")
@@ -219,6 +219,13 @@ func _save_visual(filename: String, renderer: RefCounted) -> void:
 	if output_dir.is_empty() or renderer == null or renderer.viewport == null:
 		return
 	DirAccess.make_dir_recursive_absolute(output_dir)
-	var image: Image = renderer.viewport.get_texture().get_image()
+	if DisplayServer.get_name().to_lower() == "headless":
+		print("VISUAL EVIDENCE SKIPPED: the official headless renderer exposes no engine-rendered framebuffer for %s." % filename)
+		return
+	var viewport_texture: ViewportTexture = renderer.viewport.get_texture()
+	if viewport_texture == null:
+		print("VISUAL EVIDENCE SKIPPED: viewport texture unavailable for %s." % filename)
+		return
+	var image: Image = viewport_texture.get_image()
 	if image != null and not image.is_empty():
 		image.save_png(output_dir.path_join(filename))

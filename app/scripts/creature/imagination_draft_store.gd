@@ -27,6 +27,9 @@ func _draft_dir(draft_id: String) -> String:
 func _normalize_blueprint_numbers(value: Dictionary) -> void:
 	for key in ["schema", "appearance_schema", "appearance_version"]:
 		_normalize_int(value, key)
+	var growth: Variant = value.get("growth", {})
+	if typeof(growth) == TYPE_DICTIONARY:
+		_normalize_int(growth, "experience_to_grow")
 	var body: Variant = value.get("body", {})
 	if typeof(body) == TYPE_DICTIONARY:
 		_normalize_int(body, "eyes")
