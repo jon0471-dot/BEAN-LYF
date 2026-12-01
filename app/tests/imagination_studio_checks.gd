@@ -130,16 +130,46 @@ func run_all() -> void:
 
 	var studio := Studio.new()
 	studio.configure(draft_store, null, Callable(self, "_capture_approval"))
+	renderer.container.visible = false
 	root.add_child(studio)
+	studio.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	await process_frame
+	await _save_window_visual("imagination-studio-initial.png")
 	studio.prompt_input.text = prompt
 	studio._interpret_prompt()
+	await process_frame
+	await _save_window_visual("imagination-studio-interpreted.png")
+	await _save_visual("imagination-studio-anatomy-preview.png", studio.renderer)
 	check(studio.blueprint.get("creation", {}).get("model_used", true) == false and not studio.blueprint.is_empty(), "studio creates a labeled deterministic draft without requiring an inference provider")
 	var forge_projection: Dictionary = studio.forge_preview.get("blueprint")
 	check(forge_projection.get("properties", {}).get("body_plan", "") == "aquatic", "existing Forge 2D projection mirrors the current typed body plan (%s; status=%s)" % [str(forge_projection.get("properties", {})), str(studio.forge_preview_status.text)])
 	var original_limb_count := int(studio.blueprint.body.anatomy.limbs)
 	studio.count_controls.limbs.value = float(original_limb_count + 1)
+	await process_frame
 	check(int(studio.blueprint.body.anatomy.limbs) == original_limb_count + 1 and studio.renderer.mesh_nodes.size() > 0, "structured anatomy edit updates canonical draft and live 3D preview")
+	studio.updating = true
+	studio.temperament_input.text = "careful moon-gazer"
+	studio.traits_input.text = "curious, protective, nocturnal"
+	studio.material_select.select(1)
+	studio.pattern_select.select(3)
+	studio.body_color.color = Color("#45b9a9")
+	studio.proportion_controls.width.value = minf(2.8, float(studio.blueprint.body.proportions.width) + 0.15)
+	studio.updating = false
+	studio._structured_change(null, "text")
+	await process_frame
+	check(studio.blueprint.body.material == "fur" and studio.blueprint.body.pattern == "speckles" and studio.blueprint.personality.temperament == "careful moon-gazer" and studio.blueprint.body.proportions.width > 1.0, "material, markings, personality and proportions update in the reviewed canonical draft")
+	await _save_visual("imagination-studio-material-preview.png", studio.renderer)
+	studio.renderer.orbit(Vector2(38.0, -16.0))
+	studio.renderer.zoom(-0.55)
+	await process_frame
+	await _save_window_visual("imagination-studio-edit-camera.png")
+	studio.renderer.set_wireframe(true)
+	await process_frame
+	await _save_window_visual("imagination-studio-wireframe.png")
+	studio.renderer.set_wireframe(false)
+	studio.renderer.zoom(0.55)
+	studio.renderer.orbit(Vector2(-38.0, 16.0))
+	await process_frame
 	var updated_forge_projection: Dictionary = studio.forge_preview.get("blueprint")
 	var updated_forge_properties: Dictionary = updated_forge_projection.get("properties", {})
 	var forge_anatomy: Dictionary = JSON.parse_string(str(updated_forge_properties.get("anatomy", "{}")))
@@ -155,9 +185,17 @@ func run_all() -> void:
 				projected_appendage.count = int(projected_appendage.count)
 	check(projected_appendages == studio.blueprint.body.anatomy.appendages, "Forge projection retains every structured custom attachment without truncation (actual=%s; expected=%s)" % [JSON.stringify(projected_appendages), JSON.stringify(studio.blueprint.body.anatomy.appendages)])
 	studio._undo()
+	check(studio.blueprint.personality.temperament != "careful moon-gazer" and int(studio.blueprint.body.anatomy.limbs) == original_limb_count + 1, "studio undo reverses the personality/material edit while retaining the prior anatomy edit")
+	await process_frame
+	await _save_window_visual("imagination-studio-undo.png")
+	studio._undo()
 	check(int(studio.blueprint.body.anatomy.limbs) == original_limb_count, "studio undo restores the prior anatomy blueprint")
 	studio._redo()
 	check(int(studio.blueprint.body.anatomy.limbs) == original_limb_count + 1, "studio redo replays the accepted anatomy edit")
+	studio._redo()
+	check(studio.blueprint.personality.temperament == "careful moon-gazer", "studio redo restores the reviewed personality revision")
+	await process_frame
+	await _save_window_visual("imagination-studio-redo.png")
 	studio.draft_prompt = prompt
 	studio.prompt_input.text = prompt
 	studio._save_draft()
@@ -174,10 +212,18 @@ func run_all() -> void:
 
 	# Permanent creation integration uses isolated Forge/Life/Environment stores.
 	var data_root := "user://m5_2_3_app_" + Blueprint.uuid()
-	var app := MainApp.new()
+	# Use the actual full-rect application scene, not a zero-sized Control created
+	# directly under SceneTree.root. The latter clips/crops the life viewport in
+	# captured frames and can leave UPDATE_WHEN_VISIBLE SubViewports dormant.
+	var app_scene: PackedScene = load("res://scenes/main.tscn")
+	var app: MainApp = app_scene.instantiate() as MainApp
 	app.repo = Repository.new(data_root.path_join("forge"), data_root.path_join("life"), data_root.path_join("habitats"), data_root.path_join("assets"))
 	root.add_child(app)
 	await process_frame
+	await _save_window_visual("app-home.png")
+	app._navigate("imagination")
+	await process_frame
+	await _save_window_visual("app-imagination-studio.png")
 	var approved_source: Dictionary = changed.duplicate(true)
 	approved_source.creation = {"method": "local_rule_parser_v1", "model_used": false}
 	var approved: Dictionary = app._approve_imagination_creature(approved_source, "", "", 0)
@@ -193,6 +239,18 @@ func run_all() -> void:
 		check(life.get("error", "").is_empty() and life.profile.creature_id == stable_id and life.profile.identity.attributes.get("temperament") == "calm guardian", "approved personality initializes the matching Life Core identity")
 		check(forge.get("error", "").is_empty() and forge.blueprint.id == stable_id, "approved identity uses the existing synchronized Forge collection")
 		check(environment.get("error", "").is_empty() and environment.environment.placements.any(func(placement: Dictionary) -> bool: return str(placement.creature_id) == stable_id), "approved creature has a persistent initial habitat placement")
+		app._navigate("life")
+		await process_frame
+		await process_frame
+		var life_scroll := app.pages["life"].get_parent().get_parent() as ScrollContainer
+		life_scroll.ensure_control_visible(app.life_renderer.container)
+		for _frame in range(4):
+			await process_frame
+			await RenderingServer.frame_post_draw
+		_verify_life_projection(app, stable_id, str(approved.habitat_id))
+		await _save_window_visual("approved-creature-life-habitat.png")
+		if app.life_renderer != null:
+			await _save_visual("approved-creature-life-preview.png", app.life_renderer)
 		var second_habitat: Dictionary = app.repo.create_environment("Refinement habitat")
 		var moved: Dictionary = app._approve_imagination_creature(canonical.blueprint, str(second_habitat.environment.id), stable_id, int(canonical.revision))
 		var old_habitat_after_move: Dictionary = app.repo.environments.load_latest(str(approved.habitat_id))
@@ -212,8 +270,115 @@ func run_all() -> void:
 		check(not str(stale_approval.get("error", "")).is_empty() and after_stale.blueprint.personality.temperament == "quiet explorer", "stale approval is rejected without overwriting the permanent creature")
 		var archive_cleanup := CreatureCatalog.delete_creature(stable_id, true)
 		check(archive_cleanup.is_empty(), "test cleanup removes its isolated approved typed archive with owner confirmation")
+
+		# Disposable cross-store compensation fixture: force target habitat save
+		# to fail only after Forge and typed-catalog writes have been attempted.
+		var failure_habitat: Dictionary = app.repo.create_environment("Injected approval failure habitat")
+		var failure_habitat_id := str(failure_habitat.get("environment", {}).get("id", ""))
+		var failure_lock_path: String = app.repo.environments.directory.path_join(failure_habitat_id).path_join(".save-lock")
+		var failure_lock_absolute: String = ProjectSettings.globalize_path(failure_lock_path)
+		var failure_lock_result := DirAccess.make_dir_absolute(failure_lock_absolute)
+		var forge_ids_before := PackedStringArray()
+		for entry in app.repo.list_creatures():
+			forge_ids_before.append(str(entry.get("id", "")))
+		var catalog_before: Dictionary = CreatureCatalog.load_catalog()
+		var catalog_ids_before := PackedStringArray()
+		for entry in catalog_before.get("creatures", []):
+			catalog_ids_before.append(str(entry.get("id", "")))
+		var failed_approval := app._approve_imagination_creature(approved_source, failure_habitat_id, "", 0)
+		var forge_ids_after := PackedStringArray()
+		for entry in app.repo.list_creatures():
+			forge_ids_after.append(str(entry.get("id", "")))
+		var catalog_after: Dictionary = CreatureCatalog.load_catalog()
+		var catalog_ids_after := PackedStringArray()
+		for entry in catalog_after.get("creatures", []):
+			catalog_ids_after.append(str(entry.get("id", "")))
+		var failure_habitat_after: Dictionary = app.repo.environments.load_latest(failure_habitat_id)
+		check(failure_lock_result == OK and not str(failed_approval.get("error", "")).is_empty() and forge_ids_after == forge_ids_before and catalog_ids_after == catalog_ids_before and failure_habitat_after.get("environment", {}).get("placements", []).is_empty(),
+			"injected habitat write failure compensates staged Forge and typed-catalog creation without placement")
+		DirAccess.remove_absolute(failure_lock_absolute)
 	app.queue_free()
 	await process_frame
+
+
+func _verify_life_projection(app: MainApp, expected_id: String, expected_habitat_id: String) -> void:
+	var renderer: RefCounted = app.life_renderer
+	var typed: Dictionary = CreatureCatalog.load_creature(expected_id)
+	var life: Dictionary = app.repo.get_life_profile(expected_id)
+	var habitat: Dictionary = app.repo.environments.load_latest(expected_habitat_id)
+	var selected_id := str(app.life_select.get_item_metadata(app.life_select.selected)) if app.life_select.selected >= 0 else ""
+	var generated := renderer.scene_root.get_node_or_null("OrbitPivot/GeneratedCreature") as Node3D if renderer.scene_root != null else null
+	var node_surfaces := 0
+	var all_meshes_active := not renderer.mesh_nodes.is_empty()
+	var all_meshes_visible := not renderer.mesh_nodes.is_empty()
+	var all_layers_visible := not renderer.mesh_nodes.is_empty()
+	var fits_camera := not renderer.mesh_nodes.is_empty()
+	var body_node: MeshInstance3D
+	for node in renderer.mesh_nodes:
+		if not is_instance_valid(node):
+			all_meshes_active = false
+			all_meshes_visible = false
+			continue
+		all_meshes_active = all_meshes_active and node.is_inside_tree() and node.mesh != null and node.mesh.get_surface_count() > 0
+		all_meshes_visible = all_meshes_visible and node.is_visible_in_tree()
+		all_layers_visible = all_layers_visible and (node.layers & renderer.camera.cull_mask) != 0
+		node_surfaces += node.mesh.get_surface_count() if node.mesh != null else 0
+		if str(node.get_meta("component_name", "")) == "Body":
+			body_node = node
+		if node.mesh == null or renderer.camera == null or not node.is_inside_tree():
+			fits_camera = false
+			continue
+		var bounds: AABB = node.get_aabb()
+		for corner_index in range(8):
+			var local_point := bounds.position + Vector3(
+				bounds.size.x if (corner_index & 1) != 0 else 0.0,
+				bounds.size.y if (corner_index & 2) != 0 else 0.0,
+				bounds.size.z if (corner_index & 4) != 0 else 0.0
+			)
+			var world_point: Vector3 = node.global_transform * local_point
+			var projected: Vector2 = renderer.camera.unproject_position(world_point)
+			var viewport_rect := Rect2(Vector2.ZERO, Vector2(renderer.viewport.size))
+			if renderer.camera.is_position_behind(world_point) or not viewport_rect.has_point(projected):
+				fits_camera = false
+	var image: Image = renderer.viewport.get_texture().get_image() if renderer.viewport != null else null
+	var body_pixel_lit := false
+	var body_center := Vector2.ZERO
+	if image != null and not image.is_empty() and is_instance_valid(body_node):
+		body_center = renderer.camera.unproject_position(body_node.global_position)
+		var sx := clampi(roundi(body_center.x), 0, image.get_width() - 1)
+		var sy := clampi(roundi(body_center.y), 0, image.get_height() - 1)
+		var sample := image.get_pixel(sx, sy)
+		body_pixel_lit = maxf(sample.r, maxf(sample.g, sample.b)) > 0.14
+	var placement_count := 0
+	if habitat.get("error", "").is_empty():
+		placement_count = habitat.environment.placements.filter(func(row: Dictionary) -> bool: return str(row.creature_id) == expected_id).size()
+	var diagnostics := {
+		"expected_id": expected_id, "selected_id": selected_id,
+		"typed_id": str(typed.get("blueprint", {}).get("id", "")),
+		"profile_id": str(life.get("profile", {}).get("creature_id", "")),
+		"life_blueprint_id": str(app.life_blueprint.get("id", "")),
+		"habitat_id": expected_habitat_id, "renderer_habitat_id": renderer._habitat_id,
+		"placement_count": placement_count, "parts": renderer.mesh_nodes.size(),
+		"surfaces": node_surfaces, "all_meshes_active": all_meshes_active,
+		"all_meshes_visible": all_meshes_visible, "all_layers_visible": all_layers_visible,
+		"camera_current": renderer.camera.current if renderer.camera != null else false,
+		"camera_position": renderer.camera.global_position if renderer.camera != null else Vector3.ZERO,
+		"viewport_size": renderer.viewport.size if renderer.viewport != null else Vector2i.ZERO,
+		"container_size": renderer.container.size if renderer.container != null else Vector2.ZERO,
+		"container_visible": renderer.container.is_visible_in_tree() if renderer.container != null else false,
+		"viewport_update_mode": renderer.viewport.render_target_update_mode if renderer.viewport != null else -1,
+		"fits_camera": fits_camera, "body_center": body_center,
+		"body_pixel_lit": body_pixel_lit,
+		"image_size": image.get_size() if image != null else Vector2i.ZERO,
+	}
+	print("M5.2.3 LIFE RENDER TRACE: " + JSON.stringify(diagnostics))
+	check(selected_id == expected_id and str(typed.get("blueprint", {}).get("id", "")) == expected_id and str(life.get("profile", {}).get("creature_id", "")) == expected_id and str(app.life_blueprint.get("id", "")) == expected_id, "Life Core selector, profile, typed archive and active blueprint all use the approved creature ID")
+	check(placement_count == 1 and renderer._habitat_id == expected_habitat_id, "Life Core habitat loads the matching single persistent placement")
+	check(generated != null and str(generated.get_meta("creature_id", "")) == expected_id, "active 3D scene contains the generated creature for the approved identity")
+	check(all_meshes_active and all_meshes_visible and all_layers_visible and node_surfaces >= renderer.mesh_nodes.size(), "all approved anatomy meshes have surfaces, are attached/visible, and intersect the active camera cull mask")
+	check(renderer.viewport != null and renderer.viewport.size.x > 0 and renderer.viewport.size.y > 0 and renderer.viewport.render_target_update_mode == SubViewport.UPDATE_WHEN_VISIBLE and renderer.container.is_visible_in_tree() and renderer.container.size.x > 0 and renderer.container.size.y > 0, "visible Life Core SubViewport has valid dimensions and an active visibility update mode")
+	check(renderer.camera != null and renderer.camera.current and fits_camera, "active habitat camera frames every mesh bound without clipping")
+	check(body_pixel_lit, "SubViewport framebuffer contains lit pixels at the actual creature body position")
 
 
 func _capture_approval(candidate: Dictionary, _habitat_id: String, existing_id: String, _revision: int) -> Dictionary:
@@ -223,6 +388,25 @@ func _capture_approval(candidate: Dictionary, _habitat_id: String, existing_id: 
 
 func _reject_approval(_candidate: Dictionary, _habitat_id: String, _existing_id: String, _revision: int) -> Dictionary:
 	return {"error": "injected approval failure"}
+
+
+func _save_window_visual(filename: String) -> void:
+	var output_dir := OS.get_environment("BEAN_VISUAL_EVIDENCE_DIR")
+	if output_dir.is_empty():
+		return
+	if DisplayServer.get_name().to_lower() == "headless":
+		print("WINDOW VISUAL EVIDENCE SKIPPED: headless display for %s." % filename)
+		return
+	DirAccess.make_dir_recursive_absolute(output_dir)
+	await RenderingServer.frame_post_draw
+	var image: Image = root.get_texture().get_image()
+	if image == null or image.is_empty():
+		check(false, "graphical root viewport image captured for " + filename)
+		return
+	var path := output_dir.path_join(filename)
+	var error := image.save_png(path)
+	check(error == OK and FileAccess.get_file_as_bytes(path).size() > 1024, "non-empty actual Godot application frame saved: " + filename)
+	print("WINDOW VISUAL EVIDENCE: %s · %dx%d · %d bytes" % [filename, image.get_width(), image.get_height(), FileAccess.get_file_as_bytes(path).size()])
 
 
 func _save_visual(filename: String, renderer: RefCounted) -> void:

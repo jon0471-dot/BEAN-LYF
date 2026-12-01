@@ -321,6 +321,112 @@ jobs:
             exit "$result"
           fi
 
+      - name: Run actual Godot rendering acceptance under Xvfb and Mesa software GL
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends xvfb xauth mesa-utils
+          evidence="$RUNNER_TEMP/riishe-godot-evidence"
+          mkdir -p "$evidence/creature-visuals" "$RUNNER_TEMP/bean-godot-graphical-data"
+          log="$evidence/godot-graphical-acceptance.log"
+          set +e
+          xvfb-run --auto-servernum --server-args='-screen 0 1600x1200x24 +extension GLX +render -noreset' \
+            env LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
+            sh -c 'glxinfo -B > "$1/mesa-renderer.txt" && \
+              XDG_DATA_HOME="$2" XDG_CONFIG_HOME="$2" XDG_CACHE_HOME="$2" HOME="$2" \
+              BEAN_VISUAL_EVIDENCE_DIR="$1/creature-visuals" "$3" --path app \
+              --rendering-method gl_compatibility --script res://tests/imagination_studio_checks.gd' \
+            sh "$evidence" "$RUNNER_TEMP/bean-godot-graphical-data" "$GODOT_BIN" 2>&1 | tee "$log"
+          result=${PIPESTATUS[0]}
+          set -e
+          if [ "$result" -ne 0 ]; then
+            detail=$(tail -n 100 "$log" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/ | /g' | cut -c1-10000)
+            echo "::error title=Godot graphical acceptance failed::$detail"
+            exit "$result"
+          fi
+          for capture in imagination-studio-initial.png imagination-studio-edit-camera.png \
+            imagination-studio-wireframe.png imagination-studio-undo.png imagination-studio-redo.png \
+            imagination-studio-anatomy-preview.png imagination-studio-material-preview.png \
+            approved-creature-life-habitat.png approved-creature-life-preview.png; do
+            if [ ! -s "$evidence/creature-visuals/$capture" ]; then
+              echo "::error title=Missing rendered evidence::$capture was not captured"
+              find "$evidence/creature-visuals" -maxdepth 1 -type f -printf '%f (%s bytes)\n' || true
+              exit 1
+            fi
+          done
+          python -m pip install --disable-pip-version-check pillow
+          python - "$evidence/creature-visuals" <<'PY'
+          import base64
+          from io import BytesIO
+          from pathlib import Path
+          import sys
+          from PIL import Image
+
+          directory = Path(sys.argv[1])
+          previews = (
+              "imagination-studio-initial.png",
+              "imagination-studio-edit-camera.png",
+              "imagination-studio-wireframe.png",
+              "imagination-studio-undo.png",
+              "imagination-studio-redo.png",
+              "imagination-studio-anatomy-preview.png",
+              "imagination-studio-material-preview.png",
+              "approved-creature-life-habitat.png",
+              "approved-creature-life-preview.png",
+          )
+          for name in previews:
+              image = Image.open(directory / name).convert("RGB")
+              encoded = None
+              for size, quality in [((640, 400), 40), ((512, 320), 35), ((384, 240), 30)]:
+                  thumb = image.copy()
+                  thumb.thumbnail(size)
+                  output = BytesIO()
+                  thumb.save(output, format="JPEG", quality=quality, optimize=True)
+                  encoded = output.getvalue()
+                  if len(encoded) <= 28000:
+                      break
+              if encoded is None or len(encoded) > 28000:
+                  raise SystemExit(f"rendered preview could not be bounded for annotation: {name}")
+              payload = base64.b64encode(encoded).decode("ascii")
+              print(f"::notice title=M5.2.3 genuine rendered screenshot {name}::JPEG_BASE64:{payload}")
+          PY
+          restart_evidence="$evidence/paired-restart"
+          mkdir -p "$restart_evidence"
+          restart_log="$restart_evidence/paired-process-run.log"
+          set +e
+          xvfb-run --auto-servernum --server-args='-screen 0 1600x1200x24 +extension GLX +render -noreset' \
+            env LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe GODOT_BIN="$GODOT_BIN" \
+              M523_RESTART_EVIDENCE_DIR="$restart_evidence" \
+              python tests/m523_paired_process_restart.py 2>&1 | tee "$restart_log"
+          result=${PIPESTATUS[0]}
+          set -e
+          if [ "$result" -ne 0 ]; then
+            detail=$(tail -n 120 "$restart_log" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/ | /g' | cut -c1-10000)
+            echo "::error title=Paired process restart failed::$detail"
+            exit "$result"
+          fi
+          test -s "$restart_evidence/paired-process-trace.json"
+          test -s "$restart_evidence/approved-creature-life-habitat-after-restart.png"
+          test -s "$restart_evidence/approved-creature-life-preview-after-restart.png"
+          python - "$restart_evidence" <<'PY'
+          import base64
+          from io import BytesIO
+          from pathlib import Path
+          import sys
+          from PIL import Image
+
+          directory = Path(sys.argv[1])
+          for name in ("approved-creature-life-habitat-after-restart.png",
+                       "approved-creature-life-preview-after-restart.png"):
+              image = Image.open(directory / name).convert("RGB")
+              image.thumbnail((640, 400))
+              output = BytesIO()
+              image.save(output, format="JPEG", quality=40, optimize=True)
+              payload = base64.b64encode(output.getvalue()).decode("ascii")
+              print(f"::notice title=M5.2.3 genuine rendered screenshot {name}::JPEG_BASE64:{payload}")
+          PY
+
       - name: Integration mode — real Godot client and authenticated RPC with injected runtime fake
         shell: bash
         run: |

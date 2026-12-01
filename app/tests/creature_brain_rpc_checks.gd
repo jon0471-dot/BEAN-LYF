@@ -55,12 +55,38 @@ func _run() -> void:
 	var outbox_path := "user://ai/creature-outbox".path_join(creature_id + ".json")
 	var outbox_file := FileAccess.open(outbox_path, FileAccess.READ)
 	var outbox = JSON.parse_string(outbox_file.get_as_text()) if outbox_file != null else {}
+	if outbox_file != null:
+		outbox_file.close()
 	var original_event: Dictionary = outbox.get("events", [])[0] if typeof(outbox) == TYPE_DICTIONARY and not outbox.get("events", []).is_empty() else {}
+	# Fault-inject local acknowledgement persistence after Python has committed:
+	# a non-empty .bak directory prevents the atomic outbox replacement. The
+	# event must remain queued and be safely replayable on retry.
+	var backup_path := outbox_path + ".bak"
+	var backup_absolute := ProjectSettings.globalize_path(backup_path)
+	var obstruction_error := DirAccess.make_dir_absolute(backup_absolute)
+	var obstruction := FileAccess.open(backup_path.path_join("preserve.txt"), FileAccess.WRITE)
+	if obstruction != null:
+		obstruction.store_string("test obstruction")
+		obstruction.close()
+	var ack_pending: Dictionary = await client.flush(creature_id)
+	check(obstruction_error == OK and obstruction != null and ack_pending.get("status") == "queued" and str(ack_pending.get("message", "")).contains("cleanup will retry"),
+		"Python commit with a blocked local outbox acknowledgement keeps the event recoverable")
+	var retained_file := FileAccess.open(outbox_path, FileAccess.READ)
+	var retained: Variant = JSON.parse_string(retained_file.get_as_text()) if retained_file != null else {}
+	if retained_file != null:
+		retained_file.close()
+	check(typeof(retained) == TYPE_DICTIONARY and retained.get("events", []).size() == 1 and str(retained.events[0].get("event_id", "")) == str(original_event.get("event_id", "")),
+		"failed acknowledgement cleanup retains the exact original event and sequence")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(backup_path.path_join("preserve.txt")))
+	DirAccess.remove_absolute(backup_absolute)
 	var sent: Dictionary = await client.flush(creature_id)
-	check(sent.get("status") == "success", "Godot flushes sequenced cognitive event to the authenticated production service")
+	check(sent.get("status") == "success", "retry replays the committed event and atomically cleans the Godot outbox")
+	var after_replay: Dictionary = await client.brain_get(creature_id)
+	check(after_replay.get("status") == "success" and after_replay.get("last_sequence") == 2 and after_replay.get("brain", {}).get("knowledge", []).size() == 1,
+		"lost-ack retry produces one Python knowledge item and preserves sequence state")
 	var duplicate: Dictionary = await client.rpc_client._rpc("creature.sync.apply", {"contract_version": 1, "event": original_event})
 	check(duplicate.get("status") == "success" and duplicate.get("duplicate", false),
-		"Godot replays the exact acknowledged event ID without duplicate application: " + JSON.stringify(duplicate))
+		"duplicate event replay is acknowledged without applying it twice: " + JSON.stringify(duplicate))
 	var decision: Dictionary = await client.decide(creature_id, client.identity_for(profile, 1), client.physical_for(profile), "moonflowers")
 	check(decision.get("status") == "success" and decision.get("action") == "seek_resources" and decision.get("recalled", []).size() == 1,
 		"Godot sends actual Life Core context and receives a deterministic, creature-scoped decision/recollection")
@@ -86,6 +112,20 @@ func _run() -> void:
 		restore.close()
 	var recovered: Dictionary = await client.flush(creature_id)
 	check(recovered.get("status") == "success", "restored authenticated service recovers the queued event")
+
+	# Fail before the local outbox can durably accept an event. This must not
+	# create a remote brain row or report a queued write.
+	var blocked_id := Blueprint.uuid()
+	var blocked_path := "user://ai/creature-outbox".path_join(blocked_id + ".json")
+	var blocked_temp_dir := ProjectSettings.globalize_path(blocked_path + ".tmp")
+	var blocked_dir_result := DirAccess.make_dir_absolute(blocked_temp_dir)
+	var rejected_enqueue: Dictionary = client.record_event(blocked_id, "knowledge.add", {
+		"item_id": Blueprint.uuid(), "source": "injected pre-write failure", "text": "must not reach Python", "owner_confirmed": true,
+	})
+	var absent_remote: Dictionary = await client.brain_get(blocked_id)
+	check(blocked_dir_result == OK and rejected_enqueue.get("status") == "error" and not FileAccess.file_exists(blocked_path) and absent_remote.get("status") == "error",
+		"failed durable Godot enqueue is rejected before any Python-side mutation")
+	DirAccess.remove_absolute(blocked_temp_dir)
 	print("CREATURE GODOT RPC CHECKS: %d passed, %d failed" % [passed, failed])
 	client.queue_free()
 	quit(1 if failed > 0 else 0)

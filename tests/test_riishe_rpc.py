@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+import uuid
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -233,6 +234,33 @@ class RiisheRPCIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 self._rpc, connection["url"], connection["token"], "riishe.status", {},
             )
             self.assertFalse(status["result"]["available"])
+            creature_id = str(uuid.uuid4())
+            identity = {
+                "contract": "bean.creature.identity", "schema_version": 1,
+                "creature_id": creature_id, "profile_schema": 3, "life_revision": 1,
+                "name": "Restart specimen", "description": "Disposable service-restart fixture",
+            }
+            physical = {"needs": {}, "development": {}, "habitat_id": "restart-habitat"}
+            life_event = {
+                "schema_version": 1, "event_id": str(uuid.uuid4()), "sequence": 1,
+                "creature_id": creature_id, "kind": "life.snapshot",
+                "payload": {"identity": identity, "physical": physical},
+            }
+            self._rpc(connection["url"], connection["token"], "creature.sync.apply", {
+                "contract_version": 1, "event": life_event,
+            })
+            knowledge_event = {
+                "schema_version": 1, "event_id": str(uuid.uuid4()), "sequence": 2,
+                "creature_id": creature_id, "kind": "knowledge.add",
+                "payload": {"item_id": str(uuid.uuid4()), "source": "restart acceptance",
+                            "text": "Persist once across service restarts", "owner_confirmed": True},
+            }
+            # Deliberately do not record the successful response as a client
+            # acknowledgement. After restart, replay the same durable outbox
+            # event as the lost-ack retry path would.
+            self._rpc(connection["url"], connection["token"], "creature.sync.apply", {
+                "contract_version": 1, "event": knowledge_event,
+            })
             with self.assertRaises(HTTPError):
                 await asyncio.to_thread(
                     self._rpc, connection["url"], "invalid-token", "riishe.status", {},
@@ -267,6 +295,19 @@ class RiisheRPCIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 self._rpc, new_connection["url"], new_connection["token"], "riishe.status", {},
             )
             self.assertFalse(restarted_status["result"]["available"])
+            replay = await asyncio.to_thread(
+                self._rpc, new_connection["url"], new_connection["token"], "creature.sync.apply",
+                {"contract_version": 1, "event": knowledge_event},
+            )
+            self.assertEqual(replay["result"]["status"], "success")
+            self.assertTrue(replay["result"]["duplicate"], "replayed lost acknowledgement must be idempotent")
+            brain = await asyncio.to_thread(
+                self._rpc, new_connection["url"], new_connection["token"], "creature.brain.get",
+                {"contract_version": 1, "creature_id": creature_id},
+            )
+            self.assertEqual(brain["result"]["last_sequence"], 2)
+            self.assertEqual(len(brain["result"]["brain"]["knowledge"]), 1)
+            self.assertEqual(brain["result"]["brain"]["knowledge"][0]["id"], knowledge_event["payload"]["item_id"])
         finally:
             if restarted.poll() is None:
                 if sys.platform == "win32" and hasattr(signal, "CTRL_BREAK_EVENT"):
