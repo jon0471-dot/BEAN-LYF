@@ -277,7 +277,9 @@ func _run() -> void:
 		var placed_habitat: Dictionary = repository.environments.load_latest(habitat_created.environment.id)
 		check(placed_habitat.error.is_empty() and placed_habitat.environment.placements.size() == 1 and placed_habitat.environment.placements[0].creature_id == draft.blueprint.id, "creature instantiation creates a persistent habitat placement")
 		var typed_reloaded: Dictionary = CreatureTypedCatalog.load_creature(str(draft.blueprint.id))
-		check(typed_reloaded.error.is_empty(), "complete typed blueprint archive survives reload: " + str(typed_reloaded.get("error", "")))
+			check(typed_reloaded.error.is_empty(), "complete typed blueprint archive survives reload: " + str(typed_reloaded.get("error", "")))
+			if typed_reloaded.error.is_empty():
+				check(typeof(typed_reloaded.blueprint.body.anatomy.fins) == TYPE_INT and typed_reloaded.blueprint.body.anatomy.fins == draft.blueprint.body.anatomy.fins, "typed archive normalizes persisted anatomy counts without changing appearance")
 
 	print("M5.2 LIFE CORE: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
