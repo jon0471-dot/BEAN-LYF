@@ -24,6 +24,9 @@ func _step(entry: Dictionary, label: String) -> Dictionary:
 func resume(entry: Dictionary) -> Dictionary:
 	if not entry.get("error", "").is_empty():
 		return {"error": str(entry.error)}
+	var claim_error: String = journal.claim(str(entry.draft_id), int(entry.draft_revision))
+	if not claim_error.is_empty():
+		return {"error": "Approval is owned or requires repair: " + claim_error}
 	var plan: Dictionary = entry.plan
 	if not plan.has_all(["forge_blueprint", "profile", "target_environment", "target_revision", "old_environment", "old_revision", "forge_revision", "typed_revision", "life_revision", "draft_prompt"]):
 		return _block(entry, "Immutable plan is incomplete.", true)

@@ -1293,6 +1293,8 @@ func _flush_approval_outbox(draft_id: String, draft_revision: int) -> void:
 	var entry: Dictionary = approval_journal.load_intent(draft_id, draft_revision)
 	if not entry.get("error", "").is_empty() or str(entry.get("state", "")) == "COMPLETED":
 		return
+	if not approval_journal.claim(draft_id, draft_revision).is_empty():
+		return # another owner is still responsible for acknowledgement
 	var result: Dictionary = await creature_brain_client.flush(str(entry.creature_id))
 	if result.get("status") != "success":
 		return # durable outbox and intent remain available for a later retry
