@@ -1,0 +1,209 @@
+extends RefCounted
+## Durable owner-scoped collection of reviewed creature blueprints and their
+## matching Life Core profiles. Save is per-creature atomic via temp+rename.
+const Blueprint = preload("res://scripts/forge/blueprint.gd")
+const TypedBlueprint = preload("res://scripts/creature/creature_blueprint.gd")
+const LifeStore = preload("res://scripts/data/life_store.gd")
+const ROOT := "user://creatures"
+const CATALOG := "user://creatures/catalog.json"
+
+
+static func ensure_root() -> String:
+	var dir := DirAccess.open("user://")
+	if dir == null:
+		return "Could not access the application data directory."
+	var error := dir.make_dir_recursive("creatures")
+	if error != OK and error != ERR_ALREADY_EXISTS:
+		return "Could not create creature storage (%d)." % error
+	return ""
+
+
+static func _path(creature_id: String) -> String:
+	return ROOT.path_join(creature_id + ".json")
+
+
+static func load_catalog() -> Dictionary:
+	var problem := ensure_root()
+	if not problem.is_empty():
+		return {"error": problem, "creatures": []}
+	if not FileAccess.file_exists(CATALOG):
+		return {"error": "", "creatures": []}
+	var file := FileAccess.open(CATALOG, FileAccess.READ)
+	if file == null:
+		return {"error": "Could not read creature catalog.", "creatures": []}
+	var parsed: Variant = JSON.parse_string(file.get_as_text())
+	if (
+		typeof(parsed) != TYPE_DICTIONARY
+		or not parsed.has("creatures")
+		or typeof(parsed.creatures) != TYPE_ARRAY
+	):
+		return {"error": "Creature catalog is invalid.", "creatures": []}
+	var ids := {}
+	for entry in parsed.creatures:
+		if (
+			typeof(entry) != TYPE_DICTIONARY
+			or not entry.has_all(["id", "name"])
+			or not Blueprint.valid_id(entry.id)
+			or typeof(entry.name) != TYPE_STRING
+			or ids.has(entry.id)
+		):
+			return {"error": "Creature catalog entry is invalid.", "creatures": []}
+		ids[entry.id] = true
+	return {"error": "", "creatures": parsed.creatures.duplicate(true)}
+
+
+static func load_creature(creature_id: String) -> Dictionary:
+	if not Blueprint.valid_id(creature_id):
+		return {"error": "Creature ID is invalid."}
+	var problem := ensure_root()
+	if not problem.is_empty():
+		return {"error": problem}
+	if not FileAccess.file_exists(_path(creature_id)):
+		return {"error": "Creature not found."}
+	var file := FileAccess.open(_path(creature_id), FileAccess.READ)
+	if file == null:
+		return {"error": "Could not read creature."}
+	var parsed: Variant = JSON.parse_string(file.get_as_text())
+	if typeof(parsed) != TYPE_DICTIONARY or not parsed.has_all(["blueprint", "life_profile"]):
+		return {"error": "Creature record is invalid."}
+	var bp: Dictionary = parsed.blueprint
+	var validation := TypedBlueprint.validate(bp)
+	if not validation.is_empty() or str(bp.id) != creature_id:
+		return {"error": "Saved creature blueprint failed validation: " + validation}
+	var life: Dictionary = parsed.life_profile
+	validation = LifeStore.validate_profile(life)
+	if not validation.is_empty() or str(life.creature_id) != creature_id:
+		return {"error": "Saved creature life profile failed validation: " + validation}
+	return {
+		"error": "",
+		"blueprint": bp,
+		"life_profile": life,
+		"revision": int(parsed.get("revision", 0))
+	}
+
+
+static func _write_atomic(path: String, payload: Dictionary) -> String:
+	var temp_path := path + ".tmp"
+	var file := FileAccess.open(temp_path, FileAccess.WRITE)
+	if file == null:
+		return "Could not write creature snapshot."
+	var serialized := JSON.stringify(payload, "\t")
+	if serialized.to_utf8_buffer().size() > 1048576:
+		file.close()
+		return "Creature snapshot exceeds 1 MiB."
+	file.store_string(serialized)
+	file.flush()
+	var error := file.get_error()
+	file.close()
+	if error != OK:
+		return "Could not flush creature snapshot (%d)." % error
+	var dir := DirAccess.open(ROOT)
+	if dir == null:
+		return "Could not access creature storage."
+	error = dir.rename(temp_path.get_file(), path.get_file())
+	if error != OK:
+		return "Could not atomically install creature snapshot (%d)." % error
+	return ""
+
+
+static func save_creature(
+	blueprint: Dictionary, life_profile: Dictionary, expected_revision: int = -1
+) -> Dictionary:
+	var problem := ensure_root()
+	if not problem.is_empty():
+		return {"error": problem}
+	problem = TypedBlueprint.validate(blueprint)
+	if not problem.is_empty():
+		return {"error": problem}
+	problem = LifeStore.validate_profile(life_profile)
+	if not problem.is_empty():
+		return {"error": problem}
+	if (
+		str(life_profile.creature_id) != str(blueprint.id)
+		or str(life_profile.identity.get("id", "")) != str(blueprint.id)
+	):
+		return {"error": "Blueprint and life profile identities do not match."}
+	var current := load_creature(str(blueprint.id))
+	if current.error.is_empty():
+		if expected_revision >= 0 and int(current.revision) != expected_revision:
+			return {"error": "Creature changed since it was loaded; reload before saving."}
+	elif FileAccess.file_exists(_path(str(blueprint.id))):
+		return {"error": "Existing creature snapshot cannot be read; refusing to replace it."}
+	elif expected_revision > 0:
+		return {"error": "Creature snapshot disappeared since it was loaded."}
+	var revision := int(current.get("revision", 0)) + 1
+	problem = _write_atomic(
+		_path(str(blueprint.id)),
+		{"schema": 1, "revision": revision, "blueprint": blueprint, "life_profile": life_profile}
+	)
+	if not problem.is_empty():
+		return {"error": problem}
+	var catalog := load_catalog()
+	if not catalog.error.is_empty():
+		return {"error": catalog.error}
+	var found := false
+	for entry in catalog.creatures:
+		if str(entry.id) == str(blueprint.id):
+			entry.name = str(blueprint.name)
+			found = true
+			break
+	if not found:
+		catalog.creatures.append({"id": str(blueprint.id), "name": str(blueprint.name)})
+	var catalog_path := CATALOG
+	var temp_path := catalog_path + ".tmp"
+	var catalog_file := FileAccess.open(temp_path, FileAccess.WRITE)
+	if catalog_file == null:
+		return {"error": "Creature saved but catalog update failed."}
+	catalog_file.store_string(JSON.stringify({"schema": 1, "creatures": catalog.creatures}, "\t"))
+	catalog_file.flush()
+	catalog_file.close()
+	var dir := DirAccess.open(ROOT)
+	if dir == null or dir.rename(temp_path.get_file(), catalog_path.get_file()) != OK:
+		return {"error": "Creature saved but catalog update failed."}
+	return {"error": "", "revision": revision}
+
+
+static func create_life_profile(blueprint: Dictionary) -> Dictionary:
+	var validation := TypedBlueprint.validate(blueprint)
+	if not validation.is_empty():
+		return {"error": validation}
+	var profile := LifeStore.fresh_profile(str(blueprint.id), str(blueprint.name))
+	profile.identity.description = str(blueprint.description)
+	profile.identity.attributes = {
+		"species": str(blueprint.species),
+		"traits": ", ".join(PackedStringArray(blueprint.personality.traits)),
+		"habitat": str(blueprint.body.habitat),
+		"preference_food": str(blueprint.personality.preferences.get("food", "berry")),
+		"needs_profile": JSON.stringify(blueprint.needs_profile)
+	}
+	profile.instincts.curiosity = 0.65
+	profile.instincts.sociability = 0.6
+	return {"error": "", "life_profile": profile}
+
+
+static func delete_creature(creature_id: String, owner_confirmed: bool) -> String:
+	if not owner_confirmed:
+		return "Owner confirmation is required before deleting a creature."
+	var loaded := load_creature(creature_id)
+	if not loaded.error.is_empty():
+		return loaded.error
+	var dir := DirAccess.open(ROOT)
+	if dir == null:
+		return "Could not access creature storage."
+	var error := dir.remove(creature_id + ".json")
+	if error != OK:
+		return "Could not delete creature snapshot (%d)." % error
+	var catalog := load_catalog()
+	for i in range(catalog.creatures.size() - 1, -1, -1):
+		if str(catalog.creatures[i].id) == creature_id:
+			catalog.creatures.remove_at(i)
+	var temp_path := CATALOG + ".tmp"
+	var file := FileAccess.open(temp_path, FileAccess.WRITE)
+	if file == null:
+		return "Creature deleted but catalog update failed."
+	file.store_string(JSON.stringify({"schema": 1, "creatures": catalog.creatures}, "\t"))
+	file.flush()
+	file.close()
+	if dir.rename(temp_path.get_file(), CATALOG.get_file()) != OK:
+		return "Creature deleted but catalog update failed."
+	return ""
