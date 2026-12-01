@@ -255,6 +255,10 @@ func _run() -> void:
 	if not draft_valid:
 		check(false, "local typed creature draft returned a validation error: " + str(draft.get("error", "missing error detail")))
 	else:
+		var unsafe_project: Dictionary = draft.project.duplicate(true)
+		unsafe_project.specification.proportions.body_width = 21.0
+		var unsafe_typed: Dictionary = TypedBlueprint.from_project(unsafe_project)
+		check(not TypedBlueprint.validate(unsafe_typed).is_empty(), "typed creature projection does not sanitize out-of-range body proportions")
 		var reviewed_projection: Dictionary = CreatureReview.to_forge_blueprint(draft.blueprint, draft.project)
 		check(reviewed_projection.error.is_empty() and reviewed_projection.blueprint.id == draft.blueprint.id, "reviewed typed creature projects into existing stable-ID Forge collection format")
 		var instantiated: Dictionary = repository.save_creature(reviewed_projection.blueprint, 0)
