@@ -246,7 +246,9 @@ func run_all() -> void:
 		life_scroll.ensure_control_visible(app.life_renderer.container)
 		for _frame in range(4):
 			await process_frame
-			await RenderingServer.frame_post_draw
+			# Headless runs have no actual framebuffer/post-draw signal.
+			if DisplayServer.get_name().to_lower() != "headless":
+				await RenderingServer.frame_post_draw
 		_verify_life_projection(app, stable_id, str(approved.habitat_id))
 		await _save_window_visual("approved-creature-life-habitat.png")
 		if app.life_renderer != null:
@@ -268,6 +270,36 @@ func run_all() -> void:
 		var stale_approval: Dictionary = app._approve_imagination_creature(canonical.blueprint, str(approved.habitat_id), stable_id, int(canonical.revision))
 		var after_stale: Dictionary = CreatureCatalog.load_creature(stable_id)
 		check(not str(stale_approval.get("error", "")).is_empty() and after_stale.blueprint.personality.temperament == "quiet explorer", "stale approval is rejected without overwriting the permanent creature")
+
+		# Faults are injected only into the UUID-scoped disposable repository
+		# and the test user's typed catalog; no owner data or artifacts are touched.
+		var retry: Dictionary = app._approve_imagination_creature(after_stale.blueprint, str(second_habitat.environment.id), stable_id, int(after_stale.revision))
+		var retry_unchanged: Dictionary = app._approve_imagination_creature(after_stale.blueprint, str(second_habitat.environment.id), stable_id, int(after_stale.revision))
+		var retry_typed: Dictionary = CreatureCatalog.load_creature(stable_id)
+		var retry_habitat: Dictionary = app.repo.environments.load_latest(str(second_habitat.environment.id))
+		check(retry.get("error", "").is_empty() and not retry_unchanged.get("error", "").is_empty() and retry_typed.blueprint.id == stable_id and retry_habitat.environment.placements.filter(func(row: Dictionary) -> bool: return str(row.creature_id) == stable_id).size() == 1, "duplicate approval with stale revision is refused; retry with current revision has one permanent ID and placement")
+
+		var old_habitat_id := str(second_habitat.environment.id)
+		var old_lock := ProjectSettings.globalize_path(app.repo.environments.directory.path_join(old_habitat_id).path_join(".save-lock"))
+		var old_lock_created := DirAccess.make_dir_absolute(old_lock)
+		var move_blocked: Dictionary = app._approve_imagination_creature(retry_typed.blueprint, str(approved.habitat_id), stable_id, int(retry_typed.revision)) if old_lock_created == OK else {"error": "lock setup failed"}
+		if old_lock_created == OK:
+			DirAccess.remove_absolute(old_lock)
+		var old_after_failure: Dictionary = app.repo.environments.load_latest(old_habitat_id)
+		var target_after_failure: Dictionary = app.repo.environments.load_latest(str(approved.habitat_id))
+		var life_after_detach_failure: Dictionary = app.repo.get_life_profile(stable_id)
+		var typed_after_detach_failure: Dictionary = CreatureCatalog.load_creature(stable_id)
+		check(old_lock_created == OK and str(move_blocked.get("error", "")).begins_with("Old habitat detach failed") and old_after_failure.environment.placements.filter(func(row: Dictionary) -> bool: return str(row.creature_id) == stable_id).size() == 1 and target_after_failure.environment.placements.filter(func(row: Dictionary) -> bool: return str(row.creature_id) == stable_id).is_empty() and str(life_after_detach_failure.profile.simulation.environment_id) == old_habitat_id and typed_after_detach_failure.blueprint.body == retry_typed.blueprint.body, "injected old-habitat detach failure restores target, old placement, profile and saved anatomy")
+
+		var life_lock := ProjectSettings.globalize_path(app.repo.life.directory.path_join(stable_id).path_join(".save-lock"))
+		var life_lock_created := DirAccess.make_dir_absolute(life_lock)
+		var life_blocked: Dictionary = app._approve_imagination_creature(typed_after_detach_failure.blueprint, old_habitat_id, stable_id, int(typed_after_detach_failure.revision)) if life_lock_created == OK else {"error": "lock setup failed"}
+		if life_lock_created == OK:
+			DirAccess.remove_absolute(life_lock)
+		var typed_after_life_failure: Dictionary = CreatureCatalog.load_creature(stable_id)
+		var life_after_life_failure: Dictionary = app.repo.get_life_profile(stable_id)
+		var habitat_after_life_failure: Dictionary = app.repo.environments.load_latest(old_habitat_id)
+		check(life_lock_created == OK and str(life_blocked.get("error", "")).begins_with("Life Core state failed") and typed_after_life_failure.blueprint.body == retry_typed.blueprint.body and str(life_after_life_failure.profile.simulation.environment_id) == old_habitat_id and habitat_after_life_failure.environment.placements.filter(func(row: Dictionary) -> bool: return str(row.creature_id) == stable_id).size() == 1, "injected Life Core persistence failure compensates typed/Forge/habitat writes without losing the creature")
 		var archive_cleanup := CreatureCatalog.delete_creature(stable_id, true)
 		check(archive_cleanup.is_empty(), "test cleanup removes its isolated approved typed archive with owner confirmation")
 
@@ -297,6 +329,24 @@ func run_all() -> void:
 		check(failure_lock_result == OK and not str(failed_approval.get("error", "")).is_empty() and forge_ids_after == forge_ids_before and catalog_ids_after == catalog_ids_before and failure_habitat_after.get("environment", {}).get("placements", []).is_empty(),
 			"injected habitat write failure compensates staged Forge and typed-catalog creation without placement")
 		DirAccess.remove_absolute(failure_lock_absolute)
+
+		# The typed catalog snapshot is written before its catalog index. Block
+		# only that final index temp path, after Forge save, and check compensation.
+		var typed_lock := ProjectSettings.globalize_path(CreatureCatalog.CATALOG + ".tmp")
+		var typed_lock_created := DirAccess.make_dir_absolute(typed_lock)
+		var forge_before_typed := PackedStringArray()
+		for entry in app.repo.list_creatures():
+			forge_before_typed.append(str(entry.id))
+		var catalog_before_typed: Dictionary = CreatureCatalog.load_catalog()
+		var typed_blocked: Dictionary = app._approve_imagination_creature(approved_source, failure_habitat_id, "", 0) if typed_lock_created == OK else {"error": "lock setup failed"}
+		if typed_lock_created == OK:
+			DirAccess.remove_absolute(typed_lock)
+		var forge_after_typed := PackedStringArray()
+		for entry in app.repo.list_creatures():
+			forge_after_typed.append(str(entry.id))
+		var catalog_after_typed: Dictionary = CreatureCatalog.load_catalog()
+		var habitat_after_typed: Dictionary = app.repo.environments.load_latest(failure_habitat_id)
+		check(typed_lock_created == OK and str(typed_blocked.get("error", "")).begins_with("Canonical blueprint was not saved") and forge_before_typed == forge_after_typed and catalog_before_typed.get("creatures", []) == catalog_after_typed.get("creatures", []) and habitat_after_typed.environment.placements.is_empty(), "injected typed-catalog index failure after Forge save leaves no new collection record or orphan placement")
 	app.queue_free()
 	await process_frame
 
