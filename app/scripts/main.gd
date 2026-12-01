@@ -19,6 +19,8 @@ const CreatureSystems = preload("res://scripts/life/creature_life_systems.gd")
 const CreatureBrain = preload("res://scripts/life/creature_brain.gd")
 const CreatureReview = preload("res://scripts/creature/creature_review.gd")
 const CreatureTypedCatalog = preload("res://scripts/creature/creature_catalog.gd")
+const ApprovalJournal = preload("res://scripts/creature/approval_journal.gd")
+const ApprovalRecovery = preload("res://scripts/creature/approval_recovery.gd")
 const TypedCreatureBlueprint = preload("res://scripts/creature/creature_blueprint.gd")
 const Creature3DRenderer = preload("res://scripts/render/creature_3d_renderer.gd")
 const SimulationEngine = preload("res://scripts/life/simulation_engine.gd")
@@ -69,6 +71,8 @@ var state = AppState.new()
 var services = AppServices.new()
 var repo = Repository.new()
 var imagination_draft_store = ImaginationDraftStore.new()
+var approval_journal = ApprovalJournal.new()
+var approval_recovery_error := ""
 var collection_search: LineEdit
 var collection_sort: OptionButton
 var collection_rename: LineEdit
@@ -165,6 +169,9 @@ func _ready() -> void:
 		logger.event("SETTINGS_RECOVERED")
 	if not logging_ok:
 		start_warning += ("  " if not start_warning.is_empty() else "") + "Local log unavailable. Check user-data folder permissions."
+	_reconcile_approval_operations()
+	if not approval_recovery_error.is_empty():
+		start_warning += ("  " if not start_warning.is_empty() else "") + "Approval recovery requires attention: " + approval_recovery_error
 	_build_interface()
 	_apply_scale()
 	_navigate(settings["start_page"])
@@ -334,7 +341,7 @@ func _build_interface() -> void:
 	creature_studio.configure(services.creature_projects)
 	pages["studio"] = creature_studio
 	var imagination_studio = ImaginationStudio.new()
-	imagination_studio.configure(imagination_draft_store, repo, Callable(self, "_approve_imagination_creature"))
+	imagination_studio.configure(imagination_draft_store, repo, Callable(self, "_approve_studio_creature").bind(imagination_studio))
 	pages["imagination"] = imagination_studio
 	pages["environment"] = _environment_page()
 	pages["life"] = _life_page()
@@ -1271,7 +1278,49 @@ func _life_persist(force: bool) -> void:
 		life_status.text = "Save failed; previous snapshot retained: " + str(result.error)
 		life_simulation_status.text = "Checkpoint pending: " + str(result.error)
 
-func _approve_imagination_creature(raw_blueprint: Dictionary, requested_habitat_id: String, existing_id: String, expected_typed_revision: int) -> Dictionary:
+func _reconcile_approval_operations() -> void:
+	var recovery = ApprovalRecovery.new(self, approval_journal)
+	for entry in approval_journal.list_pending():
+		if not entry.get("error", "").is_empty():
+			approval_recovery_error += str(entry.get("key", "unknown")) + ": " + str(entry.error) + "; "
+			continue
+		var result: Dictionary = recovery.resume(entry)
+		if not result.get("error", "").is_empty():
+			approval_recovery_error += str(result.error) + "; "
+
+
+func _flush_approval_outbox(draft_id: String, draft_revision: int) -> void:
+	var entry: Dictionary = approval_journal.load_intent(draft_id, draft_revision)
+	if not entry.get("error", "").is_empty() or str(entry.get("state", "")) == "COMPLETED":
+		return
+	var result: Dictionary = await creature_brain_client.flush(str(entry.creature_id))
+	if result.get("status") != "success":
+		return # durable outbox and intent remain available for a later retry
+	entry = approval_journal.load_intent(draft_id, draft_revision)
+	if entry.get("error", "").is_empty() and entry.steps.has("studio_draft_link"):
+		approval_journal.mark(entry, "outbox_acknowledged", "COMPLETED")
+
+
+func _approve_studio_creature(raw_blueprint: Dictionary, requested_habitat_id: String, existing_id: String, expected_typed_revision: int, studio: Control) -> Dictionary:
+	var draft_id: String = str(studio.draft_id)
+	var draft_revision: int = int(studio.draft_revision)
+	var current: Dictionary = imagination_draft_store.load_latest(draft_id)
+	var entry: Dictionary = approval_journal.load_intent(draft_id, draft_revision)
+	if entry.get("error", "") != "Approval intent not found.":
+		if not entry.get("error", "").is_empty():
+			return {"error": "Approval intent requires manual repair: " + str(entry.error)}
+		if not current.get("error", "").is_empty() or int(current.revision) not in [draft_revision, draft_revision + 1]:
+			return {"error": "Draft revision changed; refusing stale approval retry."}
+		if str(entry.get("state", "")) == "COMPLETED":
+			return {"error": "", "creature_id": str(entry.creature_id), "blueprint_revision": int(entry.plan.typed_revision) + 1, "pending_sync": false}
+		return ApprovalRecovery.new(self, approval_journal).resume(entry)
+	if not current.get("error", "").is_empty() or int(current.revision) != draft_revision or str(current.snapshot.get("approved_creature_id", "")) != "":
+		return {"error": "Draft revision changed or is already approved; reload before approval."}
+	return _approve_imagination_creature(raw_blueprint, requested_habitat_id, existing_id, expected_typed_revision,
+		{"draft_id": draft_id, "draft_revision": draft_revision, "draft_prompt": str(studio.draft_prompt)})
+
+
+func _approve_imagination_creature(raw_blueprint: Dictionary, requested_habitat_id: String, existing_id: String, expected_typed_revision: int, draft_context: Dictionary = {}) -> Dictionary:
 	var candidate := raw_blueprint.duplicate(true)
 	var editing_existing := not existing_id.is_empty()
 	var old_forge: Dictionary = {}
@@ -1398,6 +1447,26 @@ func _approve_imagination_creature(raw_blueprint: Dictionary, requested_habitat_
 	environment.placements.append(EnvironmentData.placement(str(candidate.id), x, y))
 	profile.simulation.environment_id = habitat_id
 	profile.simulation.position = {"x": x, "y": y}
+	if not draft_context.is_empty():
+		for pending in approval_journal.list_pending():
+			if pending.get("error", "").is_empty() and str(pending.creature_id) == str(candidate.id):
+				return {"error": "Another approval for this creature requires reconciliation: " + str(pending.operation_id)}
+		var immutable_plan := {
+			"forge_blueprint": projection.blueprint.duplicate(true),
+			"profile": profile.duplicate(true),
+			"target_environment": environment.duplicate(true),
+			"target_revision": environment_revision,
+			"old_environment": previous_environment.duplicate(true) if moving_existing else {},
+			"old_revision": previous_environment_revision,
+			"forge_revision": forge_revision if editing_existing else 0,
+			"typed_revision": typed_revision if editing_existing else 0,
+			"life_revision": life_revision_before,
+			"draft_prompt": str(draft_context.get("draft_prompt", "")),
+		}
+		var intent: Dictionary = approval_journal.prepare(str(draft_context.draft_id), int(draft_context.draft_revision), str(candidate.id), candidate, immutable_plan)
+		if not intent.get("error", "").is_empty():
+			return {"error": "Approval intent was not durably saved; no creature side effect was attempted: " + str(intent.error)}
+		return ApprovalRecovery.new(self, approval_journal).resume(intent)
 	var saved_forge: Dictionary = repo.save_creature(projection.blueprint, forge_revision if editing_existing else 0)
 	if not str(saved_forge.get("error", "")).is_empty():
 		return {"error": "Forge record was not saved: " + str(saved_forge.error)}

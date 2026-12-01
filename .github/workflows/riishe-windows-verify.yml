@@ -268,6 +268,8 @@ jobs:
 
   godot-official-linux:
     name: Official Godot 4.7.2 headless project verification
+    permissions:
+      contents: write # only for the unreferenced, byte-exact PNG fallback blobs
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -366,30 +368,33 @@ jobs:
           directory = Path(sys.argv[1])
           previews = (
               "imagination-studio-initial.png",
-              "imagination-studio-edit-camera.png",
-              "imagination-studio-wireframe.png",
-              "imagination-studio-undo.png",
-              "imagination-studio-redo.png",
               "imagination-studio-anatomy-preview.png",
               "imagination-studio-material-preview.png",
+              "imagination-studio-wireframe.png",
               "approved-creature-life-habitat.png",
               "approved-creature-life-preview.png",
           )
           for name in previews:
-              image = Image.open(directory / name).convert("RGB")
+              source = directory / name
+              image = Image.open(source).convert("RGB")
               encoded = None
-              for size, quality in [((640, 400), 40), ((512, 320), 35), ((384, 240), 30)]:
+              # GitHub check annotations truncate messages at 4096 characters.
+              # The old 28 KB payload displayed only the top ~170 pixels as
+              # valid JPEG followed by gray decoder fill. Keep each derivative
+              # complete and retain the original full-resolution PNG artifact.
+              for size, quality in [((320, 200), 25), ((256, 160), 20), ((192, 120), 15)]:
                   thumb = image.copy()
                   thumb.thumbnail(size)
                   output = BytesIO()
                   thumb.save(output, format="JPEG", quality=quality, optimize=True)
                   encoded = output.getvalue()
-                  if len(encoded) <= 28000:
+                  if len(base64.b64encode(encoded)) <= 3500:
                       break
-              if encoded is None or len(encoded) > 28000:
-                  raise SystemExit(f"rendered preview could not be bounded for annotation: {name}")
               payload = base64.b64encode(encoded).decode("ascii")
-              print(f"::notice title=M5.2.3 genuine rendered screenshot {name}::JPEG_BASE64:{payload}")
+              if len(payload) > 3500:
+                  raise SystemExit(f"complete rendered preview exceeds annotation bound: {name}")
+              print(f"ORIGINAL CAPTURE: {name} · {image.width}x{image.height} · {source.stat().st_size} bytes")
+              print(f"::notice title=M5.2.3 complete rendered preview {name}::JPEG_BASE64:{payload}")
           PY
           restart_evidence="$evidence/paired-restart"
           mkdir -p "$restart_evidence"
@@ -407,6 +412,8 @@ jobs:
             exit "$result"
           fi
           test -s "$restart_evidence/paired-process-trace.json"
+          test -s "$restart_evidence/approved-creature-life-habitat-before-restart.png"
+          test -s "$restart_evidence/approved-creature-life-preview-before-restart.png"
           test -s "$restart_evidence/approved-creature-life-habitat-after-restart.png"
           test -s "$restart_evidence/approved-creature-life-preview-after-restart.png"
           python - "$restart_evidence" <<'PY'
@@ -419,13 +426,138 @@ jobs:
           directory = Path(sys.argv[1])
           for name in ("approved-creature-life-habitat-after-restart.png",
                        "approved-creature-life-preview-after-restart.png"):
-              image = Image.open(directory / name).convert("RGB")
-              image.thumbnail((640, 400))
-              output = BytesIO()
-              image.save(output, format="JPEG", quality=40, optimize=True)
-              payload = base64.b64encode(output.getvalue()).decode("ascii")
-              print(f"::notice title=M5.2.3 genuine rendered screenshot {name}::JPEG_BASE64:{payload}")
+              source = directory / name
+              image = Image.open(source).convert("RGB")
+              encoded = None
+              for size, quality in [((320, 200), 25), ((256, 160), 20), ((192, 120), 15)]:
+                  thumb = image.copy()
+                  thumb.thumbnail(size)
+                  output = BytesIO()
+                  thumb.save(output, format="JPEG", quality=quality, optimize=True)
+                  encoded = output.getvalue()
+                  if len(base64.b64encode(encoded)) <= 3500:
+                      break
+              payload = base64.b64encode(encoded).decode("ascii")
+              if len(payload) > 3500:
+                  raise SystemExit(f"complete restart preview exceeds annotation bound: {name}")
+              print(f"ORIGINAL CAPTURE: {name} · {image.width}x{image.height} · {source.stat().st_size} bytes")
+              print(f"::notice title=M5.2.3 complete rendered preview {name}::JPEG_BASE64:{payload}")
           PY
+
+      - name: Diagnose actual process termination after first Forge approval write
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/riishe-godot-evidence/approval-crash-diagnostic"
+          mkdir -p "$evidence"
+          xvfb-run --auto-servernum --server-args='-screen 0 1600x1200x24 +extension GLX +render -noreset' \
+            env LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe GODOT_BIN="$GODOT_BIN" \
+              M523_CRASH_PROBE_EVIDENCE_DIR="$evidence" \
+              python tests/m523_crash_probe.py
+          test -s "$evidence/crash-probe-matrix.json"
+          python - "$evidence/crash-probe-matrix.json" <<'PY'
+          import json
+          import sys
+          row = json.load(open(sys.argv[1], encoding='utf-8'))['checkpoints'][0]
+          print('::notice title=M5.2.3 genuine SIGKILL diagnostic::' + json.dumps(row, separators=(',', ':')))
+          PY
+
+      - name: Publish lossless PNG evidence and integrity manifest
+        shell: bash
+        if: always()
+        run: |
+          set -euo pipefail
+          visuals="$RUNNER_TEMP/riishe-godot-evidence/creature-visuals"
+          restart="$RUNNER_TEMP/riishe-godot-evidence/paired-restart"
+          output="$RUNNER_TEMP/riishe-godot-original-pngs"
+          mkdir -p "$output"
+          python - "$visuals" "$restart" "$output" <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+          import shutil
+          import struct
+          import sys
+
+          visuals, restart, output = map(Path, sys.argv[1:])
+          names = (
+              (visuals, 'imagination-studio-initial.png'),
+              (visuals, 'imagination-studio-anatomy-preview.png'),
+              (visuals, 'imagination-studio-material-preview.png'),
+              (visuals, 'imagination-studio-wireframe.png'),
+              (visuals, 'approved-creature-life-habitat.png'),
+              (visuals, 'approved-creature-life-preview.png'),
+              (restart, 'approved-creature-life-habitat-before-restart.png'),
+              (restart, 'approved-creature-life-preview-before-restart.png'),
+              (restart, 'approved-creature-life-habitat-after-restart.png'),
+              (restart, 'approved-creature-life-preview-after-restart.png'),
+          )
+          manifest = []
+          for folder, name in names:
+              source = folder / name
+              if not source.is_file():
+                  raise SystemExit(f'missing original screenshot: {source}')
+              data = source.read_bytes()
+              if data[:8] != b'\x89PNG\r\n\x1a\n' or data[12:16] != b'IHDR' or data[-12:] != b'\x00\x00\x00\x00IEND\xaeB`\x82':
+                  raise SystemExit(f'invalid original PNG: {source}')
+              width, height = struct.unpack('>II', data[16:24])
+              if width < 500 or height < 350:
+                  raise SystemExit(f'unexpected original image dimensions {name}: {width}x{height}')
+              shutil.copyfile(source, output / name)
+              manifest.append(dict(filename=name, width=width, height=height,
+                                   bytes=len(data), sha256=hashlib.sha256(data).hexdigest()))
+          (output / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+          for entry in manifest:
+              print('ORIGINAL PNG ' + json.dumps(entry, sort_keys=True))
+          PY
+
+      - name: Upload dedicated original-resolution graphical PNGs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m523-original-pngs-${{ github.run_id }}
+          path: ${{ runner.temp }}/riishe-godot-original-pngs/**
+          if-no-files-found: warn
+
+      - name: Publish immutable original PNG blob references for artifact-blocked reviewers
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - "$RUNNER_TEMP/riishe-godot-original-pngs" "${{ github.repository }}" <<'PYBLOBS'
+          # GitHub's Actions artifact download redirects to a blob host that some
+          # restricted reviewers cannot reach. Store only unreferenced Git blobs;
+          # no commit, branch edit, rescaling, or image transcoding occurs.
+          import base64
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import sys
+          from urllib.request import Request, urlopen
+
+          folder, repository = Path(sys.argv[1]), sys.argv[2]
+          manifest = json.loads((folder / 'manifest.json').read_text())
+          for entry in manifest:
+              data = (folder / entry['filename']).read_bytes()
+              if hashlib.sha256(data).hexdigest() != entry['sha256']:
+                  raise SystemExit('original PNG digest mismatch: ' + entry['filename'])
+              payload = json.dumps({'content': base64.b64encode(data).decode('ascii'),
+                                    'encoding': 'base64'}).encode()
+              request = Request(f'https://api.github.com/repos/{repository}/git/blobs',
+                                data=payload, method='POST', headers={
+                                    'Authorization': 'Bearer ' + os.environ['GH_TOKEN'],
+                                    'Accept': 'application/vnd.github+json',
+                                    'Content-Type': 'application/json',
+                                    'X-GitHub-Api-Version': '2022-11-28'})
+              with urlopen(request, timeout=30) as response:
+                  blob = json.load(response)
+              print('::notice title=M523 ORIGINAL PNG %s::GIT_BLOB:%s SHA256:%s DIMENSIONS:%sx%s BYTES:%s' %
+                    (entry['filename'], blob['sha'], entry['sha256'], entry['width'],
+                     entry['height'], entry['bytes']))
+          PYBLOBS
 
       - name: Integration mode — real Godot client and authenticated RPC with injected runtime fake
         shell: bash

@@ -246,8 +246,11 @@ func run_all() -> void:
 		life_scroll.ensure_control_visible(app.life_renderer.container)
 		for _frame in range(4):
 			await process_frame
-			await RenderingServer.frame_post_draw
+			# Headless runs have no actual framebuffer/post-draw signal.
+			if DisplayServer.get_name().to_lower() != "headless":
+				await RenderingServer.frame_post_draw
 		_verify_life_projection(app, stable_id, str(approved.habitat_id))
+		check(app.size.x >= root.size.x - 1.0 and app.size.y >= root.size.y - 1.0 and app.position.distance_to(Vector2.ZERO) < 1.0, "actual main scene covers the entire captured window rather than a zero-sized or offset Control")
 		await _save_window_visual("approved-creature-life-habitat.png")
 		if app.life_renderer != null:
 			await _save_visual("approved-creature-life-preview.png", app.life_renderer)
@@ -268,6 +271,36 @@ func run_all() -> void:
 		var stale_approval: Dictionary = app._approve_imagination_creature(canonical.blueprint, str(approved.habitat_id), stable_id, int(canonical.revision))
 		var after_stale: Dictionary = CreatureCatalog.load_creature(stable_id)
 		check(not str(stale_approval.get("error", "")).is_empty() and after_stale.blueprint.personality.temperament == "quiet explorer", "stale approval is rejected without overwriting the permanent creature")
+
+		# Faults are injected only into the UUID-scoped disposable repository
+		# and the test user's typed catalog; no owner data or artifacts are touched.
+		var retry: Dictionary = app._approve_imagination_creature(after_stale.blueprint, str(second_habitat.environment.id), stable_id, int(after_stale.revision))
+		var retry_unchanged: Dictionary = app._approve_imagination_creature(after_stale.blueprint, str(second_habitat.environment.id), stable_id, int(after_stale.revision))
+		var retry_typed: Dictionary = CreatureCatalog.load_creature(stable_id)
+		var retry_habitat: Dictionary = app.repo.environments.load_latest(str(second_habitat.environment.id))
+		check(retry.get("error", "").is_empty() and not retry_unchanged.get("error", "").is_empty() and retry_typed.blueprint.id == stable_id and retry_habitat.environment.placements.filter(func(row: Dictionary) -> bool: return str(row.creature_id) == stable_id).size() == 1, "duplicate approval with stale revision is refused; retry with current revision has one permanent ID and placement")
+
+		var old_habitat_id := str(second_habitat.environment.id)
+		var old_lock := ProjectSettings.globalize_path(app.repo.environments.directory.path_join(old_habitat_id).path_join(".save-lock"))
+		var old_lock_created := DirAccess.make_dir_absolute(old_lock)
+		var move_blocked: Dictionary = app._approve_imagination_creature(retry_typed.blueprint, str(approved.habitat_id), stable_id, int(retry_typed.revision)) if old_lock_created == OK else {"error": "lock setup failed"}
+		if old_lock_created == OK:
+			DirAccess.remove_absolute(old_lock)
+		var old_after_failure: Dictionary = app.repo.environments.load_latest(old_habitat_id)
+		var target_after_failure: Dictionary = app.repo.environments.load_latest(str(approved.habitat_id))
+		var life_after_detach_failure: Dictionary = app.repo.get_life_profile(stable_id)
+		var typed_after_detach_failure: Dictionary = CreatureCatalog.load_creature(stable_id)
+		check(old_lock_created == OK and str(move_blocked.get("error", "")).begins_with("Old habitat detach failed") and old_after_failure.environment.placements.filter(func(row: Dictionary) -> bool: return str(row.creature_id) == stable_id).size() == 1 and target_after_failure.environment.placements.filter(func(row: Dictionary) -> bool: return str(row.creature_id) == stable_id).is_empty() and str(life_after_detach_failure.profile.simulation.environment_id) == old_habitat_id and typed_after_detach_failure.blueprint.body == retry_typed.blueprint.body, "injected old-habitat detach failure restores target, old placement, profile and saved anatomy")
+
+		var life_lock := ProjectSettings.globalize_path(app.repo.life.directory.path_join(stable_id).path_join(".save-lock"))
+		var life_lock_created := DirAccess.make_dir_absolute(life_lock)
+		var life_blocked: Dictionary = app._approve_imagination_creature(typed_after_detach_failure.blueprint, old_habitat_id, stable_id, int(typed_after_detach_failure.revision)) if life_lock_created == OK else {"error": "lock setup failed"}
+		if life_lock_created == OK:
+			DirAccess.remove_absolute(life_lock)
+		var typed_after_life_failure: Dictionary = CreatureCatalog.load_creature(stable_id)
+		var life_after_life_failure: Dictionary = app.repo.get_life_profile(stable_id)
+		var habitat_after_life_failure: Dictionary = app.repo.environments.load_latest(old_habitat_id)
+		check(life_lock_created == OK and str(life_blocked.get("error", "")).begins_with("Life Core state failed") and typed_after_life_failure.blueprint.body == retry_typed.blueprint.body and str(life_after_life_failure.profile.simulation.environment_id) == old_habitat_id and habitat_after_life_failure.environment.placements.filter(func(row: Dictionary) -> bool: return str(row.creature_id) == stable_id).size() == 1, "injected Life Core persistence failure compensates typed/Forge/habitat writes without losing the creature")
 		var archive_cleanup := CreatureCatalog.delete_creature(stable_id, true)
 		check(archive_cleanup.is_empty(), "test cleanup removes its isolated approved typed archive with owner confirmation")
 
@@ -297,6 +330,24 @@ func run_all() -> void:
 		check(failure_lock_result == OK and not str(failed_approval.get("error", "")).is_empty() and forge_ids_after == forge_ids_before and catalog_ids_after == catalog_ids_before and failure_habitat_after.get("environment", {}).get("placements", []).is_empty(),
 			"injected habitat write failure compensates staged Forge and typed-catalog creation without placement")
 		DirAccess.remove_absolute(failure_lock_absolute)
+
+		# The typed catalog snapshot is written before its catalog index. Block
+		# only that final index temp path, after Forge save, and check compensation.
+		var typed_lock := ProjectSettings.globalize_path(CreatureCatalog.CATALOG + ".tmp")
+		var typed_lock_created := DirAccess.make_dir_absolute(typed_lock)
+		var forge_before_typed := PackedStringArray()
+		for entry in app.repo.list_creatures():
+			forge_before_typed.append(str(entry.id))
+		var catalog_before_typed: Dictionary = CreatureCatalog.load_catalog()
+		var typed_blocked: Dictionary = app._approve_imagination_creature(approved_source, failure_habitat_id, "", 0) if typed_lock_created == OK else {"error": "lock setup failed"}
+		if typed_lock_created == OK:
+			DirAccess.remove_absolute(typed_lock)
+		var forge_after_typed := PackedStringArray()
+		for entry in app.repo.list_creatures():
+			forge_after_typed.append(str(entry.id))
+		var catalog_after_typed: Dictionary = CreatureCatalog.load_catalog()
+		var habitat_after_typed: Dictionary = app.repo.environments.load_latest(failure_habitat_id)
+		check(typed_lock_created == OK and str(typed_blocked.get("error", "")).begins_with("Canonical blueprint was not saved") and forge_before_typed == forge_after_typed and catalog_before_typed.get("creatures", []) == catalog_after_typed.get("creatures", []) and habitat_after_typed.environment.placements.is_empty(), "injected typed-catalog index failure after Forge save leaves no new collection record or orphan placement")
 	app.queue_free()
 	await process_frame
 
@@ -309,10 +360,10 @@ func _verify_life_projection(app: MainApp, expected_id: String, expected_habitat
 	var selected_id := str(app.life_select.get_item_metadata(app.life_select.selected)) if app.life_select.selected >= 0 else ""
 	var generated := renderer.scene_root.get_node_or_null("OrbitPivot/GeneratedCreature") as Node3D if renderer.scene_root != null else null
 	var node_surfaces := 0
-	var all_meshes_active := not renderer.mesh_nodes.is_empty()
-	var all_meshes_visible := not renderer.mesh_nodes.is_empty()
-	var all_layers_visible := not renderer.mesh_nodes.is_empty()
-	var fits_camera := not renderer.mesh_nodes.is_empty()
+	var all_meshes_active: bool = not renderer.mesh_nodes.is_empty()
+	var all_meshes_visible: bool = not renderer.mesh_nodes.is_empty()
+	var all_layers_visible: bool = not renderer.mesh_nodes.is_empty()
+	var fits_camera: bool = not renderer.mesh_nodes.is_empty()
 	var body_node: MeshInstance3D
 	for node in renderer.mesh_nodes:
 		if not is_instance_valid(node):
@@ -340,7 +391,7 @@ func _verify_life_projection(app: MainApp, expected_id: String, expected_habitat
 			var viewport_rect := Rect2(Vector2.ZERO, Vector2(renderer.viewport.size))
 			if renderer.camera.is_position_behind(world_point) or not viewport_rect.has_point(projected):
 				fits_camera = false
-	var image: Image = renderer.viewport.get_texture().get_image() if renderer.viewport != null else null
+	var image: Image = renderer.viewport.get_texture().get_image() if renderer.viewport != null and DisplayServer.get_name().to_lower() != "headless" else null
 	var body_pixel_lit := false
 	var body_center := Vector2.ZERO
 	if image != null and not image.is_empty() and is_instance_valid(body_node):
@@ -376,9 +427,10 @@ func _verify_life_projection(app: MainApp, expected_id: String, expected_habitat
 	check(placement_count == 1 and renderer._habitat_id == expected_habitat_id, "Life Core habitat loads the matching single persistent placement")
 	check(generated != null and str(generated.get_meta("creature_id", "")) == expected_id, "active 3D scene contains the generated creature for the approved identity")
 	check(all_meshes_active and all_meshes_visible and all_layers_visible and node_surfaces >= renderer.mesh_nodes.size(), "all approved anatomy meshes have surfaces, are attached/visible, and intersect the active camera cull mask")
-	check(renderer.viewport != null and renderer.viewport.size.x > 0 and renderer.viewport.size.y > 0 and renderer.viewport.render_target_update_mode == SubViewport.UPDATE_WHEN_VISIBLE and renderer.container.is_visible_in_tree() and renderer.container.size.x > 0 and renderer.container.size.y > 0, "visible Life Core SubViewport has valid dimensions and an active visibility update mode")
+	check(renderer.viewport != null and renderer.viewport.size.x > 0 and renderer.viewport.size.y > 0 and renderer.viewport.render_target_update_mode != SubViewport.UPDATE_DISABLED and renderer.container.is_visible_in_tree() and renderer.container.size.x > 0 and renderer.container.size.y > 0, "visible Life Core SubViewport has valid dimensions and an enabled update mode (container stretch may select ALWAYS)")
 	check(renderer.camera != null and renderer.camera.current and fits_camera, "active habitat camera frames every mesh bound without clipping")
-	check(body_pixel_lit, "SubViewport framebuffer contains lit pixels at the actual creature body position")
+	if DisplayServer.get_name().to_lower() != "headless":
+		check(body_pixel_lit, "SubViewport framebuffer contains lit pixels at the actual creature body position")
 
 
 func _capture_approval(candidate: Dictionary, _habitat_id: String, existing_id: String, _revision: int) -> Dictionary:

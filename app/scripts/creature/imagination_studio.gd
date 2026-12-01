@@ -862,15 +862,20 @@ func _approve() -> void:
 	blueprint.id = target_creature_id
 	_render_preview()
 	if draft_store != null:
-		var saved_draft: Dictionary = draft_store.save_draft(draft_id, blueprint, draft_prompt, draft_revision, target_creature_id)
-		if str(saved_draft.get("error", "")).is_empty():
-			draft_revision = int(saved_draft.revision)
+		var linked: Dictionary = draft_store.load_latest(draft_id)
+		if linked.get("error", "").is_empty() and str(linked.snapshot.get("approved_creature_id", "")) == target_creature_id and int(linked.revision) == draft_revision + 1:
+			# The journaled approval already installed this exact draft link.
+			draft_revision = int(linked.revision)
 		else:
-			status_label.text = "Creature approved and persisted; studio link/history needs attention: " + str(saved_draft.error)
-			return
+			var saved_draft: Dictionary = draft_store.save_draft(draft_id, blueprint, draft_prompt, draft_revision, target_creature_id)
+			if str(saved_draft.get("error", "")).is_empty():
+				draft_revision = int(saved_draft.revision)
+			else:
+				status_label.text = "Creature approved and persisted; studio link/history needs attention: " + str(saved_draft.error)
+				return
 	_refresh_saved_lists()
 	_refresh_history()
-	status_label.text = "Approved · stable ID %s · canonical blueprint, Life Core and habitat saved. Personality is a structured simulation profile, not learned intelligence." % target_creature_id
+	status_label.text = ("Approval locally reconciled · stable ID %s · Python acknowledgement pending in the durable outbox." % target_creature_id) if bool(result.get("pending_sync", false)) else ("Approved · stable ID %s · canonical blueprint, Life Core and habitat saved. Personality is a structured simulation profile, not learned intelligence." % target_creature_id)
 	status_label.add_theme_color_override("font_color", TEXT_GREEN)
 
 
