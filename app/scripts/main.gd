@@ -1227,12 +1227,12 @@ func _life_run_brain() -> void:
 		brain_output.text = "Python creature brain offline; local Life Core remains functional.\n%s\n\nOffline deterministic local cycle · %s\n%s" % [str(python_decision.get("error", "No service acknowledgement.")), str(result.action), "\n".join(result.stages)]
 	_life_persist(true)
 	var task_id := str(result.task_id)
-	var proposal := creature_brain_client.record_event(str(life_profile.creature_id), "task.propose", {
+	var proposal: Dictionary = creature_brain_client.record_event(str(life_profile.creature_id), "task.propose", {
 		"task_id": task_id, "request": "Autonomous care cycle for " + str(life_profile.identity.name),
 		"objective": "Respond to current creature needs", "action": str(result.action), "owner_approved": false,
 	})
 	if proposal.get("status") == "queued":
-		var task_result := creature_brain_client.record_event(str(life_profile.creature_id), "task.result", {
+		var task_result: Dictionary = creature_brain_client.record_event(str(life_profile.creature_id), "task.result", {
 			"task_id": task_id, "result": str(result.get("result", "Completed bounded local Life Core action: " + str(result.action))), "success": true,
 		})
 		if task_result.get("status") == "queued":
