@@ -412,6 +412,8 @@ jobs:
             exit "$result"
           fi
           test -s "$restart_evidence/paired-process-trace.json"
+          test -s "$restart_evidence/approved-creature-life-habitat-before-restart.png"
+          test -s "$restart_evidence/approved-creature-life-preview-before-restart.png"
           test -s "$restart_evidence/approved-creature-life-habitat-after-restart.png"
           test -s "$restart_evidence/approved-creature-life-preview-after-restart.png"
           python - "$restart_evidence" <<'PY'
@@ -467,6 +469,8 @@ jobs:
               (visuals, 'imagination-studio-wireframe.png'),
               (visuals, 'approved-creature-life-habitat.png'),
               (visuals, 'approved-creature-life-preview.png'),
+              (restart, 'approved-creature-life-habitat-before-restart.png'),
+              (restart, 'approved-creature-life-preview-before-restart.png'),
               (restart, 'approved-creature-life-habitat-after-restart.png'),
               (restart, 'approved-creature-life-preview-after-restart.png'),
           )

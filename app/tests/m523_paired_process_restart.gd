@@ -56,7 +56,7 @@ func _client_status() -> Dictionary:
 	var response: Dictionary = await app.creature_brain_client.rpc_client._rpc("riishe.status", {})
 	return {"connected": app.creature_brain_client.rpc_client.is_connected_local(), "response": response}
 
-func _verify_restart_life_visual(creature_id: String, habitat_id: String, archived_blueprint: Dictionary) -> void:
+func _verify_restart_life_visual(creature_id: String, habitat_id: String, archived_blueprint: Dictionary, phase_label: String) -> void:
 	app._navigate("life")
 	for _frame in range(3):
 		await process_frame
@@ -137,8 +137,8 @@ func _verify_restart_life_visual(creature_id: String, habitat_id: String, archiv
 	var evidence_dir := OS.get_environment("M523_RESTART_EVIDENCE_DIR")
 	var window_image: Image = root.get_texture().get_image()
 	var preview_image: Image = renderer.viewport.get_texture().get_image()
-	var window_path := evidence_dir.path_join("approved-creature-life-habitat-after-restart.png")
-	var preview_path := evidence_dir.path_join("approved-creature-life-preview-after-restart.png")
+	var window_path := evidence_dir.path_join("approved-creature-life-habitat-%s.png" % phase_label)
+	var preview_path := evidence_dir.path_join("approved-creature-life-preview-%s.png" % phase_label)
 	check(window_image.get_width() == root.get_viewport().size.x and window_image.get_height() == root.get_viewport().size.y, "restart screenshot captures the complete application viewport without cropping")
 	check(window_image.save_png(window_path) == OK and preview_image.save_png(preview_path) == OK, "full-window and native SubViewport restart screenshots are saved")
 
@@ -254,6 +254,7 @@ func _run_phase(phase: String) -> void:
 		var approved_history: Dictionary = app.imagination_draft_store.load_history(draft_id)
 		manifest["approved_draft_history_count"] = approved_history.get("history", []).size()
 		check(_write_manifest(manifest), "permanent identity and habitat reference persisted for next process boundary")
+		await _verify_restart_life_visual(creature_id, habitat_id, typed.blueprint, "before-restart")
 		return
 
 	creature_id = str(manifest.get("creature_id", ""))
@@ -282,7 +283,7 @@ func _run_phase(phase: String) -> void:
 	check(revisions.size() == int(manifest.approved_draft_history_count) and revisions.size() == unique_revisions.size(), "approved draft history has no missing or duplicate revisions")
 	var remote: Dictionary = await app.creature_brain_client.brain_get(creature_id)
 	check(remote.get("status") == "success" and remote.get("identity", {}).get("creature_id") == creature_id and int(remote.get("last_sequence", -1)) == 1, "restarted Python service restores the same synchronized creature brain and sequence")
-	await _verify_restart_life_visual(creature_id, habitat_id, canonical.get("blueprint", {}))
+	await _verify_restart_life_visual(creature_id, habitat_id, canonical.get("blueprint", {}), "after-restart")
 	manifest["final_verified"] = true
 	manifest["final_identity"] = creature_id
 	check(_write_manifest(manifest), "final restart verification recorded")
