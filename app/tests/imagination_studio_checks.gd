@@ -212,6 +212,33 @@ func run_all() -> void:
 		check(not str(stale_approval.get("error", "")).is_empty() and after_stale.blueprint.personality.temperament == "quiet explorer", "stale approval is rejected without overwriting the permanent creature")
 		var archive_cleanup := CreatureCatalog.delete_creature(stable_id, true)
 		check(archive_cleanup.is_empty(), "test cleanup removes its isolated approved typed archive with owner confirmation")
+
+		# Disposable cross-store compensation fixture: force target habitat save
+		# to fail only after Forge and typed-catalog writes have been attempted.
+		var failure_habitat: Dictionary = app.repo.create_environment("Injected approval failure habitat")
+		var failure_habitat_id := str(failure_habitat.get("environment", {}).get("id", ""))
+		var failure_lock_path := app.repo.environments.directory.path_join(failure_habitat_id).path_join(".save-lock")
+		var failure_lock_absolute := ProjectSettings.globalize_path(failure_lock_path)
+		var failure_lock_result := DirAccess.make_dir_absolute(failure_lock_absolute)
+		var forge_ids_before := PackedStringArray()
+		for entry in app.repo.list_creatures():
+			forge_ids_before.append(str(entry.get("id", "")))
+		var catalog_before: Dictionary = CreatureCatalog.load_catalog()
+		var catalog_ids_before := PackedStringArray()
+		for entry in catalog_before.get("creatures", []):
+			catalog_ids_before.append(str(entry.get("id", "")))
+		var failed_approval := app._approve_imagination_creature(approved_source, failure_habitat_id, "", 0)
+		var forge_ids_after := PackedStringArray()
+		for entry in app.repo.list_creatures():
+			forge_ids_after.append(str(entry.get("id", "")))
+		var catalog_after: Dictionary = CreatureCatalog.load_catalog()
+		var catalog_ids_after := PackedStringArray()
+		for entry in catalog_after.get("creatures", []):
+			catalog_ids_after.append(str(entry.get("id", "")))
+		var failure_habitat_after: Dictionary = app.repo.environments.load_latest(failure_habitat_id)
+		check(failure_lock_result == OK and not str(failed_approval.get("error", "")).is_empty() and forge_ids_after == forge_ids_before and catalog_ids_after == catalog_ids_before and failure_habitat_after.get("environment", {}).get("placements", []).is_empty(),
+			"injected habitat write failure compensates staged Forge and typed-catalog creation without placement")
+		DirAccess.remove_absolute(failure_lock_absolute)
 	app.queue_free()
 	await process_frame
 
