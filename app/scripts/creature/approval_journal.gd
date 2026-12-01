@@ -59,7 +59,7 @@ func _normalize_blueprint(bp: Dictionary) -> void:
 	var growth: Dictionary = bp.get("growth", {})
 	_normalize_int(growth, "experience_to_grow")
 
-func load(draft_id: String, draft_revision: int) -> Dictionary:
+func load_intent(draft_id: String, draft_revision: int) -> Dictionary:
 	if not Blueprint.valid_id(draft_id) or draft_revision < 0:
 		return {"error": "Approval journal key is invalid."}
 	var key := _key(draft_id, draft_revision)
@@ -68,18 +68,21 @@ func load(draft_id: String, draft_revision: int) -> Dictionary:
 	var file := FileAccess.open(_path(key), FileAccess.READ)
 	if file == null or file.get_length() > MAX_BYTES:
 		return {"error": "Approval intent cannot be read or exceeds the safety bound."}
-	var value: Variant = JSON.parse_string(file.get_as_text())
-	if typeof(value) != TYPE_DICTIONARY or int(value.get("schema", -1)) != SCHEMA:
+	var value_data: Variant = JSON.parse_string(file.get_as_text())
+	if typeof(value_data) != TYPE_DICTIONARY:
+		return {"error": "Approval intent schema is invalid."}
+	var value: Dictionary = value_data
+	if int(value.get("schema", -1)) != SCHEMA:
 		return {"error": "Approval intent schema is invalid."}
 	if str(value.get("draft_id", "")) != draft_id or int(value.get("draft_revision", -1)) != draft_revision or not Blueprint.valid_id(str(value.get("operation_id", ""))) or not Blueprint.valid_id(str(value.get("creature_id", ""))):
 		return {"error": "Approval intent identity is invalid."}
 	var serialized := str(value.get("blueprint_json", ""))
 	if serialized.sha256_text() != str(value.get("blueprint_sha256", "")):
 		return {"error": "Approval blueprint digest mismatch; preserve for manual repair."}
-	var candidate: Variant = JSON.parse_string(serialized)
-	if typeof(candidate) != TYPE_DICTIONARY:
+	var candidate_data: Variant = JSON.parse_string(serialized)
+	if typeof(candidate_data) != TYPE_DICTIONARY:
 		return {"error": "Approval blueprint snapshot is malformed."}
-	candidate = TypedBlueprint.migrate(candidate)
+	var candidate: Dictionary = TypedBlueprint.migrate(candidate_data)
 	_normalize_blueprint(candidate)
 	if str(candidate.get("id", "")) != str(value.creature_id) or not TypedBlueprint.validate(candidate).is_empty():
 		return {"error": "Approval blueprint snapshot failed validation."}
@@ -100,7 +103,7 @@ func list_pending() -> Array[Dictionary]:
 		var pieces := name.trim_suffix(".json").split("_")
 		if pieces.size() != 2 or not Blueprint.valid_id(pieces[0]) or not pieces[1].is_valid_int():
 			continue
-		var loaded := load(pieces[0], int(pieces[1]))
+		var loaded := load_intent(pieces[0], int(pieces[1]))
 		if loaded.get("error", "").is_empty() and str(loaded.get("state", "")) != "COMPLETED":
 			result.append(loaded)
 		elif not loaded.get("error", "").is_empty():
@@ -110,7 +113,7 @@ func list_pending() -> Array[Dictionary]:
 func prepare(draft_id: String, draft_revision: int, creature_id: String, blueprint: Dictionary, plan: Dictionary) -> Dictionary:
 	if not Blueprint.valid_id(draft_id) or not Blueprint.valid_id(creature_id) or draft_revision < 0 or not TypedBlueprint.validate(blueprint).is_empty():
 		return {"error": "Approval intent parameters failed validation."}
-	var present := load(draft_id, draft_revision)
+	var present := load_intent(draft_id, draft_revision)
 	if present.get("error", "") != "Approval intent not found.":
 		return present
 	var timestamp := int(Time.get_unix_time_from_system())
@@ -124,12 +127,12 @@ func prepare(draft_id: String, draft_revision: int, creature_id: String, bluepri
 	var error := _write(_key(draft_id, draft_revision), entry)
 	if not error.is_empty():
 		return {"error": error}
-	return load(draft_id, draft_revision)
+	return load_intent(draft_id, draft_revision)
 
 func mark(entry: Dictionary, step: String, state: String = "APPLYING", diagnostic: String = "") -> Dictionary:
 	var draft_id := str(entry.get("draft_id", ""))
 	var draft_revision := int(entry.get("draft_revision", -1))
-	var latest := load(draft_id, draft_revision)
+	var latest := load_intent(draft_id, draft_revision)
 	if not latest.get("error", "").is_empty():
 		return latest
 	if str(latest.operation_id) != str(entry.get("operation_id", "")):
@@ -144,4 +147,4 @@ func mark(entry: Dictionary, step: String, state: String = "APPLYING", diagnosti
 	var error := _write(_key(draft_id, draft_revision), latest)
 	if not error.is_empty():
 		return {"error": error}
-	return load(draft_id, draft_revision)
+	return load_intent(draft_id, draft_revision)

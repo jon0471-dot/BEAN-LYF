@@ -1290,13 +1290,13 @@ func _reconcile_approval_operations() -> void:
 
 
 func _flush_approval_outbox(draft_id: String, draft_revision: int) -> void:
-	var entry: Dictionary = approval_journal.load(draft_id, draft_revision)
+	var entry: Dictionary = approval_journal.load_intent(draft_id, draft_revision)
 	if not entry.get("error", "").is_empty() or str(entry.get("state", "")) == "COMPLETED":
 		return
 	var result: Dictionary = await creature_brain_client.flush(str(entry.creature_id))
 	if result.get("status") != "success":
 		return # durable outbox and intent remain available for a later retry
-	entry = approval_journal.load(draft_id, draft_revision)
+	entry = approval_journal.load_intent(draft_id, draft_revision)
 	if entry.get("error", "").is_empty() and entry.steps.has("studio_draft_link"):
 		approval_journal.mark(entry, "outbox_acknowledged", "COMPLETED")
 
@@ -1305,7 +1305,7 @@ func _approve_studio_creature(raw_blueprint: Dictionary, requested_habitat_id: S
 	var draft_id: String = str(studio.draft_id)
 	var draft_revision: int = int(studio.draft_revision)
 	var current: Dictionary = imagination_draft_store.load_latest(draft_id)
-	var entry: Dictionary = approval_journal.load(draft_id, draft_revision)
+	var entry: Dictionary = approval_journal.load_intent(draft_id, draft_revision)
 	if entry.get("error", "") != "Approval intent not found.":
 		if not entry.get("error", "").is_empty():
 			return {"error": "Approval intent requires manual repair: " + str(entry.error)}
