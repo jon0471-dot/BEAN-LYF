@@ -250,6 +250,7 @@ func run_all() -> void:
 			if DisplayServer.get_name().to_lower() != "headless":
 				await RenderingServer.frame_post_draw
 		_verify_life_projection(app, stable_id, str(approved.habitat_id))
+		check(app.size.x >= root.size.x - 1.0 and app.size.y >= root.size.y - 1.0 and app.position.distance_to(Vector2.ZERO) < 1.0, "actual main scene covers the entire captured window rather than a zero-sized or offset Control")
 		await _save_window_visual("approved-creature-life-habitat.png")
 		if app.life_renderer != null:
 			await _save_visual("approved-creature-life-preview.png", app.life_renderer)
