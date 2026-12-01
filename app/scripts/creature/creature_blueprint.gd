@@ -60,9 +60,13 @@ static func from_project(project: Dictionary) -> Dictionary:
 	var source_proportions: Dictionary = spec.get("proportions", {})
 	var safe_proportions := {"width": 1.0, "height": 1.0, "depth": 1.0}
 	for key in source_proportions:
+		if str(key) == "fin_pair_count":
+			continue
 		if (
 			typeof(source_proportions[key]) in [TYPE_INT, TYPE_FLOAT]
 			and is_finite(float(source_proportions[key]))
+			and float(source_proportions[key]) >= 0.05
+			and float(source_proportions[key]) <= 20.0
 		):
 			safe_proportions[str(key)] = float(source_proportions[key])
 	result.body = {
