@@ -139,7 +139,7 @@ def main():
                 'res://tests/riishe_page_checks.gd', 'res://tests/riishe_rpc_client_checks.gd', 'res://tests/creature_brain_rpc_checks.gd',
                 'res://tests/riishe_real_inference_checks.gd',
                 'res://tests/m523_paired_process_restart.gd',
-                'res://tests/m523_crash_probe.gd',
+                'res://tests/m523_crash_probe.gd', 'res://tests/m523_recovery_probe.gd',
                 'res://tests/forge_checks.gd', 'res://tests/m2_checks.gd',
                 'res://tests/foundation2_checks.gd', 'res://tests/forge_restart.gd',
                 'res://tests/creature_studio_checks.gd', 'res://tests/life_core_checks.gd',
