@@ -480,6 +480,25 @@ jobs:
           print('::notice title=M5.2.3 journaled Forge SIGKILL recovery::' + json.dumps(row, separators=(',', ':')))
           PY
 
+      - name: Kill owner at nine remaining journaled approval boundaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/riishe-godot-evidence/approval-recovery-matrix"
+          mkdir -p "$evidence"
+          xvfb-run --auto-servernum --server-args='-screen 0 1600x1200x24 +extension GLX +render -noreset' \
+            env LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe GODOT_BIN="$GODOT_BIN" \
+              M523_MATRIX_EVIDENCE_DIR="$evidence" \
+              python tests/m523_recovery_matrix.py
+          python - "$evidence/recovery-matrix.json" <<'PY'
+          import json
+          import sys
+          report = json.load(open(sys.argv[1], encoding='utf-8'))
+          assert report['complete'] and len(report['checkpoints']) == 9
+          for row in report['checkpoints']:
+              print('::notice title=M5.2.3 owner SIGKILL ' + row['checkpoint'] + '::' + json.dumps(row, separators=(',', ':')))
+          PY
+
       - name: Publish lossless PNG evidence and integrity manifest
         shell: bash
         if: always()
