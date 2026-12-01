@@ -14,7 +14,7 @@ const STEPS := ["intent_persisted", "typed_archive", "catalog_index", "target_ha
 
 class CheckpointJournal extends Journal:
 	func _checkpoint(step: String, entry: Dictionary) -> void:
-		if OS.get_environment("M523_MATRIX_CHECKPOINT") != step or OS.get_environment("M523_MATRIX_PHASE") != "kill": return
+		if OS.get_environment("M523_MATRIX_CHECKPOINT") != step or OS.get_environment("M523_MATRIX_PHASE") not in ["kill", "recovery_kill"]: return
 		var marker := FileAccess.open(OS.get_environment("M523_MATRIX_MARKER"), FileAccess.WRITE)
 		if marker == null: return
 		marker.store_string(JSON.stringify({"checkpoint": step, "operation_id": str(entry.operation_id),
@@ -44,10 +44,10 @@ func run_matrix() -> void:
 	var checkpoint := OS.get_environment("M523_MATRIX_CHECKPOINT")
 	var phase := OS.get_environment("M523_MATRIX_PHASE")
 	if checkpoint not in STEPS: _fail("unknown checkpoint", 2); return
-	var base := "user://m523_matrix_" + checkpoint
+	var base := "user://m523_matrix_" + str(OS.get_environment("M523_MATRIX_STORE_KEY") if not OS.get_environment("M523_MATRIX_STORE_KEY").is_empty() else checkpoint)
 	var repo = Repo.new(base.path_join("forge"), base.path_join("life"), base.path_join("habitats"), base.path_join("assets"))
 	var drafts = Drafts.new(base.path_join("drafts"))
-	var journal = CheckpointJournal.new(base.path_join("operations")) if phase == "kill" else Journal.new(base.path_join("operations"))
+	var journal = CheckpointJournal.new(base.path_join("operations")) if phase in ["kill", "recovery_kill"] else Journal.new(base.path_join("operations"))
 	var candidate: Dictionary = Typed.from_project(Spec.parse_prompt("MIRA is a small aquatic creature with two heads and four expressive eyes, four fins, turquoise skin, and a curious personality.").project)
 	candidate.creation = {"method": "local_rule_parser_v1", "model_used": false}
 	var target_id := ""

@@ -516,6 +516,25 @@ jobs:
           print('::notice title=M5.2.3 independent concurrent approval::' + json.dumps(row, separators=(',', ':')))
           PY
 
+      - name: Kill owner again during startup reconciliation
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/riishe-godot-evidence/approval-second-crash"
+          mkdir -p "$evidence"
+          xvfb-run --auto-servernum --server-args='-screen 0 1600x1200x24 +extension GLX +render -noreset' \
+            env LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe GODOT_BIN="$GODOT_BIN" \
+              M523_SECOND_CRASH_EVIDENCE_DIR="$evidence" \
+              python tests/m523_second_crash.py
+          python - "$evidence/second-crash.json" <<'PY'
+          import json
+          import sys
+          report = json.load(open(sys.argv[1], encoding='utf-8'))
+          assert report['complete'] and len(report['scenarios']) == 3
+          for row in report['scenarios']:
+              print('::notice title=M5.2.3 second crash ' + row['scenario'] + '::' + json.dumps(row, separators=(',', ':')))
+          PY
+
       - name: Publish lossless PNG evidence and integrity manifest
         shell: bash
         if: always()
