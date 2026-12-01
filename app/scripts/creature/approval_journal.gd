@@ -88,6 +88,16 @@ func load_intent(draft_id: String, draft_revision: int) -> Dictionary:
 		return {"error": "Approval blueprint snapshot failed validation."}
 	if typeof(value.get("plan")) != TYPE_DICTIONARY or typeof(value.get("steps")) != TYPE_ARRAY:
 		return {"error": "Approval plan or step log is invalid."}
+	var plan_json := str(value.get("plan_json", ""))
+	if plan_json.sha256_text() != str(value.get("plan_sha256", "")):
+		return {"error": "Approval plan digest mismatch; preserve for manual repair."}
+	var verified_plan: Variant = JSON.parse_string(plan_json)
+	if typeof(verified_plan) != TYPE_DICTIONARY or JSON.stringify(verified_plan) != JSON.stringify(value.plan):
+		return {"error": "Approval plan snapshot conflicts with its digest."}
+	if str(value.get("state", "")) not in ["PREPARED", "APPLYING", "RECONCILING", "REPAIR_REQUIRED", "SYNC_PENDING", "COMPLETED"]:
+		return {"error": "Approval state is invalid."}
+	if not Blueprint.valid_id(str(value.get("outbox_event_id", ""))):
+		return {"error": "Approval event identity is invalid."}
 	value["blueprint"] = candidate
 	value["error"] = ""
 	return value
@@ -118,10 +128,12 @@ func prepare(draft_id: String, draft_revision: int, creature_id: String, bluepri
 		return present
 	var timestamp := int(Time.get_unix_time_from_system())
 	var serialized := JSON.stringify(blueprint)
+	var plan_json := JSON.stringify(plan)
 	var entry := {"schema": SCHEMA, "operation_id": Blueprint.uuid(), "owner": "local_user",
 		"draft_id": draft_id, "draft_revision": draft_revision,
 		"creature_id": creature_id, "blueprint_json": serialized,
 		"blueprint_sha256": serialized.sha256_text(), "plan": plan,
+		"plan_json": plan_json, "plan_sha256": plan_json.sha256_text(),
 		"state": "PREPARED", "steps": [], "created_unix": timestamp,
 		"updated_unix": timestamp, "diagnostic": "", "outbox_event_id": Blueprint.uuid()}
 	var error := _write(_key(draft_id, draft_revision), entry)

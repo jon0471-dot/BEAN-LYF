@@ -35,6 +35,11 @@ func _initialize() -> void:
 	check(done.get("error", "").is_empty() and journal.list_pending().is_empty(), "completed approval is no longer pending but remains durably readable")
 	var saved := FileAccess.open(directory.path_join(journal._key(draft_id, 2) + ".json"), FileAccess.READ)
 	var tampered: Dictionary = JSON.parse_string(saved.get_as_text())
+	tampered.plan.draft_prompt = "TAMPERED"
+	var write_plan := FileAccess.open(directory.path_join(journal._key(draft_id, 2) + ".json"), FileAccess.WRITE)
+	write_plan.store_string(JSON.stringify(tampered))
+	write_plan.close()
+	check(journal.load_intent(draft_id, 2).get("error", "").contains("plan snapshot"), "tampered immutable plan cannot be replayed")
 	tampered.blueprint_sha256 = "bad"
 	var write := FileAccess.open(directory.path_join(journal._key(draft_id, 2) + ".json"), FileAccess.WRITE)
 	write.store_string(JSON.stringify(tampered))
