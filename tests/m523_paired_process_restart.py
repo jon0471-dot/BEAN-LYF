@@ -130,7 +130,11 @@ def main() -> int:
                               "exited": process.poll() is not None, "exit_code": process.returncode})
                 if process.returncode != 0:
                     print(f"Godot phase {phase} stdout/stderr follows:", file=sys.stderr)
-                    print(output[-16000:], file=sys.stderr)
+                    diagnostic_lines = [line for line in output.splitlines()
+                                        if "FAIL:" in line or "RESTART LIFE RENDER TRACE:" in line
+                                        or "M5.2.3 PAIRED" in line]
+                    print("\n".join(diagnostic_lines[-40:]), file=sys.stderr)
+                    print("Last process output:\n" + output[-1500:], file=sys.stderr)
                     raise RuntimeError(f"Godot phase {phase} failed; see {godot_log_path}")
 
             token_1 = start_service("initial-start")

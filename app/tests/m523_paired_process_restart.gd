@@ -56,7 +56,7 @@ func _client_status() -> Dictionary:
 	var response: Dictionary = await app.creature_brain_client.rpc_client._rpc("riishe.status", {})
 	return {"connected": app.creature_brain_client.rpc_client.is_connected_local(), "response": response}
 
-func _verify_restart_life_visual(creature_id: String, habitat_id: String, approved_appearance: Dictionary) -> void:
+func _verify_restart_life_visual(creature_id: String, habitat_id: String, archived_blueprint: Dictionary) -> void:
 	app._navigate("life")
 	for _frame in range(3):
 		await process_frame
@@ -129,7 +129,7 @@ func _verify_restart_life_visual(creature_id: String, habitat_id: String, approv
 	}
 	print("M5.2.3 RESTART LIFE RENDER TRACE: " + JSON.stringify(trace))
 	check(selected_id == creature_id and str(typed.get("blueprint", {}).get("id", "")) == creature_id and str(profile.get("profile", {}).get("creature_id", "")) == creature_id and str(app.life_blueprint.get("id", "")) == creature_id, "restarted Life Core selects and loads the same typed creature, profile and identity")
-	check(app.life_blueprint.get("body", {}) == approved_appearance.get("body", {}) and app.life_blueprint.get("personality", {}) == approved_appearance.get("personality", {}) and app.life_blueprint.get("behavior", {}) == approved_appearance.get("behavior", {}), "active Life Core renderer receives the exact approved appearance after process restart")
+	check(app.life_blueprint.get("body", {}) == archived_blueprint.get("body", {}) and app.life_blueprint.get("personality", {}) == archived_blueprint.get("personality", {}) and app.life_blueprint.get("behavior", {}) == archived_blueprint.get("behavior", {}), "active Life Core renderer receives the byte-verified canonical appearance after process restart")
 	check(placement_count == 1 and renderer._habitat_id == habitat_id, "restarted 3D habitat matches the permanent placement ID exactly once")
 	check(generated != null and str(generated.get_meta("creature_id", "")) == creature_id and meshes_active and meshes_visible and layers_visible and surfaces >= renderer.mesh_nodes.size(), "restarted scene attaches real visible mesh surfaces on camera-visible layers")
 	check(renderer.camera.current and fits_camera and renderer.container.is_visible_in_tree() and renderer.container.size.x > 0 and renderer.container.size.y > 0 and renderer.viewport.size.x > 0 and renderer.viewport.size.y > 0, "restarted viewport is visible and the habitat camera fits every mesh bound")
@@ -247,11 +247,9 @@ func _run_phase(phase: String) -> void:
 		manifest["habitat_id"] = habitat_id
 		manifest["approved_blueprint_revision"] = int(typed.revision)
 		manifest["approved_life_revision"] = int(life.revision)
-		manifest["approved_appearance"] = {
-			"body": typed.blueprint.body.duplicate(true),
-			"personality": typed.blueprint.personality.duplicate(true),
-			"behavior": typed.blueprint.behavior.duplicate(true),
-		}
+		# The canonical archive bytes are the authority: JSON manifest roundtrips
+		# can normalize nested int/float values independently of typed migration.
+		manifest["approved_archive_sha256"] = FileAccess.get_sha256(CreatureCatalog.ROOT.path_join(creature_id + ".json"))
 		manifest["approved_draft_revision"] = int(studio.draft_revision)
 		var approved_history: Dictionary = app.imagination_draft_store.load_history(draft_id)
 		manifest["approved_draft_history_count"] = approved_history.get("history", []).size()
@@ -268,8 +266,8 @@ func _run_phase(phase: String) -> void:
 	var habitat_after_restart: Dictionary = app.repo.environments.load_latest(habitat_id)
 	var linked_draft: Dictionary = app.imagination_draft_store.find_by_creature_id(creature_id)
 	check(canonical.get("error", "").is_empty() and canonical.blueprint.id == creature_id and int(canonical.revision) == int(manifest.approved_blueprint_revision), "approved canonical blueprint and revision persist across second restart")
-	var approved_appearance: Dictionary = manifest.get("approved_appearance", {})
-	check(canonical.get("error", "").is_empty() and canonical.blueprint.body == approved_appearance.get("body", {}) and canonical.blueprint.personality == approved_appearance.get("personality", {}) and canonical.blueprint.behavior == approved_appearance.get("behavior", {}), "approved anatomy, materials, markings, personality and behavior survive exact archive reload")
+	var archive_hash := FileAccess.get_sha256(CreatureCatalog.ROOT.path_join(creature_id + ".json"))
+	check(canonical.get("error", "").is_empty() and not archive_hash.is_empty() and archive_hash == str(manifest.get("approved_archive_sha256", "")), "approved anatomy, materials, markings, personality and behavior survive byte-identical canonical archive reload")
 	check(life_profile.get("error", "").is_empty() and life_profile.profile.creature_id == creature_id and str(life_profile.profile.identity.attributes.get("temperament", "")) == str(manifest.expected_temperament), "approved Life Core profile and personality persist across second restart")
 	var placements: Array = habitat_after_restart.get("environment", {}).get("placements", []).filter(func(row: Dictionary) -> bool: return str(row.creature_id) == creature_id) if habitat_after_restart.get("error", "").is_empty() else []
 	check(placements.size() == 1, "exactly one habitat placement survives the second restart")
@@ -284,7 +282,7 @@ func _run_phase(phase: String) -> void:
 	check(revisions.size() == int(manifest.approved_draft_history_count) and revisions.size() == unique_revisions.size(), "approved draft history has no missing or duplicate revisions")
 	var remote: Dictionary = await app.creature_brain_client.brain_get(creature_id)
 	check(remote.get("status") == "success" and remote.get("identity", {}).get("creature_id") == creature_id and int(remote.get("last_sequence", -1)) == 1, "restarted Python service restores the same synchronized creature brain and sequence")
-	await _verify_restart_life_visual(creature_id, habitat_id, approved_appearance)
+	await _verify_restart_life_visual(creature_id, habitat_id, canonical.get("blueprint", {}))
 	manifest["final_verified"] = true
 	manifest["final_identity"] = creature_id
 	check(_write_manifest(manifest), "final restart verification recorded")
