@@ -471,7 +471,7 @@ static func validate(value: Variant) -> String:
 			return "Behavior %s must be a bounded list." % list_key
 		for behavior_text in value.behavior[list_key]:
 			if typeof(behavior_text) != TYPE_STRING or behavior_text.strip_edges().is_empty() or behavior_text.length() > 80:
-			return "Behavior entries must contain 1-80 characters."
+				return "Behavior entries must contain 1-80 characters."
 	if typeof(value.behavior.communication) != TYPE_STRING or value.behavior.communication.length() > 160:
 		return "Communication style exceeds 160 characters."
 	if (
