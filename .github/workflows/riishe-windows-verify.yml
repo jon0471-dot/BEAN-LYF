@@ -321,6 +321,28 @@ jobs:
             exit "$result"
           fi
 
+      - name: Run actual Godot rendering acceptance under Xvfb and Mesa software GL
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends xvfb xauth mesa-utils
+          evidence="$RUNNER_TEMP/riishe-godot-evidence"
+          mkdir -p "$evidence/creature-visuals" "$RUNNER_TEMP/bean-godot-graphical-data"
+          xvfb-run --auto-servernum --server-args='-screen 0 1600x1200x24 +extension GLX +render -noreset' \
+            env LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
+            sh -c 'glxinfo -B > "$1/mesa-renderer.txt" && \
+              XDG_DATA_HOME="$2" XDG_CONFIG_HOME="$2" XDG_CACHE_HOME="$2" HOME="$2" \
+              BEAN_VISUAL_EVIDENCE_DIR="$1/creature-visuals" "$3" --path app \
+              --rendering-method gl_compatibility --script res://tests/imagination_studio_checks.gd' \
+            sh "$evidence" "$RUNNER_TEMP/bean-godot-graphical-data" "$GODOT_BIN" 2>&1 | tee "$evidence/godot-graphical-acceptance.log"
+          test -s "$evidence/creature-visuals/imagination-studio-initial.png"
+          test -s "$evidence/creature-visuals/imagination-studio-edit-camera.png"
+          test -s "$evidence/creature-visuals/imagination-studio-wireframe.png"
+          test -s "$evidence/creature-visuals/imagination-studio-undo.png"
+          test -s "$evidence/creature-visuals/imagination-studio-redo.png"
+          test -s "$evidence/creature-visuals/approved-creature-life-habitat.png"
+
       - name: Integration mode — real Godot client and authenticated RPC with injected runtime fake
         shell: bash
         run: |

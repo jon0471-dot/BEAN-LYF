@@ -130,16 +130,44 @@ func run_all() -> void:
 
 	var studio := Studio.new()
 	studio.configure(draft_store, null, Callable(self, "_capture_approval"))
+	renderer.container.visible = false
 	root.add_child(studio)
+	studio.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	await process_frame
+	await _save_window_visual("imagination-studio-initial.png")
 	studio.prompt_input.text = prompt
 	studio._interpret_prompt()
+	await process_frame
+	await _save_window_visual("imagination-studio-interpreted.png")
 	check(studio.blueprint.get("creation", {}).get("model_used", true) == false and not studio.blueprint.is_empty(), "studio creates a labeled deterministic draft without requiring an inference provider")
 	var forge_projection: Dictionary = studio.forge_preview.get("blueprint")
 	check(forge_projection.get("properties", {}).get("body_plan", "") == "aquatic", "existing Forge 2D projection mirrors the current typed body plan (%s; status=%s)" % [str(forge_projection.get("properties", {})), str(studio.forge_preview_status.text)])
 	var original_limb_count := int(studio.blueprint.body.anatomy.limbs)
 	studio.count_controls.limbs.value = float(original_limb_count + 1)
+	await process_frame
 	check(int(studio.blueprint.body.anatomy.limbs) == original_limb_count + 1 and studio.renderer.mesh_nodes.size() > 0, "structured anatomy edit updates canonical draft and live 3D preview")
+	studio.updating = true
+	studio.temperament_input.text = "careful moon-gazer"
+	studio.traits_input.text = "curious, protective, nocturnal"
+	studio.material_select.select(1)
+	studio.pattern_select.select(3)
+	studio.body_color.color = Color("#45b9a9")
+	studio.proportion_controls.width.value = minf(2.8, float(studio.blueprint.body.proportions.width) + 0.15)
+	studio.updating = false
+	studio._structured_change(null, "text")
+	await process_frame
+	check(studio.blueprint.body.material == "fur" and studio.blueprint.body.pattern == "speckles" and studio.blueprint.personality.temperament == "careful moon-gazer" and studio.blueprint.body.proportions.width > 1.0, "material, markings, personality and proportions update in the reviewed canonical draft")
+	studio.renderer.orbit(Vector2(38.0, -16.0))
+	studio.renderer.zoom(-0.55)
+	await process_frame
+	await _save_window_visual("imagination-studio-edit-camera.png")
+	studio.renderer.set_wireframe(true)
+	await process_frame
+	await _save_window_visual("imagination-studio-wireframe.png")
+	studio.renderer.set_wireframe(false)
+	studio.renderer.zoom(0.55)
+	studio.renderer.orbit(Vector2(-38.0, 16.0))
+	await process_frame
 	var updated_forge_projection: Dictionary = studio.forge_preview.get("blueprint")
 	var updated_forge_properties: Dictionary = updated_forge_projection.get("properties", {})
 	var forge_anatomy: Dictionary = JSON.parse_string(str(updated_forge_properties.get("anatomy", "{}")))
@@ -155,9 +183,17 @@ func run_all() -> void:
 				projected_appendage.count = int(projected_appendage.count)
 	check(projected_appendages == studio.blueprint.body.anatomy.appendages, "Forge projection retains every structured custom attachment without truncation (actual=%s; expected=%s)" % [JSON.stringify(projected_appendages), JSON.stringify(studio.blueprint.body.anatomy.appendages)])
 	studio._undo()
+	check(studio.blueprint.personality.temperament != "careful moon-gazer" and int(studio.blueprint.body.anatomy.limbs) == original_limb_count + 1, "studio undo reverses the personality/material edit while retaining the prior anatomy edit")
+	await process_frame
+	await _save_window_visual("imagination-studio-undo.png")
+	studio._undo()
 	check(int(studio.blueprint.body.anatomy.limbs) == original_limb_count, "studio undo restores the prior anatomy blueprint")
 	studio._redo()
 	check(int(studio.blueprint.body.anatomy.limbs) == original_limb_count + 1, "studio redo replays the accepted anatomy edit")
+	studio._redo()
+	check(studio.blueprint.personality.temperament == "careful moon-gazer", "studio redo restores the reviewed personality revision")
+	await process_frame
+	await _save_window_visual("imagination-studio-redo.png")
 	studio.draft_prompt = prompt
 	studio.prompt_input.text = prompt
 	studio._save_draft()
@@ -178,6 +214,10 @@ func run_all() -> void:
 	app.repo = Repository.new(data_root.path_join("forge"), data_root.path_join("life"), data_root.path_join("habitats"), data_root.path_join("assets"))
 	root.add_child(app)
 	await process_frame
+	await _save_window_visual("app-home.png")
+	app._navigate("imagination")
+	await process_frame
+	await _save_window_visual("app-imagination-studio.png")
 	var approved_source: Dictionary = changed.duplicate(true)
 	approved_source.creation = {"method": "local_rule_parser_v1", "model_used": false}
 	var approved: Dictionary = app._approve_imagination_creature(approved_source, "", "", 0)
@@ -193,6 +233,12 @@ func run_all() -> void:
 		check(life.get("error", "").is_empty() and life.profile.creature_id == stable_id and life.profile.identity.attributes.get("temperament") == "calm guardian", "approved personality initializes the matching Life Core identity")
 		check(forge.get("error", "").is_empty() and forge.blueprint.id == stable_id, "approved identity uses the existing synchronized Forge collection")
 		check(environment.get("error", "").is_empty() and environment.environment.placements.any(func(placement: Dictionary) -> bool: return str(placement.creature_id) == stable_id), "approved creature has a persistent initial habitat placement")
+		app._navigate("life")
+		await process_frame
+		await process_frame
+		await _save_window_visual("approved-creature-life-habitat.png")
+		if app.life_renderer != null:
+			await _save_visual("approved-creature-life-preview.png", app.life_renderer)
 		var second_habitat: Dictionary = app.repo.create_environment("Refinement habitat")
 		var moved: Dictionary = app._approve_imagination_creature(canonical.blueprint, str(second_habitat.environment.id), stable_id, int(canonical.revision))
 		var old_habitat_after_move: Dictionary = app.repo.environments.load_latest(str(approved.habitat_id))
@@ -250,6 +296,25 @@ func _capture_approval(candidate: Dictionary, _habitat_id: String, existing_id: 
 
 func _reject_approval(_candidate: Dictionary, _habitat_id: String, _existing_id: String, _revision: int) -> Dictionary:
 	return {"error": "injected approval failure"}
+
+
+func _save_window_visual(filename: String) -> void:
+	var output_dir := OS.get_environment("BEAN_VISUAL_EVIDENCE_DIR")
+	if output_dir.is_empty():
+		return
+	if DisplayServer.get_name().to_lower() == "headless":
+		print("WINDOW VISUAL EVIDENCE SKIPPED: headless display for %s." % filename)
+		return
+	DirAccess.make_dir_recursive_absolute(output_dir)
+	await RenderingServer.frame_post_draw
+	var image: Image = root.get_texture().get_image()
+	if image == null or image.is_empty():
+		check(false, "graphical root viewport image captured for " + filename)
+		return
+	var path := output_dir.path_join(filename)
+	var error := image.save_png(path)
+	check(error == OK and FileAccess.get_file_as_bytes(path).size() > 1024, "non-empty actual Godot application frame saved: " + filename)
+	print("WINDOW VISUAL EVIDENCE: %s · %dx%d · %d bytes" % [filename, image.get_width(), image.get_height(), FileAccess.get_file_as_bytes(path).size()])
 
 
 func _save_visual(filename: String, renderer: RefCounted) -> void:
