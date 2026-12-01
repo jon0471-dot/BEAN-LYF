@@ -217,8 +217,8 @@ func run_all() -> void:
 		# to fail only after Forge and typed-catalog writes have been attempted.
 		var failure_habitat: Dictionary = app.repo.create_environment("Injected approval failure habitat")
 		var failure_habitat_id := str(failure_habitat.get("environment", {}).get("id", ""))
-		var failure_lock_path := app.repo.environments.directory.path_join(failure_habitat_id).path_join(".save-lock")
-		var failure_lock_absolute := ProjectSettings.globalize_path(failure_lock_path)
+		var failure_lock_path: String = app.repo.environments.directory.path_join(failure_habitat_id).path_join(".save-lock")
+		var failure_lock_absolute: String = ProjectSettings.globalize_path(failure_lock_path)
 		var failure_lock_result := DirAccess.make_dir_absolute(failure_lock_absolute)
 		var forge_ids_before := PackedStringArray()
 		for entry in app.repo.list_creatures():
