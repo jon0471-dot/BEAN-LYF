@@ -71,12 +71,12 @@ func _verify_restart_life_visual(creature_id: String, habitat_id: String, approv
 	var habitat: Dictionary = app.repo.environments.load_latest(habitat_id)
 	var selected_id := str(app.life_select.get_item_metadata(app.life_select.selected)) if app.life_select.selected >= 0 else ""
 	var generated := renderer.scene_root.get_node_or_null("OrbitPivot/GeneratedCreature") as Node3D
-	var placement_count := habitat.get("environment", {}).get("placements", []).filter(func(row: Dictionary) -> bool: return str(row.creature_id) == creature_id).size() if habitat.get("error", "").is_empty() else 0
+	var placement_count: int = habitat.get("environment", {}).get("placements", []).filter(func(row: Dictionary) -> bool: return str(row.creature_id) == creature_id).size() if habitat.get("error", "").is_empty() else 0
 	var surfaces := 0
-	var meshes_active := not renderer.mesh_nodes.is_empty()
-	var meshes_visible := not renderer.mesh_nodes.is_empty()
-	var layers_visible := not renderer.mesh_nodes.is_empty()
-	var fits_camera := not renderer.mesh_nodes.is_empty()
+	var meshes_active: bool = not renderer.mesh_nodes.is_empty()
+	var meshes_visible: bool = not renderer.mesh_nodes.is_empty()
+	var layers_visible: bool = not renderer.mesh_nodes.is_empty()
+	var fits_camera: bool = not renderer.mesh_nodes.is_empty()
 	for mesh_node in renderer.mesh_nodes:
 		meshes_active = meshes_active and is_instance_valid(mesh_node) and mesh_node.is_inside_tree() and mesh_node.mesh != null and mesh_node.mesh.get_surface_count() > 0
 		if not is_instance_valid(mesh_node) or mesh_node.mesh == null:
