@@ -1,0 +1,123 @@
+{
+  "schema": 1,
+  "milestone": "M5.2.3",
+  "status": "in_progress",
+  "meaning": "Historical crash diagnostic is not current implementation recovery evidence. Null recovery outcomes mean not tested.",
+  "categories": {
+    "compensation": "historical fault injection only; not a process kill",
+    "crash": "historical Forge SIGKILL only",
+    "reconciliation": "not tested with current journal",
+    "recovery": "zero current crash checkpoints proven",
+    "manual_repair": "historical Forge orphan required manual repair"
+  },
+  "current_implementation_tested_crash_checkpoints": 0,
+  "current_implementation_recovered_crash_checkpoints": 0,
+  "checkpoints": [
+    {
+      "checkpoint": "intent_persisted",
+      "current_implementation_crash_test": "not_run",
+      "actually_killed": false,
+      "reconciliation_test": "not_run",
+      "recovered": null,
+      "manual_repair_required": null
+    },
+    {
+      "checkpoint": "forge_snapshot",
+      "current_implementation_crash_test": "not_run",
+      "actually_killed": false,
+      "reconciliation_test": "not_run",
+      "recovered": null,
+      "manual_repair_required": null,
+      "historical_pre_journal_diagnostic": {
+        "run": 46591299330,
+        "actually_killed": true,
+        "recovered": false,
+        "manual_repair_required": true,
+        "observed": {
+          "forge_count": 1,
+          "catalog_count": 0,
+          "habitat_count": 0,
+          "life_revision": 0,
+          "typed_error": "Creature not found."
+        },
+        "artifact": "artifacts/m523-crash-diagnostic-run-46591299330.json"
+      }
+    },
+    {
+      "checkpoint": "typed_archive",
+      "current_implementation_crash_test": "not_run",
+      "actually_killed": false,
+      "reconciliation_test": "not_run",
+      "recovered": null,
+      "manual_repair_required": null
+    },
+    {
+      "checkpoint": "catalog_index",
+      "current_implementation_crash_test": "not_run",
+      "actually_killed": false,
+      "reconciliation_test": "not_run",
+      "recovered": null,
+      "manual_repair_required": null
+    },
+    {
+      "checkpoint": "life_profile",
+      "current_implementation_crash_test": "not_run",
+      "actually_killed": false,
+      "reconciliation_test": "not_run",
+      "recovered": null,
+      "manual_repair_required": null
+    },
+    {
+      "checkpoint": "target_habitat",
+      "current_implementation_crash_test": "not_run",
+      "actually_killed": false,
+      "reconciliation_test": "not_run",
+      "recovered": null,
+      "manual_repair_required": null
+    },
+    {
+      "checkpoint": "old_habitat_detached",
+      "current_implementation_crash_test": "not_run",
+      "actually_killed": false,
+      "reconciliation_test": "not_run",
+      "recovered": null,
+      "manual_repair_required": null
+    },
+    {
+      "checkpoint": "outbox_enqueued",
+      "current_implementation_crash_test": "not_run",
+      "actually_killed": false,
+      "reconciliation_test": "not_run",
+      "recovered": null,
+      "manual_repair_required": null
+    },
+    {
+      "checkpoint": "outbox_acknowledged",
+      "current_implementation_crash_test": "not_run",
+      "actually_killed": false,
+      "reconciliation_test": "not_run",
+      "recovered": null,
+      "manual_repair_required": null
+    },
+    {
+      "checkpoint": "studio_draft_link",
+      "current_implementation_crash_test": "not_run",
+      "actually_killed": false,
+      "reconciliation_test": "not_run",
+      "recovered": null,
+      "manual_repair_required": null
+    }
+  ],
+  "unexecuted_adversarial_cases": [
+    "duplicate_submissions",
+    "concurrent_submissions",
+    "stale_draft_during_replay",
+    "missing_index_during_replay",
+    "partial_journal_file_write",
+    "second_crash_during_recovery",
+    "repeated_reconciliation",
+    "approval_retry_after_restart",
+    "python_and_godot_restart_after_each_kill",
+    "sqlite_integrity_after_each_kill"
+  ]
+}
