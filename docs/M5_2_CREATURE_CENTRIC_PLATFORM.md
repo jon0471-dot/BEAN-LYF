@@ -28,7 +28,7 @@ The embedded cycle uses deterministic Life Core policy and a small, explicit in-
 
 ## M5.2.3 continuation status (2026-11-29)
 
-The current branch now contains an in-progress Imagination-to-Creature Studio integration; the original M5.2 limitations above describe the state of that earlier vertical slice and are not a claim that M5.2.3 has passed. The new Studio adds local revisioned drafts, typed appearance/anatomy/personality editing, synchronized Forge and procedural 3D preview paths, and explicit owner approval through existing stores. No configured inference provider is present or claimed. Local GDScript grammar and Python checks pass, but the official Godot 4.7.2 suite, screenshot/manual visual review, restart acceptance and cross-store failure testing have not yet run on this change. See [M5.2.3 report](M5_2_3_IMAGINATION_STUDIO.md).
+The current branch contains an in-progress Imagination-to-Creature Studio integration; the original M5.2 limitations above describe the state of that earlier vertical slice and do not imply M5.2.3 acceptance. The Studio adds local revisioned drafts, typed appearance/anatomy/personality editing, synchronized Forge and procedural 3D previews, and explicit owner approval through existing stores. No configured inference provider is present or claimed. Official Godot 4.7.2 headless and Windows/Pester/Python verification passed on run `46576508213`, including the Studio workflow tests. Six screenshot captures were skipped because the headless runner has no rendered framebuffer; graphical inspection, visual sign-off and separate full-process restart acceptance remain outstanding. See [M5.2.3 report](M5_2_3_IMAGINATION_STUDIO.md).
 
 ## Verification
 

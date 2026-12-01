@@ -1,6 +1,6 @@
 # M5.2.3 — Imagination-to-Creature Studio
 
-**Status (2026-11-29): in progress; not accepted.** Work is on `arena/7fd2f066-bean-lyf`. Source changes have received a local GDScript grammar parse and the Python repository/application regression suites passed. Official Godot 4.7.2 run `46569162025` was attempted, but failed during main-script parse checks (unresolved catalog symbol and inferred save-return types); the new runtime suite was not reached. Those reported source issues have been corrected locally and require a fresh official run. Rendering, restart acceptance, screenshots and manual visual inspection remain unverified. Do not treat this report as a release gate or visual sign-off.
+**Status: in progress; not accepted.** Work is on `arena/7fd2f066-bean-lyf` at `9c7ba44881fe58d957b47e5ad59fb1c7c0aa3f10`. Official Godot 4.7.2 headless project verification and the Windows/Pester/Python workflow passed on run `46576508213`, including the M5.2.3 Studio suite, main-scene startup and injected RPC integration mode. The Studio suite's previous official run reported 45 passed / 2 failed; both failures were corrected, and the unchanged suite then passed in the successful workflow. The tests construct native mesh surfaces and exercise draft recovery, Forge compatibility, approval, identity, Life Core and habitat integration. The official headless runner has no rendered framebuffer: all six optional screenshot captures were explicitly skipped, so graphical UI inspection and visual sign-off remain outstanding. Separate full-process restart acceptance and manual graphical review are also pending. Do not treat this report as milestone acceptance, a release gate or visual sign-off.
 
 ## Scope and architecture
 
@@ -12,27 +12,30 @@ A shared typed blueprint feeds both the existing Forge 2D component preview and 
 
 Drafts live in a separate, capped, revisioned local draft store. The Studio creates a recovery baseline when a new draft starts. Draft changes remain separate from permanent creature records. Explicit owner approval validates the typed blueprint and morphology, then attempts to update the canonical typed archive, its Forge projection, the existing Life Core profile, and an initial or selected habitat placement while preserving an existing creature ID when refining it. Failures report the failed stage and attempt compensating writes; these are best-effort across existing file stores, **not an atomic multi-store transaction**. This boundary still needs injected failure and restart testing under Godot 4.7.2.
 
-## Verification added (not yet engine-executed)
+## Verification evidence
 
-`app/tests/imagination_studio_checks.gd` is registered in `app/run_checks.py`. It is intended to exercise:
+`app/tests/imagination_studio_checks.gd` is registered in `app/run_checks.py`. The official Godot 4.7.2 workflow run `46576508213` passed the imports/parser/regression/main-scene step and the authenticated RPC integration mode. Its successful run also passed the M5.2.3 suite. The immediately preceding official run printed 45 passed / 2 failed before fixes; the latest run reran those same checks successfully, giving **47 passed, 0 failed**. Coverage includes:
 
-- Honest parser provenance and full source-description retention; structured plan, eye layout/count, proportions, personality, food, habits and abilities.
-- Bounded anatomy, unsupported-count correction, custom attachment validation, deterministic part identity, and actual 3D mesh construction across varied body plans.
-- Revisioned private draft save/load, stale-write rejection, history restoration, and studio undo/redo.
-- Synchronization between the canonical typed blueprint, live 3D meshes, and the existing 2D Forge projection.
-- Approval into stable creature identity, typed archive, Forge collection, Life Core profile and initial habitat placement, plus same-identity refinement.
-- Optional Godot-generated image capture to the official workflow artifact directory for wireframe, several body plans, animation and the full Studio preview. Artifacts have not yet been produced or inspected.
+- Honest parser provenance and source-description retention; structured plan, eye layout/count, proportions, personality, food, habits and abilities.
+- Bounded anatomy, unsupported-count correction, custom attachment validation, deterministic part identity, and native 3D mesh construction across body plans.
+- Revisioned private draft save/recovery, stale-write rejection, historical restoration, and Studio undo/redo.
+- Canonical typed blueprint synchronization with the existing Forge 2D projection, including lossless custom-attachment metadata, and native 3D geometry.
+- Explicit approval, stable permanent identity, typed archive reload, Forge collection, Life Core profile, habitat placement/movement, same-identity refinement and stale-approval rejection.
+- Injected approval callback failure leaves the private draft revision available.
 
-Local checks run in this continuation: `gdparse` accepted the edited/new GDScript files; `git diff --check` passed; `python -m unittest discover -s tests -q` passed 117 tests (4 skipped); and `python -m unittest discover -s app/tests -q` passed 12 tests. The first Python run caught an existing navigation-contract expectation after an initial insertion shifted RIISHE's position; navigation order was corrected and the full suite then passed. These checks do **not** compile GDScript in Godot or execute the new Godot test.
+The workflow's optional framebuffer capture emitted **0 images; 6 captures were skipped** because the official headless runner exposes no rendered framebuffer. This is an explicit limitation, not visual evidence. No static mockup is presented as an engine screenshot.
 
-The workflow asks the official Godot 4.7.2 job to run the new suite and capture images as evidence. Its latest run (`46569162025`) failed before executing the new suite; a corrected commit and rerun are required. The checkout has no local Godot executable. Historical M5.2.2 evidence remains headless CI run `46565790375` for `789aab2b56cbbd4bbed78312187548fdd47fb2d4`; it proved that the earlier engine tests passed, not visual sign-off. See [M5.2.2 living-creature report](M5_2_2_LIVING_CREATURES.md).
+Final local regressions on commit `9c7ba44881fe58d957b47e5ad59fb1c7c0aa3f10`: `python -m unittest discover -s tests -q` passed **117, failed 0, skipped 4**; `python -m unittest discover -s app/tests -q` passed **12, failed 0, skipped 0**; `git diff --check` passed. The official Windows workflow also passed PowerShell parsing and Pester (**10 passed, 0 failed, 0 skipped**). Its GPU-dependent model/hardware preflight was explicitly **unavailable / not run** because the hosted Windows runner had no queryable NVIDIA GPU; no model download or llama.cpp build was attempted. The workflow reported missing unittest-count lines in its logs, so the Python counts above are from the final local rerun.
+
+The checkout has no local Godot executable; engine results are from the official Godot 4.7.2 workflow, not local Godot. Historical M5.2.2 evidence remains headless CI run `46565790375` for `789aab2b56cbbd4bbed78312187548fdd47fb2d4`; it proves engine tests, not graphical visual sign-off. See [M5.2.2 living-creature report](M5_2_2_LIVING_CREATURES.md).
 
 ## Outstanding acceptance / limits
 
-- Run the official Godot 4.7.2 import, every existing regression, and the new Studio test; fix all engine/API/type/runtime errors.
-- Inspect the actual Godot-generated image artifacts and, where possible, launch the graphical main scene to verify navigation, scale/layout, editing, real geometry, synchronized Forge representation and approval flow. Do not infer visual quality from source or headless pass status.
-- Test approval/restart persistence for new and existing creatures, stable identity, Life Core continuity and habitat placement, including stale revisions and injected failures/compensation. Confirm draft failures cannot mutate permanent creature data.
-- Exercise Python and RPC regression suites on the final branch state, `git diff --check`, and remote workflow results. Explicitly inspect any rendered screenshots rather than merely checking that files exist.
+- Launch the graphical main scene and inspect navigation, layout, editing, actual composition, synchronized Forge representation and approval flow; capture and review real engine screenshots. Headless success does not establish visual quality.
+- Run a separate full-process restart acceptance for draft and permanent creature recovery, stable identity and habitat continuity. Current CI tests exercise store reloads and archive reloads but are not an interactive app restart test.
+- Add/execute failure injection at the cross-store approval stages and verify compensation. Existing coverage checks a rejected approval callback and stale revision behavior; it does not establish distributed atomicity or all rollback cases.
+- Parsing intentionally recognizes only a bounded subset of natural-language phrases. Unmapped intent remains in the full original text for owner review; no semantic inference is claimed. The 2D Forge compatibility view is not a replacement for full custom 3D anatomy.
+- The cross-store approval sequence cannot promise distributed atomicity. Partial-save rollback remains best-effort and must be described honestly.
 - Parsing intentionally recognizes only a bounded subset of natural-language phrases. Unmapped intent remains in the full original text for the owner to review; no semantic inference is claimed. The 2D Forge compatibility view is not a replacement for full custom 3D anatomy.
 - The cross-store approval sequence cannot promise distributed atomicity. Partial-save rollback remains best-effort and must be described honestly.
 

@@ -41,4 +41,4 @@ M5.2.2 must remain **in progress** until the engine and actual UI/persistence ac
 
 ## Status update — 2026-11-29
 
-The prior official headless Godot run above remains the M5.2.2 engine evidence; it did not provide interactive visual sign-off. M5.2.3 adds a new Godot-rendered 3D/Forge preview test and optional CI image capture, but that change has not yet run in Godot and has produced no inspected visual artifact. M5.2.2 visual acceptance therefore remains outstanding. See [M5.2.3 Imagination Studio](M5_2_3_IMAGINATION_STUDIO.md) for current status and limitations.
+The prior official headless Godot run above remains the M5.2.2 engine evidence; it did not provide interactive visual sign-off. M5.2.3's 3D/Forge preview and Studio workflow have since run under official Godot 4.7.2 headless verification (run `46576508213`). The test verified generated mesh surfaces, but all six optional captures were skipped because headless mode exposes no rendered framebuffer. M5.2.2 visual acceptance therefore remains outstanding. See [M5.2.3 Imagination Studio](M5_2_3_IMAGINATION_STUDIO.md) for current status and limitations.
