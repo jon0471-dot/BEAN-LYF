@@ -5,7 +5,7 @@ extends RefCounted
 const Blueprint = preload("res://scripts/forge/blueprint.gd")
 
 const AUTONOMY_LEVELS := ["none", "supervised", "autonomous"]
-const MEMORY_KINDS := ["experience", "preference", "relationship", "skill"]
+const MEMORY_KINDS := ["experience", "preference", "relationship", "skill", "semantic", "procedural"]
 const BEHAVIOUR_ACTIONS := ["idle", "explore", "rest", "seek_resources", "interact", "respond_environment"]
 const NEED_KEYS := ["energy", "hunger", "rest", "curiosity", "comfort", "social"]
 const SIMULATION_SCHEMA := 1
@@ -308,7 +308,7 @@ static func append_memory(memory: Dictionary, entry: Dictionary) -> String:
 
 static func migrate_profile(profile: Dictionary) -> Dictionary:
 	var result := profile.duplicate(true)
-	result.schema = 2
+	result.schema = 3
 	if not result.has("identity"):
 		result.identity = {"id": result.get("creature_id", ""), "name": "Untitled", "description": "", "attributes": {}}
 	if not result.has("simulation"):
@@ -319,6 +319,18 @@ static func migrate_profile(profile: Dictionary) -> Dictionary:
 			existing.kind = infer_goal_kind(str(existing.get("text", "")))
 		if not existing.has("progress"):
 			existing.progress = 0.0
+	if not result.has("development"):
+		result.development = {"health": 1.0, "thirst": 0.2, "mood": 0.6, "trust": 0.0, "bonding": 0.0, "experience": 0, "growth": 0.0, "last_fed_unix": 0, "last_interaction_unix": 0}
+	if not result.has("knowledge"):
+		result.knowledge = []
+	if not result.has("skills"):
+		result.skills = []
+	if not result.has("agent_tasks"):
+		result.agent_tasks = []
+	for memory_entry in result.memory.get("entries", []):
+		if typeof(memory_entry) == TYPE_DICTIONARY and not memory_entry.has("id"):
+			memory_entry.id = Blueprint.uuid()
+			memory_entry.provenance = "legacy_life_memory"
 	return result
 
 ## Honest M2 compatibility hooks retained; simulation execution lives in the

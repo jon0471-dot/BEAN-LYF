@@ -1,8 +1,10 @@
 # M5.1 — RIISHE local chat and llama.cpp adapter
 
+> This document is the separate M5.1-F exact-lock local acceptance. The optional hosted OVHcloud provider does not satisfy this gate; see [`M5_1_G_PROVIDER_PRIVACY.md`](M5_1_G_PROVIDER_PRIVACY.md) for provider configuration, consent, privacy scope, and simulated/live acceptance distinctions.
+
 ## Scope and evidence boundary
 
-M5.1 extends the existing `bean_ai/` platform: it adds bounded GGUF identity checks, a managed `llama-server` process, streamed text chat, RIISHE multi-turn orchestration, and per-call consent for local conversation-history reads/writes. It does not replace the M5 Godot integration or add GIFTZ/other specialist integrations. There is no hosted inference, Ollama dependency, model download in the Python backend, bundled weight, or automatic fallback; the separate Windows operator workflow downloads only the fixed immutable model lock.
+M5.1-F extends the existing `bean_ai/` platform: it adds bounded GGUF identity checks, a managed `llama-server` process, streamed text chat, RIISHE multi-turn orchestration, and per-call consent for local conversation-history reads/writes. It does not replace the M5 Godot integration or add GIFTZ/other specialist integrations. This exact-lock local inference path has no hosted inference, Ollama dependency, model download in the Python backend, bundled weight, or automatic fallback; the separate optional M5.1-G OVHcloud provider is a distinct explicit route, documented separately. The Windows operator workflow downloads only the fixed immutable local model lock.
 
 **Adapter status is not inference evidence.** Python tests exercise validation and protocol behavior with synthetic fixtures/fakes. They do not prove that a Qwen GGUF was converted correctly, that a GPU/CUDA build runs, that Windows is ready, or that a real model can answer prompts. No model weights have been downloaded and no neural inference has been run for M5.1. The current machine has not been established as suitable for the candidate.
 

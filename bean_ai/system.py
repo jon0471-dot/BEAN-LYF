@@ -29,6 +29,15 @@ from .runtime import (
 )
 from .specialists import SPECIALISTS, SpecialistRouter
 from .tools import ToolRegistry
+from .providers import (
+    InferenceProvider,
+    LocalRuntimeProvider,
+    OVHCloudQwenProvider,
+    OVHCloudProviderError,
+    MAX_REMOTE_PROMPT_BYTES,
+    ProviderReadiness,
+    select_provider_from_environment,
+)
 
 
 async def _set_cancel_event(event: asyncio.Event) -> None:
@@ -43,6 +52,10 @@ class LocalAIPlatform:
         self.config = config
         self.llama_cli = llama_cli
         self.llama_server_config = llama_server
+        self.provider_id = select_provider_from_environment()
+        self.riishe_provider: InferenceProvider | None = (
+            OVHCloudQwenProvider.from_environment() if self.provider_id == "ovhcloud" else None
+        )
         self.state = LifecycleState.NEW
         self.events = EventBus()
         self.hardware: HardwareSnapshot | None = None
@@ -90,6 +103,8 @@ class LocalAIPlatform:
                 ))
             await self.runtime.start()
             self.conversations = RiiSheConversationService(self.memory, self.stream)
+            if self.provider_id == "local":
+                self.riishe_provider = LocalRuntimeProvider(self.stream, self._local_provider_readiness)
             self.state = LifecycleState.RUNNING
             self.events.publish("platform.started", {
                 "registered_models": len(self.registry.list_models()),
@@ -155,6 +170,25 @@ class LocalAIPlatform:
 
     def _rpc_riishe_status(self, _params: dict[str, Any]) -> dict[str, Any]:
         assert self.registry is not None and self.runtime is not None and self.router is not None
+        if self.provider_id == "ovhcloud":
+            assert isinstance(self.riishe_provider, OVHCloudQwenProvider)
+            readiness = self.riishe_provider.readiness()
+            with self._chat_jobs_lock:
+                active = sum(1 for job in self._chat_jobs.values() if job["state"] == "running")
+            return {
+                "specialist": "RIISHE", "provider_id": "ovhcloud",
+                "provider_label": self.riishe_provider.display_name,
+                "provider_model_id": self.riishe_provider.model_id,
+                "provider_remote": True, "route_status": "configured_unverified" if readiness.ready else "unavailable",
+                "available": readiness.ready, "reason": readiness.reason,
+                "credential_configured": readiness.credential_configured,
+                "model_install_state": "not_required", "model_installed": False,
+                "model_verified": False, "runtime_configured": False,
+                "runtime_binary_present": False, "runtime_identity_verified": False,
+                "model_loaded": False, "generation_active": active > 0,
+                "operational": self.riishe_provider.has_successful_generation,
+                "usage": self.riishe_provider.usage_metadata(),
+            }
         route = self.router.resolve("RIISHE", self.registry, self.runtime._backends.keys())
         backend = self.runtime._backends.get("llama.cpp-server")
         candidates = [
@@ -208,6 +242,11 @@ class LocalAIPlatform:
             reason = route.reason
         return {
             "specialist": "RIISHE",
+            "provider_id": "local",
+            "provider_label": "Local — Local inference",
+            "provider_model_id": route.model.manifest.model_id if route.model else "",
+            "provider_remote": False,
+            "credential_configured": False,
             "route_status": route.status,
             "available": available,
             "reason": reason,
@@ -221,6 +260,12 @@ class LocalAIPlatform:
             "generation_active": active > 0,
             "operational": route.operational,
         }
+
+    def _local_provider_readiness(self) -> ProviderReadiness:
+        status = self._rpc_riishe_status({})
+        return ProviderReadiness(
+            "local", bool(status["available"]), str(status["reason"]), False,
+        )
 
     @staticmethod
     def _only_params(params: dict[str, Any], allowed: set[str]) -> bool:
@@ -270,8 +315,38 @@ class LocalAIPlatform:
         return {"status": "success", "deleted_messages": self.memory.delete_conversation(conversation_id)}
 
     def _rpc_chat_start(self, params: dict[str, Any]) -> dict[str, Any]:
-        if not self._only_params(params, {"conversation_id", "prompt", "history_consent", "max_tokens"}):
+        if not self._only_params(params, {
+            "conversation_id", "prompt", "history_consent", "max_tokens",
+            "remote_consent", "context_messages",
+        }):
             return {"status": "error", "error": "Unsupported chat request fields."}
+        remote_consent = params.get("remote_consent", False)
+        if type(remote_consent) is not bool:
+            return {"status": "error", "error": "Remote processing consent must be an explicit boolean."}
+        if self.provider_id == "ovhcloud" and remote_consent is not True:
+            return {"status": "denied", "error": "Explicit remote-processing consent is required before an OVHcloud request."}
+        if self.provider_id == "local" and (remote_consent or "context_messages" in params):
+            return {"status": "denied", "error": "Remote context is not accepted while the local provider is selected."}
+        remote_context: tuple[dict[str, str], ...] | None = None
+        if self.provider_id == "ovhcloud":
+            raw_context = params.get("context_messages", [])
+            if not isinstance(raw_context, list) or len(raw_context) > 32:
+                return {"status": "error", "error": "Remote active-thread context must contain at most 32 messages."}
+            context_items: list[dict[str, str]] = []
+            context_bytes = 0
+            for item in raw_context:
+                if (not isinstance(item, dict) or set(item) != {"role", "content"}
+                        or item.get("role") not in {"user", "assistant"}
+                        or not isinstance(item.get("content"), str)):
+                    return {"status": "error", "error": "Remote context may contain only active-thread user/assistant text."}
+                try:
+                    context_bytes += len(item["content"].encode("utf-8"))
+                except UnicodeEncodeError:
+                    return {"status": "error", "error": "Remote context contains invalid text encoding."}
+                context_items.append({"role": item["role"], "content": item["content"]})
+            if context_bytes > 64 * 1024:
+                return {"status": "error", "error": "Remote active-thread context exceeds the 64-KiB limit."}
+            remote_context = tuple(context_items)
         consent = self._require_chat_consent(params)
         prompt = params.get("prompt")
         conversation_id = params.get("conversation_id")
@@ -283,6 +358,8 @@ class LocalAIPlatform:
             return {"status": "error", "error": "The message contains invalid text encoding."}
         if len(prompt_bytes) > 1_048_576:
             return {"status": "error", "error": "Enter a non-empty message within the 1 MiB limit."}
+        if self.provider_id == "ovhcloud" and len(prompt_bytes) > MAX_REMOTE_PROMPT_BYTES:
+            return {"status": "error", "error": "Remote prompts are limited to 64 KiB per request."}
         if not isinstance(conversation_id, str) or not conversation_id or len(conversation_id) > 96:
             return {"status": "error", "error": "Invalid conversation identifier."}
         status = self._rpc_riishe_status({})
@@ -293,7 +370,11 @@ class LocalAIPlatform:
             return {"status": "error", "error": "max_tokens must be an integer from 1 to 8192."}
         assert self._rpc_loop is not None
         future = asyncio.run_coroutine_threadsafe(
-            self._create_chat_job(conversation_id, prompt, consent, max_tokens), self._rpc_loop,
+            self._create_chat_job(
+                conversation_id, prompt, consent, max_tokens,
+                remote_consent=remote_consent, context_messages=remote_context,
+            ),
+            self._rpc_loop,
         )
         try:
             return future.result(timeout=5)
@@ -302,9 +383,14 @@ class LocalAIPlatform:
             return {"status": "error", "error": "The local chat request could not be started."}
 
     async def _create_chat_job(self, conversation_id: str, prompt: str, consent: bool,
-                               max_tokens: int) -> dict[str, Any]:
+                               max_tokens: int, *, remote_consent: bool = False,
+                               context_messages: tuple[dict[str, str], ...] | None = None) -> dict[str, Any]:
         self._require_running()
         with self._chat_jobs_lock:
+            if self.provider_id == "ovhcloud" and any(
+                job["state"] == "running" for job in self._chat_jobs.values()
+            ):
+                return {"status": "busy", "error": "One OVHcloud generation is already active; wait for it to finish or cancel it."}
             finished = [key for key, job in self._chat_jobs.items() if job["state"] != "running"]
             while len(self._chat_jobs) >= 64 and finished:
                 self._chat_jobs.pop(finished.pop(0), None)
@@ -313,7 +399,8 @@ class LocalAIPlatform:
             job_id = uuid.uuid4().hex
             job: dict[str, Any] = {
                 "state": "running", "events": [], "error": "", "cancel": asyncio.Event(),
-                "conversation_id": conversation_id,
+                "conversation_id": conversation_id, "remote_consent": remote_consent,
+                "context_messages": context_messages,
             }
             self._chat_jobs[job_id] = job
             job["task"] = asyncio.create_task(self._run_chat_job(job, prompt, consent, max_tokens))
@@ -323,10 +410,15 @@ class LocalAIPlatform:
                             consent: bool, max_tokens: int) -> None:
         completed = False
         try:
-            async for event in self.stream_chat(
-                conversation_id=job["conversation_id"], prompt=prompt,
-                user_approved_history=consent, max_tokens=max_tokens, cancel=job["cancel"],
-            ):
+            stream_args: dict[str, Any] = {
+                "conversation_id": job["conversation_id"], "prompt": prompt,
+                "user_approved_history": consent, "max_tokens": max_tokens,
+                "cancel": job["cancel"],
+            }
+            if self.provider_id == "ovhcloud":
+                stream_args["remote_consent"] = job["remote_consent"]
+                stream_args["context_messages"] = job["context_messages"]
+            async for event in self.stream_chat(**stream_args):
                 if event.kind == "token" and len(event.text) > 16_384:
                     wire_events = [
                         {"kind": "token", "text": event.text[offset:offset + 16_384],
@@ -352,10 +444,14 @@ class LocalAIPlatform:
             with self._chat_jobs_lock:
                 job["state"] = "cancelled"
                 job["error"] = "Generation was stopped."
-        except Exception:
+        except Exception as exc:
+            provider = self.riishe_provider
+            safe_error = provider.normalize_error(exc) if provider is not None else (
+                "Local generation failed. Check the local runtime status and logs."
+            )
             with self._chat_jobs_lock:
                 job["state"] = "failed"
-                job["error"] = "Local generation failed. Check the local runtime status and logs."
+                job["error"] = safe_error[:512]
         finally:
             with self._chat_jobs_lock:
                 if job["state"] == "running":
@@ -428,7 +524,8 @@ class LocalAIPlatform:
     def _rpc_status(self, _params: dict[str, Any]) -> dict[str, Any]:
         return {
             "state": self.state.value,
-            "local_only": True,
+            "local_only": self.provider_id == "local",
+            "provider_id": self.provider_id,
             "registered_backend_ids": sorted(self.runtime._backends) if self.runtime else [],
         }
 
@@ -468,23 +565,49 @@ class LocalAIPlatform:
                           stop: tuple[str, ...] = (), seed: int | None = None,
                           system_prompt: str | None = None,
                           cancel: asyncio.Event | None = None,
-                          queue_timeout: float | None = None) -> AsyncIterator[RuntimeEvent]:
-        """RIISHE chat turn with per-call explicit history consent."""
+                          queue_timeout: float | None = None,
+                          remote_consent: bool = False,
+                          context_messages: tuple[dict[str, str], ...] | None = None) -> AsyncIterator[RuntimeEvent]:
+        """Stream one RIISHE turn through the explicitly selected provider only."""
         self._require_running()
         assert self.registry is not None and self.runtime is not None
         assert self.router is not None and self.conversations is not None
-        route = self.router.resolve("RIISHE", self.registry, self.runtime._backends.keys())
-        if route.model is None or route.status not in {"configured_unverified", "operational"}:
-            raise RuntimeError(f"RIISHE route unavailable: {route.reason}")
-        selected_model = model_id or route.model.manifest.model_id
-        if selected_model != route.model.manifest.model_id:
-            raise RuntimeError("Selected model is not the unique configured RIISHE route")
+        callback = None
+        provider_context = None
+        if self.provider_id == "local":
+            if remote_consent or context_messages is not None:
+                raise RuntimeError("Remote processing is disabled while BEAN_RIISHE_PROVIDER=local.")
+            route = self.router.resolve("RIISHE", self.registry, self.runtime._backends.keys())
+            if route.model is None or route.status not in {"configured_unverified", "operational"}:
+                raise RuntimeError(f"RIISHE route unavailable: {route.reason}")
+            selected_model = model_id or route.model.manifest.model_id
+            if selected_model != route.model.manifest.model_id:
+                raise RuntimeError("Selected model is not the unique configured RIISHE route")
+            assert isinstance(self.riishe_provider, LocalRuntimeProvider)
+            self.riishe_provider.model_id = selected_model
+            callback = self.riishe_provider.stream
+        else:
+            if remote_consent is not True:
+                raise OVHCloudProviderError(
+                    "consent_required", "Explicit remote-processing consent is required before sending this conversation to OVHcloud.",
+                )
+            if not isinstance(self.riishe_provider, OVHCloudQwenProvider):
+                raise RuntimeError("The explicitly selected OVHcloud provider is unavailable.")
+            readiness = self.riishe_provider.readiness()
+            if not readiness.ready:
+                raise OVHCloudProviderError("provider_unavailable", readiness.reason)
+            if model_id is not None and model_id != self.riishe_provider.model_id:
+                raise OVHCloudProviderError("model_mismatch", "Remote requests are fixed to hosted Qwen3.5-9B.")
+            selected_model = self.riishe_provider.model_id
+            callback = self.riishe_provider.stream
+            provider_context = context_messages if context_messages is not None else ()
         async for event in self.conversations.stream_turn(
             model_id=selected_model, conversation_id=conversation_id, prompt=prompt,
             max_tokens=max_tokens, temperature=temperature, top_p=top_p, stop=stop,
             seed=seed, system_prompt=system_prompt,
             user_approved_history=user_approved_history, cancel=cancel,
-            queue_timeout=queue_timeout,
+            queue_timeout=queue_timeout, context_messages=provider_context,
+            stream_callback=callback,
         ):
             yield event
 
@@ -518,6 +641,11 @@ class LocalAIPlatform:
                         if not task.done():
                             task.cancel()
                     await asyncio.gather(*job_tasks, return_exceptions=True)
+            if self.riishe_provider:
+                try:
+                    await self.riishe_provider.close()
+                except Exception as exc:
+                    errors.append(f"RIISHE provider shutdown: {exc}")
             if self.runtime:
                 try:
                     await self.runtime.close()

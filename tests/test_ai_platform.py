@@ -17,6 +17,7 @@ from urllib.request import Request, urlopen
 
 from bean_ai.agents import AgentError, AgentRuntime
 from bean_ai.api import LocalRPCServer
+from bean_ai.creature_platform import CreaturePlatform, CreaturePlatformError
 from bean_ai.core import (
     AIPlatform, AppConfig, ConfigurationError, EventBus, EventDispatchError,
     LifecycleState, ServiceContainer, ServiceError,
@@ -714,6 +715,60 @@ class LifeCoreBoundaryTests(unittest.TestCase):
         self.assertEqual(json.dumps(snapshot, sort_keys=True), before)
         with self.assertRaises(LifeCoreBoundaryError):
             LifeCoreAdvisoryBridge.make_context({**snapshot, "identity": {"id": "other"}}, "prompt", user_approved=True)
+
+
+class CreaturePlatformTests(unittest.TestCase):
+    def test_persistent_owner_and_creature_isolation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "creatures.sqlite3"
+            platform = CreaturePlatform(path)
+            first = platform.create("owner-a", "Fern")
+            second = platform.create("owner-a", "Moss")
+            profile_a = first["profile"]["creature_id"]
+            profile_b = second["profile"]["creature_id"]
+            platform.feed("owner-a", profile_a, "berry", preference="berry")
+            with self.assertRaises(CreaturePlatformError):
+                platform.load("owner-b", profile_a)
+            self.assertEqual(platform.load("owner-a", profile_b)["profile"]["development"]["trust"], 0.0)
+            platform.close()
+            restarted = CreaturePlatform(path)
+            loaded = restarted.load("owner-a", profile_a)
+            self.assertEqual(loaded["revision"], 2)
+            self.assertGreater(loaded["profile"]["development"]["trust"], 0.0)
+            restarted.close()
+
+    def test_consent_knowledge_deletion_and_owner_taught_skill(self):
+        with tempfile.TemporaryDirectory() as directory:
+            platform = CreaturePlatform(Path(directory) / "life.sqlite3")
+            creature_id = platform.create("owner", "Fern")["profile"]["creature_id"]
+            with self.assertRaises(CreaturePlatformError):
+                platform.introduce_knowledge("owner", creature_id, "note", "private fact")
+            introduced = platform.introduce_knowledge("owner", creature_id, "garden notebook", "Moonflowers open at night", owner_confirmed=True)
+            knowledge_id = introduced["result"]["knowledge_id"]
+            self.assertEqual(len(introduced["profile"]["knowledge"]), 1)
+            forgotten = platform.forget_knowledge("owner", creature_id, knowledge_id)
+            self.assertEqual(forgotten["profile"]["knowledge"], [])
+            self.assertEqual(forgotten["profile"]["memories"], [])
+            lesson = platform.teach("owner", creature_id, "gentle greeting", "owner returns", "approach slowly")
+            practiced = platform.record_practice("owner", creature_id, lesson["result"]["skill_id"], "owner returns", success=True, feedback="calm")
+            self.assertGreater(practiced["result"]["mastery"], 0.0)
+            self.assertEqual(practiced["profile"]["skills"][0]["successes"], 1)
+            platform.close()
+
+    def test_safe_deterministic_cycle_and_task_permission_boundary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            platform = CreaturePlatform(Path(directory) / "life.sqlite3")
+            creature_id = platform.create("owner", "Fern")["profile"]["creature_id"]
+            proposed = platform.propose_task("owner", creature_id, "run a script", "execute code", "execute_code")
+            self.assertEqual(proposed["result"]["status"], "awaiting_approval")
+            with self.assertRaises(CreaturePlatformError):
+                platform.feed("owner", creature_id, "shell")
+            cycle = platform.run_cycle("owner", creature_id)
+            self.assertEqual(cycle["result"]["task"]["capability"], "idle")
+            self.assertEqual(cycle["result"]["reasoning_mode"], "deterministic_life_policy_not_language_model")
+            self.assertEqual(cycle["result"]["language_provider"], "not_used_by_this_deterministic_cycle")
+            self.assertTrue(any(task["permission"] == "awaiting_owner_approval" for task in cycle["profile"]["tasks"]))
+            platform.close()
 
 
 if __name__ == "__main__":

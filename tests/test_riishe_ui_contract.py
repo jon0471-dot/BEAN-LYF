@@ -49,7 +49,10 @@ class RiisheUIContractTests(unittest.TestCase):
     def test_unavailable_or_failed_generation_does_not_create_fallback_text(self) -> None:
         self.assertIn("no fallback response is available", self.page)
         self.assertIn("No response was generated.", self.page)
-        self.assertIn('client.start_chat(current_id, prompt, consent)', self.page)
+        self.assertIn('client.start_chat(', self.page)
+        self.assertIn('selected_provider_id == "ovhcloud" and remote_session_active', self.page)
+        self.assertIn('"Send this active conversation to OVHcloud?"', self.page)
+        self.assertIn('provider_indicator', self.page)
         self.assertNotIn("return \"Hello", self.page)
         self.assertNotIn("predefined_response", self.page)
 

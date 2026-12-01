@@ -7,6 +7,11 @@ const SimulationEngine = preload("res://scripts/life/simulation_engine.gd")
 const EnvironmentData = preload("res://scripts/world/environment.gd")
 const LifeStore = preload("res://scripts/data/life_store.gd")
 const Repository = preload("res://scripts/data/repository.gd")
+const CreatureSystems = preload("res://scripts/life/creature_life_systems.gd")
+const CreatureBrain = preload("res://scripts/life/creature_brain.gd")
+const TypedBlueprint = preload("res://scripts/creature/creature_blueprint.gd")
+const CreatureReview = preload("res://scripts/creature/creature_review.gd")
+const CreatureTypedCatalog = preload("res://scripts/creature/creature_catalog.gd")
 
 var passed := 0
 var failed := 0
@@ -179,10 +184,10 @@ func _run() -> void:
 	legacy_file.close()
 	var legacy_store := LifeStore.new(base.path_join("legacy_life"))
 	var migrated: Dictionary = legacy_store.load_latest(legacy_id)
-	check(migrated.get("error", "") == "" and int(migrated.profile.schema) == 2, "legacy life profile schema v1 migrates in memory to v2")
+	check(migrated.get("error", "") == "" and int(migrated.profile.schema) == 3, "legacy life profile schema v1 migrates in memory to v3")
 	check(migrated.profile.simulation.creature_id == legacy_id and migrated.profile.memory.entries[0].text == "old event", "migration preserves identity and prior memory")
 	var migrated_save: Dictionary = legacy_store.save(migrated.profile, int(migrated.revision))
-	check(migrated_save.get("error", "") == "" and int(migrated_save.revision) == 2, "migrated v1 profile writes a new v2 snapshot without overwriting history")
+	check(migrated_save.get("error", "") == "" and int(migrated_save.revision) == 2, "migrated v1 profile writes a new v3 snapshot without overwriting history")
 
 	var invalid_profile: Dictionary = profile.duplicate(true)
 	invalid_profile.simulation.needs.energy = 2.0
@@ -198,5 +203,72 @@ func _run() -> void:
 	check(is_equal_approx(float(configurable_profile.simulation.needs.hunger), 0.35), "configured drift is applied within configured range")
 	check(not configurable_engine.configure_need_rule("unknown", 0.0, 1.0, 0.0).is_empty(), "unknown need rules are rejected")
 
-	print("M4 LIFE CORE: %d passed, %d failed" % [passed, failed])
+	# M5.2 creature care, consented knowledge, behavior learning and safe actions.
+	var care_profile: Dictionary = repository.get_life_profile(creature.id).profile
+	care_profile.simulation.needs.hunger = 0.9
+	var care_before: float = care_profile.simulation.needs.hunger
+	var fed: Dictionary = CreatureSystems.feed(care_profile, "berry", "berry")
+	check(fed.error.is_empty() and float(care_profile.simulation.needs.hunger) < care_before, "physical feeding reduces hunger and records an experience")
+	check(float(care_profile.development.trust) > 0.0 and float(care_profile.development.bonding) > 0.0, "care interaction develops creature trust and bonding")
+	check(CreatureSystems.advance_tick(care_profile).is_empty() and float(care_profile.development.thirst) > 0.2, "simulation tick advances persistent thirst and wellbeing")
+	var denied_knowledge: Dictionary = CreatureSystems.introduce_knowledge(care_profile, "Owner note", "Private fact", false)
+	check(not denied_knowledge.error.is_empty() and care_profile.knowledge.is_empty(), "knowledge ingestion without explicit owner consent is rejected")
+	var added_knowledge: Dictionary = CreatureSystems.introduce_knowledge(care_profile, "Owner's field note", "Moonflowers open at night", true)
+	check(added_knowledge.error.is_empty() and care_profile.knowledge.size() == 1, "owner-approved knowledge is stored with provenance")
+	check(CreatureSystems.retrieve_knowledge(care_profile, "moonflowers night", 2).size() == 1, "knowledge retrieval remains scoped to the selected creature")
+	var knowledge_id := str(added_knowledge.knowledge.id)
+	check(CreatureSystems.forget_knowledge(care_profile, knowledge_id).is_empty() and care_profile.knowledge.is_empty(), "owner can explicitly forget knowledge and its linked memory")
+	var lesson: Dictionary = CreatureSystems.teach_skill(care_profile, "gentle greeting", "Greet calmly", "owner returns", "approach slowly")
+	check(lesson.error.is_empty() and care_profile.skills.size() == 1, "owner example creates a persistent behavioral skill")
+	var lesson_result: Dictionary = CreatureSystems.record_practice(care_profile, str(lesson.skill_id), "owner returns", true, "Gentle response")
+	check(lesson_result.error.is_empty() and float(lesson_result.mastery) > 0.0, "owner-reviewed practice advances skill mastery")
+	check(care_profile.skills[0].successes == 1 and care_profile.skills[0].examples.size() == 1, "skill example and feedback counters persist")
+	var safe_task: Dictionary = CreatureSystems.propose_task(care_profile, "Take a rest", "Recover energy", "rest")
+	check(safe_task.error.is_empty() and safe_task.task.permission == "allowed_safe_in_app", "safe in-app task is permitted")
+	check(CreatureSystems.execute_task(care_profile, str(safe_task.task.id)).error.is_empty(), "safe in-app task executes as bounded Life Core action")
+	var blocked_task: Dictionary = CreatureSystems.propose_task(care_profile, "Run code", "Execute arbitrary code", "execute_code")
+	check(blocked_task.error.is_empty() and blocked_task.task.status == "awaiting_approval", "consequential task waits for explicit approval")
+	check(not CreatureSystems.execute_task(care_profile, str(blocked_task.task.id)).error.is_empty(), "consequential task does not run without owner approval")
+	var denied_execution: Dictionary = CreatureSystems.execute_task(care_profile, str(blocked_task.task.id), true)
+	check(not denied_execution.error.is_empty() and care_profile.agent_tasks.back().status == "denied", "approval cannot grant an unsupported shell or code capability")
+	var brain_profile: Dictionary = repository.get_life_profile(creature.id).profile
+	brain_profile.simulation.needs.hunger = 0.95
+	var cycle: Dictionary = CreatureBrain.cycle(brain_profile, LifeCore.perception(), "")
+	check(cycle.status == "completed" and cycle.action == "seek_resources", "embedded cognitive cycle selects action from creature needs")
+	check(cycle.reasoning_mode == "deterministic_life_policy_not_language_model" and cycle.stages.size() >= 7, "cognitive cycle describes each stage without claiming model inference")
+	check(not brain_profile.agent_tasks.is_empty(), "cognitive action leaves an owner-visible persistent task audit")
+	check(life_store.validate(care_profile).is_empty(), "M5.2 care, knowledge, skills, tasks and memory validate as a life snapshot")
+	var care_saved: Dictionary = life_store.save(care_profile, 1)
+	check(care_saved.error.is_empty(), "M5.2 creature-centric records persist through existing revisioned LifeStore")
+	var care_reloaded: Dictionary = LifeStore.new(base.path_join("life")).load_latest(creature.id)
+	check(care_reloaded.error.is_empty() and care_reloaded.profile.skills.size() == 1 and care_reloaded.profile.agent_tasks.size() == 2, "care state, skills and audited tasks survive application restart")
+
+	# Typed structured review/correction blueprint is distinct from the legacy Forge format.
+	var typed := TypedBlueprint.fresh("Review Creature")
+	check(TypedBlueprint.validate(typed).is_empty(), "typed creature blueprint validates before review")
+	var corrected: Dictionary = CreatureReview.correct_field(typed, "personality.temperament", "calm and affectionate")
+	check(corrected.error.is_empty() and corrected.blueprint.personality.temperament == "calm and affectionate", "typed creature draft supports validated manual correction")
+	check(not TypedBlueprint.validate({"schema": 1}).is_empty(), "malformed typed creature blueprints fail closed")
+	var draft: Dictionary = CreatureReview.draft_from_prompt("A gentle turquoise curious creature with two eyes")
+	check(draft.error.is_empty() and draft.generation_mode == "local_editable_draft_not_model_generation" and draft.provider_state.contains("No configured language model"), "local parser preview is labeled honestly and never claims inference")
+	var reviewed_projection: Dictionary = CreatureReview.to_forge_blueprint(draft.blueprint, draft.project)
+	check(reviewed_projection.error.is_empty() and reviewed_projection.blueprint.id == draft.blueprint.id, "reviewed typed creature projects into existing stable-ID Forge collection format")
+	var instantiated: Dictionary = repository.save_creature(reviewed_projection.blueprint, 0)
+	check(instantiated.error.is_empty(), "reviewed creature is saved in existing collection repository")
+	var typed_life: Dictionary = repository.get_life_profile(draft.blueprint.id)
+	var typed_profile: Dictionary = typed_life.profile
+	typed_profile.identity.attributes = {"species": draft.blueprint.species, "traits": "curious", "habitat": draft.blueprint.body.habitat, "preference_food": "berry", "needs_profile": JSON.stringify(draft.blueprint.needs_profile)}
+	var habitat_created: Dictionary = repository.create_environment("Typed Creature Habitat")
+	typed_profile.simulation.environment_id = habitat_created.environment.id
+	typed_profile.simulation.position = {"x": habitat_created.environment.width * 0.5, "y": habitat_created.environment.height * 0.5}
+	var typed_life_saved: Dictionary = repository.save_life_profile(typed_profile, int(typed_life.revision))
+	habitat_created.environment.placements.append(EnvironmentData.placement(str(draft.blueprint.id), typed_profile.simulation.position.x, typed_profile.simulation.position.y))
+	var habitat_saved: Dictionary = repository.environments.save(habitat_created.environment, int(habitat_created.revision))
+	var typed_archive: Dictionary = CreatureTypedCatalog.save_creature(draft.blueprint, typed_profile, 0)
+	check(typed_life_saved.error.is_empty() and habitat_saved.error.is_empty() and typed_archive.error.is_empty(), "typed creature, life state and habitat placement persist together through existing stores")
+	var placed_habitat: Dictionary = repository.environments.load_latest(habitat_created.environment.id)
+	check(placed_habitat.error.is_empty() and placed_habitat.environment.placements.size() == 1 and placed_habitat.environment.placements[0].creature_id == draft.blueprint.id, "creature instantiation creates a persistent habitat placement")
+	check(CreatureTypedCatalog.load_creature(str(draft.blueprint.id)).error.is_empty(), "complete typed blueprint archive survives reload")
+
+	print("M5.2 LIFE CORE: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)

@@ -11,6 +11,11 @@ const AppState = preload("res://scripts/core/app_state.gd")
 const AppServices = preload("res://scripts/core/app_services.gd")
 const Repository = preload("res://scripts/data/repository.gd")
 const LifeCore = preload("res://scripts/life/life_core.gd")
+const CreatureSystems = preload("res://scripts/life/creature_life_systems.gd")
+const CreatureBrain = preload("res://scripts/life/creature_brain.gd")
+const CreatureReview = preload("res://scripts/creature/creature_review.gd")
+const CreatureTypedCatalog = preload("res://scripts/creature/creature_catalog.gd")
+const TypedCreatureBlueprint = preload("res://scripts/creature/creature_blueprint.gd")
 const SimulationEngine = preload("res://scripts/life/simulation_engine.gd")
 const EnvironmentData = preload("res://scripts/world/environment.gd")
 const RiisheChat = preload("res://scripts/ai/riishe_chat.gd")
@@ -87,6 +92,34 @@ var life_need_status: Label
 var life_behavior_status: Label
 var life_goal_status: Label
 var life_recent_memory: Label
+var care_food_select: OptionButton
+var care_status: Label
+var life_development_status: Label
+var creature_prompt_input: TextEdit
+var creature_name_input: LineEdit
+var creature_species_input: LineEdit
+var creature_description_input: TextEdit
+var creature_temperament_input: LineEdit
+var creature_traits_input: LineEdit
+var creature_color_input: LineEdit
+var creature_eyes_input: LineEdit
+var creature_draft_status: Label
+var creature_draft: Dictionary = {}
+var creature_draft_project: Dictionary = {}
+var knowledge_source: LineEdit
+var knowledge_text: TextEdit
+var knowledge_consent: CheckBox
+var knowledge_select: OptionButton
+var skill_name_input: LineEdit
+var skill_description_input: LineEdit
+var skill_example_input: LineEdit
+var skill_expected_input: LineEdit
+var skill_id_select: OptionButton
+var practice_success: CheckBox
+var practice_feedback: LineEdit
+var brain_query: LineEdit
+var brain_output: Label
+var life_audit_status: Label
 var memory_status: Label
 var memory_list: ItemList
 var asset_list: ItemList
@@ -126,7 +159,13 @@ func _process(delta: float) -> void:
 		return
 	var tick_count := int(advanced.ticks)
 	if tick_count > 0:
+		for _tick in range(tick_count):
+			var care_problem: String = CreatureSystems.advance_tick(life_profile)
+			if not care_problem.is_empty():
+				life_simulation_status.text = "Care-state update stopped: " + care_problem
+				break
 		life_dirty_ticks += tick_count
+		_refresh_life_development()
 		_refresh_life_simulation()
 	if life_dirty_ticks >= 5:
 		_life_persist(false)
@@ -310,7 +349,7 @@ func _home_page() -> VBoxContainer:
 	var cards := HBoxContainer.new()
 	cards.add_theme_constant_override("separation", 12)
 	page.add_child(cards)
-	for entry in [["01 / SPACE", "Your collection", "Open Creature Forge to create an editable local draft.", CYAN], ["02 / CONTROL", "Your settings", "Choose your starting page and a comfortable text size.", VIOLET], ["03 / DIRECTION", "The Life Engine", "Memory, behaviour and autonomy are planned for later milestones.", GREEN]]:
+	for entry in [["01 / SPACE", "Your collection", "Open Creature Forge to create an editable local draft.", CYAN], ["02 / CONTROL", "Your settings", "Choose your starting page and a comfortable text size.", VIOLET], ["03 / CREATURE", "Life Core", "Each saved creature has persistent needs, memory, care and owner-reviewed learning.", GREEN]]:
 		var card := _card()
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		cards.add_child(card)
@@ -367,7 +406,7 @@ func _collection_page() -> VBoxContainer:
 	card.add_child(v)
 	v.add_child(_label("YOUR LIFE / 02", 11, CYAN))
 	v.add_child(_label("Your saved creatures.", 28, WHITE))
-	v.add_child(_label("Local blueprint drafts saved from Creature Forge. Select one and open it in the Forge to edit. No Life Engine simulation is running yet.", 15, MUTED))
+	v.add_child(_label("Saved creatures are managed here. Select one to open its Forge blueprint; Life Core state and habitat placement are maintained alongside its stable identity.", 15, MUTED))
 	collection_list = ItemList.new()
 	collection_list.custom_minimum_size = Vector2(400, 160)
 	v.add_child(collection_list)
@@ -498,7 +537,7 @@ func _environment_page() -> VBoxContainer:
 	card.add_child(v)
 	v.add_child(_label("ENVIRONMENT STUDIO  /  FOUNDATION", 11, CYAN))
 	v.add_child(_label("Worlds for your creatures.", 28, WHITE))
-	v.add_child(_label("Environments are saved locally as versioned data. Placement and simulation arrive in a later milestone; this page manages the data honestly.", 15, MUTED))
+	v.add_child(_label("Habitats are versioned local data. Creature Studio can instantiate a reviewed creature at the habitat center; the deterministic Life Core persists its selected habitat and simulation state.", 15, MUTED))
 	env_list = ItemList.new()
 	env_list.custom_minimum_size = Vector2(400, 120)
 	v.add_child(env_list)
@@ -542,6 +581,33 @@ func _create_environment() -> void:
 
 func _life_page() -> VBoxContainer:
 	var page := _stack(14)
+	var creation_card := _card()
+	page.add_child(creation_card)
+	var creation_column := _stack(10)
+	creation_card.add_child(creation_column)
+	creation_column.add_child(_label("CREATURE STUDIO  /  REVIEW BEFORE INSTANTIATION", 11, CYAN))
+	creation_column.add_child(_label("Imagine a creature. Then make it yours.", 22, WHITE))
+	creation_column.add_child(_label("Prompt parsing is a local editable draft, not AI inference. Review and correct every field before the creature is saved to your collection and placed in a persistent habitat.", 12, MUTED))
+	creature_prompt_input = TextEdit.new(); creature_prompt_input.placeholder_text = "Describe your creature, its appearance, personality and habitat..."; creature_prompt_input.custom_minimum_size.y = 64
+	creation_column.add_child(creature_prompt_input)
+	var draft_button := _button("Make local draft for review")
+	draft_button.pressed.connect(_life_make_creature_draft)
+	creation_column.add_child(draft_button)
+	creature_name_input = LineEdit.new(); creature_name_input.placeholder_text = "Name"; creation_column.add_child(creature_name_input)
+	creature_species_input = LineEdit.new(); creature_species_input.placeholder_text = "Species"; creation_column.add_child(creature_species_input)
+	creature_description_input = TextEdit.new(); creature_description_input.placeholder_text = "Description"; creature_description_input.custom_minimum_size.y = 48; creation_column.add_child(creature_description_input)
+	creature_temperament_input = LineEdit.new(); creature_temperament_input.placeholder_text = "Temperament"; creation_column.add_child(creature_temperament_input)
+	creature_traits_input = LineEdit.new(); creature_traits_input.placeholder_text = "Traits, comma-separated"; creation_column.add_child(creature_traits_input)
+	var review_row := HBoxContainer.new()
+	creature_color_input = LineEdit.new(); creature_color_input.placeholder_text = "Primary #RRGGBB"; review_row.add_child(creature_color_input)
+	creature_eyes_input = LineEdit.new(); creature_eyes_input.placeholder_text = "Eyes 0-16"; creature_eyes_input.custom_minimum_size.x = 100; review_row.add_child(creature_eyes_input)
+	creation_column.add_child(review_row)
+	var instantiate_button := _button("Save and instantiate in selected habitat  →", true)
+	instantiate_button.pressed.connect(_life_instantiate_creature)
+	creation_column.add_child(instantiate_button)
+	creature_draft_status = _label("No creature draft yet.", 12, MUTED); creature_draft_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	creation_column.add_child(creature_draft_status)
+
 	var card := _card()
 	page.add_child(card)
 	var v := _stack(12)
@@ -594,6 +660,88 @@ func _life_page() -> VBoxContainer:
 	var save_life := _button("Save life profile  →", true)
 	save_life.pressed.connect(_life_save)
 	v.add_child(save_life)
+
+	var care_card := _card()
+	page.add_child(care_card)
+	var care_column := _stack(10)
+	care_card.add_child(care_column)
+	care_column.add_child(_label("CREATURE CARE  /  MEMORY & GROWTH", 11, GREEN))
+	care_column.add_child(_label("Care for this creature", 20, WHITE))
+	care_column.add_child(_label("Feeding, knowledge, lessons and actions update this creature's private local life profile. Knowledge is stored only after you explicitly confirm consent. Progress is behavioral state, not model-weight training.", 12, MUTED))
+	var feed_row := HBoxContainer.new()
+	care_food_select = _option()
+	for food in ["berry", "leaf", "nectar", "seed", "mineral"]: care_food_select.add_item(food.capitalize())
+	care_food_select.select(0)
+	feed_row.add_child(care_food_select)
+	var feed_button := _button("Feed")
+	feed_button.pressed.connect(_life_feed)
+	feed_row.add_child(feed_button)
+	var water_button := _button("Offer water")
+	water_button.pressed.connect(_life_water)
+	feed_row.add_child(water_button)
+	care_column.add_child(feed_row)
+	life_development_status = _label("Health · thirst · mood · trust · bond · growth will appear after selecting a creature.", 12, WHITE)
+	care_column.add_child(life_development_status)
+	knowledge_source = LineEdit.new()
+	knowledge_source.placeholder_text = "Source / provenance (e.g. Owner note, 2026-11-29)"
+	care_column.add_child(knowledge_source)
+	knowledge_text = TextEdit.new()
+	knowledge_text.placeholder_text = "Knowledge to introduce to this creature (owner-controlled, private)"
+	knowledge_text.custom_minimum_size.y = 72
+	care_column.add_child(knowledge_text)
+	knowledge_consent = CheckBox.new()
+	knowledge_consent.text = "I approve storing this text as private knowledge for the selected creature"
+	care_column.add_child(knowledge_consent)
+	var knowledge_button := _button("Introduce approved knowledge")
+	knowledge_button.pressed.connect(_life_introduce_knowledge)
+	care_column.add_child(knowledge_button)
+	var knowledge_row := HBoxContainer.new()
+	knowledge_select = _option(); knowledge_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	knowledge_row.add_child(knowledge_select)
+	var forget_button := _button("Forget selected item")
+	forget_button.pressed.connect(_life_forget_knowledge)
+	knowledge_row.add_child(forget_button)
+	care_column.add_child(knowledge_row)
+	var skill_title := _label("Teach by example · owner-reviewed behavioral learning", 14, WHITE)
+	care_column.add_child(skill_title)
+	skill_name_input = LineEdit.new(); skill_name_input.placeholder_text = "Skill name (e.g. greet owner)"
+	care_column.add_child(skill_name_input)
+	skill_description_input = LineEdit.new(); skill_description_input.placeholder_text = "Skill description (optional)"
+	care_column.add_child(skill_description_input)
+	skill_example_input = LineEdit.new(); skill_example_input.placeholder_text = "Demonstration: situation / input"
+	care_column.add_child(skill_example_input)
+	skill_expected_input = LineEdit.new(); skill_expected_input.placeholder_text = "Expected behavior / response"
+	care_column.add_child(skill_expected_input)
+	var teach_row := HBoxContainer.new()
+	skill_id_select = _option(); skill_id_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	teach_row.add_child(skill_id_select)
+	var teach_button := _button("Save lesson")
+	teach_button.pressed.connect(_life_teach_skill)
+	teach_row.add_child(teach_button)
+	var practice_button := _button("Record practice")
+	practice_button.pressed.connect(_life_record_practice)
+	teach_row.add_child(practice_button)
+	care_column.add_child(teach_row)
+	practice_success = CheckBox.new(); practice_success.text = "Owner confirms successful practice"
+	care_column.add_child(practice_success)
+	practice_feedback = LineEdit.new(); practice_feedback.placeholder_text = "Owner feedback / correction (optional)"
+	care_column.add_child(practice_feedback)
+	brain_query = LineEdit.new(); brain_query.placeholder_text = "Optional question/topic to recall from this creature's memories"
+	care_column.add_child(brain_query)
+	var cycle_button := _button("Run one in-app care cycle", true)
+	cycle_button.pressed.connect(_life_run_brain)
+	care_column.add_child(cycle_button)
+	brain_output = _label("No cycle run yet. This uses a deterministic policy, not language-model generation.", 12, MUTED)
+	brain_output.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	care_column.add_child(brain_output)
+	life_audit_status = _label("Owner-visible in-app action audit will appear here.", 12, MUTED)
+	life_audit_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	care_column.add_child(life_audit_status)
+	care_status = _label("Select a creature to begin.", 12, MUTED)
+	care_column.add_child(care_status)
+	var save_care := _button("Save care, learning and memory changes", true)
+	save_care.pressed.connect(_life_save)
+	care_column.add_child(save_care)
 
 	var simulation_card := _card()
 	page.add_child(simulation_card)
@@ -689,6 +837,10 @@ func _life_selected(index: int) -> void:
 		identity_lines.append("%s = %s" % [str(attribute_key), str(life_profile.identity.attributes[attribute_key])])
 	life_identity_attributes.text = "\n".join(identity_lines)
 	life_engine = SimulationEngine.new()
+	_refresh_life_skill_options()
+	_refresh_life_knowledge_options()
+	_refresh_life_development()
+	_refresh_life_audit()
 	_refresh_life_environments()
 	life_status.text = "Loaded life profile (revision %d)." % life_revision
 	_refresh_life_simulation()
@@ -781,7 +933,12 @@ func _life_step_once() -> void:
 	if not stepped.error.is_empty():
 		life_simulation_status.text = "Step failed: " + str(stepped.error)
 		return
+	var care_problem: String = CreatureSystems.advance_tick(life_profile)
+	if not care_problem.is_empty():
+		life_simulation_status.text = "Care-state step failed: " + care_problem
+		return
 	life_dirty_ticks += 1
+	_refresh_life_development()
 	_refresh_life_simulation()
 	_life_persist(true)
 
@@ -808,6 +965,183 @@ func _life_persist(force: bool) -> void:
 	else:
 		life_status.text = "Save failed; previous snapshot retained: " + str(result.error)
 		life_simulation_status.text = "Checkpoint pending: " + str(result.error)
+
+func _life_make_creature_draft() -> void:
+	var result: Dictionary = CreatureReview.draft_from_prompt(creature_prompt_input.text)
+	if not result.error.is_empty(): creature_draft_status.text = result.error; return
+	creature_draft = result.blueprint
+	creature_draft_project = result.project
+	creature_name_input.text = str(creature_draft.name)
+	creature_species_input.text = str(creature_draft.species)
+	creature_description_input.text = str(creature_draft.description)
+	creature_temperament_input.text = str(creature_draft.personality.temperament)
+	creature_traits_input.text = ", ".join(PackedStringArray(creature_draft.personality.traits))
+	creature_color_input.text = str(creature_draft.body.primary_color)
+	creature_eyes_input.text = str(creature_draft.body.eyes)
+	creature_draft_status.text = str(result.provider_state) + "\nReview and correct the fields, choose a habitat below, then instantiate."
+
+func _life_instantiate_creature() -> void:
+	if creature_draft.is_empty() or creature_draft_project.is_empty(): creature_draft_status.text = "Make a local draft first."; return
+	var candidate: Dictionary = creature_draft.duplicate(true)
+	var corrections: Array = [["name", creature_name_input.text], ["species", creature_species_input.text], ["description", creature_description_input.text], ["personality.temperament", creature_temperament_input.text], ["body.primary_color", creature_color_input.text]]
+	for correction in corrections:
+		var changed: Dictionary = CreatureReview.correct_field(candidate, str(correction[0]), correction[1])
+		if not changed.error.is_empty(): creature_draft_status.text = "Review correction: " + changed.error; return
+		candidate = changed.blueprint
+	var traits: Array[String] = []
+	for token in creature_traits_input.text.split(","):
+		var value := token.strip_edges()
+		if not value.is_empty(): traits.append(value)
+	var changed_traits: Dictionary = CreatureReview.correct_field(candidate, "personality.traits", traits)
+	if not changed_traits.error.is_empty(): creature_draft_status.text = "Review correction: " + changed_traits.error; return
+	candidate = changed_traits.blueprint
+	if not creature_eyes_input.text.is_valid_int(): creature_draft_status.text = "Eye count must be an integer from 0 to 16."; return
+	var changed_eyes: Dictionary = CreatureReview.correct_field(candidate, "body.eyes", int(creature_eyes_input.text))
+	if not changed_eyes.error.is_empty(): creature_draft_status.text = "Review correction: " + changed_eyes.error; return
+	candidate = changed_eyes.blueprint
+	var typed_validation: String = TypedCreatureBlueprint.validate(candidate)
+	if not typed_validation.is_empty(): creature_draft_status.text = typed_validation; return
+	var compatible: Dictionary = CreatureReview.to_forge_blueprint(candidate, creature_draft_project)
+	if not compatible.error.is_empty(): creature_draft_status.text = compatible.error; return
+	var saved_creature: Dictionary = repo.save_creature(compatible.blueprint, 0)
+	if not saved_creature.error.is_empty(): creature_draft_status.text = "Could not instantiate creature: " + str(saved_creature.error); return
+	var habitat_id := ""
+	if life_environment_select != null and life_environment_select.selected >= 0:
+		habitat_id = str(life_environment_select.get_item_metadata(life_environment_select.selected))
+	var habitat: Dictionary
+	var habitat_revision := 0
+	if habitat_id.is_empty():
+		var created_habitat: Dictionary = repo.create_environment(str(candidate.name) + " Habitat")
+		if not created_habitat.error.is_empty(): creature_draft_status.text = "Creature saved, but habitat creation failed: " + str(created_habitat.error); return
+		habitat = created_habitat.environment
+		habitat_id = str(habitat.id)
+		habitat_revision = int(created_habitat.revision)
+	else:
+		var loaded_habitat: Dictionary = repo.environments.load_latest(habitat_id)
+		if not loaded_habitat.error.is_empty(): creature_draft_status.text = "Creature saved, but selected habitat could not be loaded: " + str(loaded_habitat.error); return
+		habitat = loaded_habitat.environment
+		habitat_revision = int(loaded_habitat.revision)
+	var x := float(habitat.width) * 0.5
+	var y := float(habitat.height) * 0.5
+	var already_placed := false
+	for placement in habitat.placements:
+		if str(placement.creature_id) == str(candidate.id): already_placed = true
+	if not already_placed: habitat.placements.append(EnvironmentData.placement(str(candidate.id), x, y))
+	var initial: Dictionary = repo.get_life_profile(str(candidate.id))
+	if not initial.error.is_empty(): creature_draft_status.text = "Creature saved, but Life Core setup failed: " + str(initial.error); return
+	var profile: Dictionary = initial.profile
+	profile.identity.attributes = {"species": str(candidate.species), "traits": ", ".join(PackedStringArray(candidate.personality.traits)), "habitat": str(candidate.body.habitat), "preference_food": str(candidate.personality.preferences.get("food", "berry")), "needs_profile": JSON.stringify(candidate.needs_profile)}
+	profile.simulation.environment_id = habitat_id
+	profile.simulation.position = {"x": x, "y": y}
+	var saved_profile: Dictionary = repo.save_life_profile(profile, int(initial.revision))
+	if not saved_profile.error.is_empty(): creature_draft_status.text = "Creature saved, but life profile setup failed: " + str(saved_profile.error); return
+	if not already_placed:
+		var placed: Dictionary = repo.environments.save(habitat, habitat_revision)
+		if not placed.error.is_empty(): creature_draft_status.text = "Creature and life saved, but habitat placement failed: " + str(placed.error); return
+	# Preserve the complete typed review record alongside the compatibility
+	# projection used by the existing 2D Forge/collection interfaces.
+	var catalog_save: Dictionary = CreatureTypedCatalog.save_creature(candidate, profile, 0)
+	if not catalog_save.error.is_empty(): creature_draft_status.text = "Creature instantiated and placed, but typed blueprint archive failed: " + str(catalog_save.error); return
+	creature_draft = candidate
+	creature_draft_status.text = "%s was saved to your collection and instantiated at (%.0f, %.0f) in %s. Life Core profile, typed blueprint and habitat placement are persistent. The scene renderer is the existing 2D Forge; no 3D rig or language-model generation is claimed." % [str(candidate.name), x, y, str(habitat.name)]
+	_notify("Creature instantiated in its habitat.")
+	_refresh_life()
+	for option_index in range(life_select.item_count):
+		if str(life_select.get_item_metadata(option_index)) == str(candidate.id): life_select.select(option_index); _life_selected(option_index); break
+	_refresh_collection()
+
+func _refresh_life_development() -> void:
+	if life_profile.is_empty() or not life_profile.has("development") or life_development_status == null: return
+	var d: Dictionary = life_profile.development
+	life_development_status.text = "Computational care state · health %.0f%% · thirst %.0f%% · mood %.0f%% · trust %.0f%% · bond %.0f%% · growth %s (XP %d)" % [float(d.health) * 100.0, float(d.thirst) * 100.0, float(d.mood) * 100.0, float(d.trust) * 100.0, float(d.bonding) * 100.0, "%.0f%%" % (float(d.growth) * 100.0), int(d.experience)]
+
+func _refresh_life_audit() -> void:
+	if life_audit_status == null or life_profile.is_empty(): return
+	var lines: Array[String] = []
+	var first := maxi(0, life_profile.agent_tasks.size() - 5)
+	for index in range(first, life_profile.agent_tasks.size()):
+		var task: Dictionary = life_profile.agent_tasks[index]
+		lines.append("%s · %s · %s · %s" % [str(task.id).left(8), str(task.capability), str(task.status), str(task.result)])
+	life_audit_status.text = "Owner-visible action audit (newest 5):\n" + ("\n".join(lines) if not lines.is_empty() else "No in-app agent actions recorded.")
+
+func _refresh_life_knowledge_options() -> void:
+	if knowledge_select == null or life_profile.is_empty(): return
+	knowledge_select.clear()
+	for item in life_profile.knowledge:
+		knowledge_select.add_item("%s · %s" % [str(item.source), str(item.text).left(48)])
+		knowledge_select.set_item_metadata(knowledge_select.item_count - 1, str(item.id))
+	if knowledge_select.item_count > 0: knowledge_select.select(0)
+
+func _life_forget_knowledge() -> void:
+	if life_profile.is_empty() or knowledge_select.selected < 0: care_status.text = "Select a creature and knowledge item first."; return
+	var error: String = CreatureSystems.forget_knowledge(life_profile, str(knowledge_select.get_item_metadata(knowledge_select.selected)))
+	if not error.is_empty(): care_status.text = error; return
+	life_dirty_ticks += 1; _refresh_life_knowledge_options()
+	care_status.text = "Knowledge and its linked memory were removed from this creature. Save to persist."
+
+func _refresh_life_skill_options() -> void:
+	if skill_id_select == null or life_profile.is_empty(): return
+	skill_id_select.clear()
+	for skill in life_profile.skills:
+		skill_id_select.add_item("%s · mastery %.0f%% · confidence %.0f%%" % [str(skill.name), float(skill.mastery) * 100.0, float(skill.confidence) * 100.0])
+		skill_id_select.set_item_metadata(skill_id_select.item_count - 1, str(skill.id))
+	if skill_id_select.item_count > 0: skill_id_select.select(0)
+
+func _life_feed() -> void:
+	if life_profile.is_empty(): care_status.text = "Select a creature first."; return
+	var result: Dictionary = CreatureSystems.feed(life_profile, care_food_select.get_item_text(care_food_select.selected).to_lower(), str(life_profile.identity.attributes.get("preference_food", "")))
+	if not result.error.is_empty(): care_status.text = result.error; return
+	life_dirty_ticks += 1
+	care_status.text = "%s accepted its food; hunger %.2f → %.2f. Save to persist." % [str(life_profile.identity.name), float(result.hunger_before), float(result.hunger_after)]
+	_refresh_life_development(); _refresh_life_simulation()
+
+func _life_water() -> void:
+	if life_profile.is_empty(): care_status.text = "Select a creature first."; return
+	var result: Dictionary = CreatureSystems.give_water(life_profile)
+	if not result.error.is_empty(): care_status.text = result.error; return
+	life_dirty_ticks += 1
+	care_status.text = "Offered water; thirst is now %.2f. Save to persist." % float(result.thirst)
+	_refresh_life_development()
+
+func _life_introduce_knowledge() -> void:
+	if life_profile.is_empty(): care_status.text = "Select a creature first."; return
+	var result: Dictionary = CreatureSystems.introduce_knowledge(life_profile, knowledge_source.text, knowledge_text.text, knowledge_consent.button_pressed)
+	if not result.error.is_empty(): care_status.text = result.error; return
+	life_dirty_ticks += 1
+	knowledge_consent.button_pressed = false; knowledge_text.clear()
+	_refresh_life_knowledge_options()
+	care_status.text = "Knowledge added privately for %s with provenance '%s'. Save to persist; select it above and use Forget to remove it." % [str(life_profile.identity.name), str(result.knowledge.source)]
+	_refresh_life_simulation()
+
+func _life_teach_skill() -> void:
+	if life_profile.is_empty(): care_status.text = "Select a creature first."; return
+	var result: Dictionary = CreatureSystems.teach_skill(life_profile, skill_name_input.text, skill_description_input.text, skill_example_input.text, skill_expected_input.text)
+	if not result.error.is_empty(): care_status.text = result.error; return
+	life_dirty_ticks += 1
+	_refresh_life_skill_options(); care_status.text = "Saved an owner-provided demonstration. This updates behavioral records, not model weights. Save to persist."
+
+func _life_record_practice() -> void:
+	if life_profile.is_empty() or skill_id_select.selected < 0: care_status.text = "Select a creature and a taught skill first."; return
+	var result: Dictionary = CreatureSystems.record_practice(life_profile, str(skill_id_select.get_item_metadata(skill_id_select.selected)), skill_example_input.text, practice_success.button_pressed, practice_feedback.text)
+	if not result.error.is_empty(): care_status.text = result.error; return
+	life_dirty_ticks += 1
+	_refresh_life_skill_options(); care_status.text = "Owner-rated practice recorded; mastery %.0f%% and confidence %.0f%%. Save to persist." % [float(result.mastery) * 100.0, float(result.confidence) * 100.0]
+
+func _life_run_brain() -> void:
+	if life_profile.is_empty(): care_status.text = "Select a creature first."; return
+	var observation := LifeCore.perception()
+	if not life_world.is_empty():
+		observation.visible_objects = life_world.get("objects", []).duplicate(true)
+		observation.conditions = life_world.get("conditions", observation.conditions).duplicate(true)
+		for placement in life_world.get("placements", []):
+			if str(placement.get("creature_id", "")) != str(life_profile.creature_id):
+				observation.nearby_entities.append(placement.duplicate(true))
+	var result: Dictionary = CreatureBrain.cycle(life_profile, observation, brain_query.text)
+	if not result.error.is_empty(): care_status.text = result.error; return
+	life_dirty_ticks += 1
+	brain_output.text = "Deterministic care policy · %s\n%s" % [str(result.action), "\n".join(result.stages)]
+	care_status.text = "One safe care cycle completed for %s. Review the action and save to persist." % str(life_profile.identity.name)
+	_refresh_life_development(); _refresh_life_audit(); _refresh_life_simulation()
 
 func _refresh_life_simulation() -> void:
 	if life_profile.is_empty() or not life_profile.has("simulation"):
@@ -928,9 +1262,9 @@ func _life_save() -> void:
 	if result.error.is_empty():
 		life_revision = result.revision
 		life_dirty_ticks = 0
-		life_status.text = "Saved life and simulation profile revision %d." % life_revision
+		life_status.text = "Saved life, care and simulation profile revision %d." % life_revision
 		_notify("Life profile saved.")
-		_refresh_life_simulation()
+		_refresh_life_development(); _refresh_life_audit(); _refresh_life_simulation()
 	else:
 		life_status.text = result.error
 

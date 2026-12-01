@@ -3,8 +3,9 @@ extends RefCounted
 ## Same revision/lock discipline as blueprint snapshots. NOT a simulator.
 const LifeCore = preload("res://scripts/life/life_core.gd")
 const Blueprint = preload("res://scripts/forge/blueprint.gd")
+const CreatureSystems = preload("res://scripts/life/creature_life_systems.gd")
 const LIMIT := 262144
-const CURRENT_SCHEMA := 2
+const CURRENT_SCHEMA := 3
 var directory: String
 
 func _init(path: String = "user://life_profiles") -> void:
@@ -19,6 +20,8 @@ func fresh_profile(creature_id: String, creature_name: String = "Untitled", desc
 		"goals": [],
 		"memory": {"identity_id": creature_id, "entries": [], "autonomy": "supervised"},
 		"simulation": LifeCore.fresh_simulation(creature_id, creature_name),
+		"development": {"health": 1.0, "thirst": 0.2, "mood": 0.6, "trust": 0.0, "bonding": 0.0, "experience": 0, "growth": 0.0, "last_fed_unix": 0, "last_interaction_unix": 0},
+		"knowledge": [], "skills": [], "agent_tasks": [],
 	}
 
 func validate(value: Dictionary) -> String:
@@ -32,6 +35,8 @@ func validate(value: Dictionary) -> String:
 	var allowed := ["schema", "creature_id", "instincts", "goals", "memory"]
 	if schema >= 2:
 		allowed.append_array(["identity", "simulation"])
+	if schema >= 3:
+		allowed.append_array(["development", "knowledge", "skills", "agent_tasks"])
 	for key in value:
 		if key not in allowed:
 			return "Unsupported life profile field."
@@ -73,6 +78,10 @@ func validate(value: Dictionary) -> String:
 		var simulation_problem: String = LifeCore.validate_simulation(value.simulation, value.creature_id)
 		if not simulation_problem.is_empty():
 			return simulation_problem
+	if schema >= 3:
+		var development_problem: String = CreatureSystems.validate_profile_data(value)
+		if not development_problem.is_empty():
+			return development_problem
 	return ""
 
 func _normalize_integer_field(target: Dictionary, key: String) -> void:

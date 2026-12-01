@@ -109,19 +109,26 @@ func delete_conversation(conversation_id: String, history_consent: bool, confirm
 	})
 
 
-func start_chat(conversation_id: String, prompt: String, history_consent: bool) -> Dictionary:
+func start_chat(conversation_id: String, prompt: String, history_consent: bool,
+		remote_consent: bool = false, context_messages: Array = []) -> Dictionary:
 	if not _valid_conversation_id(conversation_id):
 		return {"status": "error", "error": "Conversation identifier is invalid."}
 	if typeof(prompt) != TYPE_STRING or prompt.strip_edges().is_empty():
 		return {"status": "error", "error": "Write a message before sending."}
 	if prompt.to_utf8_buffer().size() > MAX_PROMPT_BYTES:
 		return {"status": "error", "error": "This message exceeds the 1 MiB limit."}
-	if typeof(history_consent) != TYPE_BOOL:
-		return {"status": "error", "error": "History consent must be explicitly set."}
-	return await _rpc("riishe.chat.start", {
+	if typeof(history_consent) != TYPE_BOOL or typeof(remote_consent) != TYPE_BOOL:
+		return {"status": "error", "error": "History and remote-processing consent must be explicit booleans."}
+	if typeof(context_messages) != TYPE_ARRAY or context_messages.size() > 32:
+		return {"status": "error", "error": "Remote active-thread context must contain at most 32 messages."}
+	var params := {
 		"conversation_id": conversation_id, "prompt": prompt,
 		"history_consent": history_consent, "max_tokens": 512,
-	})
+	}
+	if remote_consent:
+		params["remote_consent"] = true
+		params["context_messages"] = context_messages
+	return await _rpc("riishe.chat.start", params)
 
 
 func poll_chat(request_id: String, cursor: int) -> Dictionary:

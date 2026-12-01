@@ -28,3 +28,7 @@
 `tests/life_core_checks.gd` is added to `app/run_checks.py`. When run with Godot, it covers state/need changes, priority, behaviour selection, goal progress/completion/cancellation, memory retrieval, persistence and migration, deterministic replay, pause/resume/speed, invalid state rejection, and shared blueprint identity. Existing Forge, Creature Studio, renderer, settings, and snapshot tests remain in the runner.
 
 Godot executable availability and execution results are recorded in the completion report. The Python runner tests or a text/static parser are not equivalent to importing/running the GDScript in Godot 4.7.2.
+
+## M5.2 extension note (2026-12-01)
+
+The historical M4 schema-2 description above records the original milestone. Current LifeStore schema is 3: it migrates v1/v2 in memory and persists development/care state, owner-consented private knowledge, owner-taught skill examples/feedback, and bounded audited task proposals in the same per-creature snapshot. `creature_life_systems.gd` owns those transitions; `creature_brain.gd` performs a deterministic in-app care cycle, not language generation. `main.gd` now reviews local typed creature drafts and places accepted creatures into versioned EnvironmentStore habitats using a stable Forge-compatible projection. See [M5.2 report](M5_2_CREATURE_CENTRIC_PLATFORM.md) for constraints and verification status.
