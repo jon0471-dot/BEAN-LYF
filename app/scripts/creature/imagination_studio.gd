@@ -811,7 +811,7 @@ func _refresh_history() -> void:
 	var history: Dictionary = draft_store.load_history(draft_id)
 	if not str(history.get("error", "")).is_empty():
 		return
-	for version in history.history:
+	for version in history.get("history", []):
 		history_select.add_item("r%d · %s" % [int(version.revision), str(version.blueprint.name)])
 		history_select.set_item_metadata(history_select.item_count - 1, int(version.revision))
 

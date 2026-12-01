@@ -211,7 +211,7 @@ func load_history(draft_id: String) -> Dictionary:
 	var loaded := load_latest(draft_id)
 	if not loaded.error.is_empty():
 		return loaded
-	var snapshots: Array[Dictionary] = loaded.snapshot.history.duplicate(true)
+	var snapshots: Array = loaded.snapshot.history.duplicate(true)
 	snapshots.append({
 		"revision": int(loaded.snapshot.revision),
 		"at_unix": int(loaded.snapshot.updated_at_unix),
