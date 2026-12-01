@@ -342,6 +342,13 @@ jobs:
           test -s "$evidence/creature-visuals/imagination-studio-undo.png"
           test -s "$evidence/creature-visuals/imagination-studio-redo.png"
           test -s "$evidence/creature-visuals/approved-creature-life-habitat.png"
+          restart_evidence="$evidence/paired-restart"
+          mkdir -p "$restart_evidence"
+          xvfb-run --auto-servernum --server-args='-screen 0 1600x1200x24 +extension GLX +render -noreset' \
+            env LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe GODOT_BIN="$GODOT_BIN" \
+              M523_RESTART_EVIDENCE_DIR="$restart_evidence" \
+              python tests/m523_paired_process_restart.py
+          test -s "$restart_evidence/paired-process-trace.json"
 
       - name: Integration mode — real Godot client and authenticated RPC with injected runtime fake
         shell: bash
