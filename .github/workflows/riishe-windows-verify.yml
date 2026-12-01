@@ -455,6 +455,12 @@ jobs:
               M523_CRASH_PROBE_EVIDENCE_DIR="$evidence" \
               python tests/m523_crash_probe.py
           test -s "$evidence/crash-probe-matrix.json"
+          python - "$evidence/crash-probe-matrix.json" <<'PY'
+          import json
+          import sys
+          row = json.load(open(sys.argv[1], encoding='utf-8'))['checkpoints'][0]
+          print('::notice title=M5.2.3 genuine SIGKILL diagnostic::' + json.dumps(row, separators=(',', ':')))
+          PY
 
       - name: Publish lossless PNG evidence and integrity manifest
         shell: bash
