@@ -26,6 +26,10 @@ The embedded cycle uses deterministic Life Core policy and a small, explicit in-
 - Existing Life Core autonomous simulation and M5.2 care cycle are deterministic, bounded behaviors—not consciousness or human emotions. Python deterministic cycle is not a language model.
 - Cross-store creature/blueprint/life/habitat writes are not a single multi-file transaction. UI reports partial failure rather than claiming instantiation succeeded if any stage fails. The typed archive is a review-time snapshot; later legacy Forge edits/renames do not currently rewrite that typed archive automatically.
 
+## M5.2.3 continuation status (2026-11-29)
+
+The current branch contains an in-progress Imagination-to-Creature Studio integration; the original M5.2 limitations above describe the state of that earlier vertical slice and do not imply M5.2.3 acceptance. The Studio adds local revisioned drafts, typed appearance/anatomy/personality editing, synchronized Forge and procedural 3D previews, and explicit owner approval through existing stores. No configured inference provider is present or claimed. Official Godot 4.7.2 headless and Windows/Pester/Python verification passed on run `46576508213`, including the Studio workflow tests. Six screenshot captures were skipped because the headless runner has no rendered framebuffer; graphical inspection, visual sign-off and separate full-process restart acceptance remain outstanding. See [M5.2.3 report](M5_2_3_IMAGINATION_STUDIO.md).
+
 ## Verification
 
 - `python -m unittest tests.test_ai_platform -v`: 39 passed.
