@@ -25,6 +25,8 @@ func fresh_profile(creature_id: String, creature_name: String = "Untitled", desc
 	}
 
 func validate(value: Dictionary) -> String:
+	if typeof(value) == TYPE_DICTIONARY:
+		_normalize_profile_integer_fields(value)
 	if typeof(value) != TYPE_DICTIONARY:
 		return "Life profile must be an object."
 	if not value.has_all(["schema", "creature_id", "instincts", "goals", "memory"]):
