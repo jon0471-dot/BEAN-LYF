@@ -184,9 +184,9 @@ func list_pending() -> Array[Dictionary]:
 		return result
 	for name in dir.get_directories():
 		if name.ends_with(".reclaim"):
-			result.append({"error": "Interrupted approval claim reclaimer; preserve for manual repair.", "key": name})
+			result.append({"error": "Interrupted approval claim reclaimer; preserve for manual repair.", "key": name, "state": "REPAIR_REQUIRED"})
 		elif name.ends_with(".claim") and not FileAccess.file_exists(_path(name.trim_suffix(".claim"))):
-			result.append({"error": "Approval claim exists without committed intent; preserve for manual repair.", "key": name})
+			result.append({"error": "Approval claim exists without committed intent; preserve for manual repair.", "key": name, "state": "REPAIR_REQUIRED"})
 	for name in dir.get_files():
 		if not name.ends_with(".json"):
 			continue
@@ -197,7 +197,7 @@ func list_pending() -> Array[Dictionary]:
 		if loaded.get("error", "").is_empty() and str(loaded.get("state", "")) != "COMPLETED":
 			result.append(loaded)
 		elif not loaded.get("error", "").is_empty():
-			result.append({"error": str(loaded.error), "key": name})
+			result.append({"error": str(loaded.error), "key": name, "state": "REPAIR_REQUIRED"})
 	return result
 
 func prepare(draft_id: String, draft_revision: int, creature_id: String, blueprint: Dictionary, plan: Dictionary) -> Dictionary:
