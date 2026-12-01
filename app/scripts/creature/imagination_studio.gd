@@ -772,7 +772,7 @@ func _load_creature_selected(index: int) -> void:
 	var creature_id := str(creature_select.get_item_metadata(index))
 	var typed := CreatureCatalog.load_creature(creature_id)
 	if not str(typed.get("error", "")).is_empty():
-			var legacy: Dictionary = repository.load_creature(creature_id)
+		var legacy: Dictionary = repository.load_creature(creature_id)
 		if not str(legacy.get("error", "")).is_empty():
 			status_label.text = str(legacy.error)
 			return
