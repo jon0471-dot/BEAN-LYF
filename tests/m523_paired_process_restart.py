@@ -129,6 +129,8 @@ def main() -> int:
                 trace.append({"boundary": phase, "process": "godot", "pid": process.pid,
                               "exited": process.poll() is not None, "exit_code": process.returncode})
                 if process.returncode != 0:
+                    print(f"Godot phase {phase} stdout/stderr follows:", file=sys.stderr)
+                    print(output[-16000:], file=sys.stderr)
                     raise RuntimeError(f"Godot phase {phase} failed; see {godot_log_path}")
 
             token_1 = start_service("initial-start")
