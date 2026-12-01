@@ -309,10 +309,10 @@ func _verify_life_projection(app: MainApp, expected_id: String, expected_habitat
 	var selected_id := str(app.life_select.get_item_metadata(app.life_select.selected)) if app.life_select.selected >= 0 else ""
 	var generated := renderer.scene_root.get_node_or_null("OrbitPivot/GeneratedCreature") as Node3D if renderer.scene_root != null else null
 	var node_surfaces := 0
-	var all_meshes_active := not renderer.mesh_nodes.is_empty()
-	var all_meshes_visible := not renderer.mesh_nodes.is_empty()
-	var all_layers_visible := not renderer.mesh_nodes.is_empty()
-	var fits_camera := not renderer.mesh_nodes.is_empty()
+	var all_meshes_active: bool = not renderer.mesh_nodes.is_empty()
+	var all_meshes_visible: bool = not renderer.mesh_nodes.is_empty()
+	var all_layers_visible: bool = not renderer.mesh_nodes.is_empty()
+	var fits_camera: bool = not renderer.mesh_nodes.is_empty()
 	var body_node: MeshInstance3D
 	for node in renderer.mesh_nodes:
 		if not is_instance_valid(node):
