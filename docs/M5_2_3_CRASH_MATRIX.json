@@ -2,16 +2,16 @@
   "schema": 1,
   "milestone": "M5.2.3",
   "status": "in_progress",
-  "meaning": "Historical crash diagnostic is not current implementation recovery evidence. Null recovery outcomes mean not tested.",
+  "meaning": "The historical pre-journal orphan is not recovery evidence; the current journaled Forge kill recovered. Remaining null outcomes are untested.",
   "categories": {
     "compensation": "historical fault injection only; not a process kill",
-    "crash": "historical Forge SIGKILL only",
-    "reconciliation": "not tested with current journal",
-    "recovery": "zero current crash checkpoints proven",
+    "crash": "historical pre-journal Forge orphan plus one current journaled Forge SIGKILL",
+    "reconciliation": "journaled Forge kill: two fresh Godot processes; other checkpoints not tested",
+    "recovery": "one of ten current crash checkpoints proven",
     "manual_repair": "historical Forge orphan required manual repair"
   },
-  "current_implementation_tested_crash_checkpoints": 0,
-  "current_implementation_recovered_crash_checkpoints": 0,
+  "current_implementation_tested_crash_checkpoints": 1,
+  "current_implementation_recovered_crash_checkpoints": 1,
   "checkpoints": [
     {
       "checkpoint": "intent_persisted",
@@ -23,11 +23,11 @@
     },
     {
       "checkpoint": "forge_snapshot",
-      "current_implementation_crash_test": "not_run",
-      "actually_killed": false,
-      "reconciliation_test": "not_run",
-      "recovered": null,
-      "manual_repair_required": null,
+      "current_implementation_crash_test": "passed",
+      "actually_killed": true,
+      "reconciliation_test": "passed_two_fresh_godot_processes",
+      "recovered": true,
+      "manual_repair_required": false,
       "historical_pre_journal_diagnostic": {
         "run": 46591299330,
         "actually_killed": true,
@@ -41,6 +41,53 @@
           "typed_error": "Creature not found."
         },
         "artifact": "artifacts/m523-crash-diagnostic-run-46591299330.json"
+      },
+      "source_run": 46594516573,
+      "evidence": {
+        "checkpoint": "forge_snapshot",
+        "actually_killed": true,
+        "pre_recovery": {
+          "checkpoint": "forge_snapshot",
+          "creature_id": "423c4e51-8c81-4e46-89a0-3b1954176ea1",
+          "revision": 1
+        },
+        "post_restart": [
+          {
+            "creature_id": "423c4e51-8c81-4e46-89a0-3b1954176ea1",
+            "event_id": "9185bfd1-cd74-490d-a1d9-51b0dcb98cc0",
+            "forge_revision": 1,
+            "habitat_count": 1,
+            "habitat_revision": 1,
+            "journal_state": "COMPLETED",
+            "life_revision": 1,
+            "linked_id": "423c4e51-8c81-4e46-89a0-3b1954176ea1",
+            "linked_revision": 2,
+            "operation_id": "802b32e5-ceb1-4025-9575-4a7544b709c1",
+            "outbox_pending": 0,
+            "phase": "after_reconciliation",
+            "placement_count": 1,
+            "typed_revision": 1
+          },
+          {
+            "creature_id": "423c4e51-8c81-4e46-89a0-3b1954176ea1",
+            "event_id": "9185bfd1-cd74-490d-a1d9-51b0dcb98cc0",
+            "forge_revision": 1,
+            "habitat_count": 1,
+            "habitat_revision": 1,
+            "journal_state": "COMPLETED",
+            "life_revision": 1,
+            "linked_id": "423c4e51-8c81-4e46-89a0-3b1954176ea1",
+            "linked_revision": 2,
+            "operation_id": "802b32e5-ceb1-4025-9575-4a7544b709c1",
+            "outbox_pending": 0,
+            "phase": "after_reconciliation",
+            "placement_count": 1,
+            "typed_revision": 1
+          }
+        ],
+        "reconciliation": "twice in fresh Godot processes",
+        "recovered": true,
+        "manual_repair_required": false
       }
     },
     {
