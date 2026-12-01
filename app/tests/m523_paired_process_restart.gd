@@ -99,6 +99,13 @@ func _run_phase(phase: String) -> void:
 	if manifest.has("error"):
 		return
 	var draft_id := str(manifest.draft_id)
+	var expected_draft_revision := int(manifest.draft_revision)
+	var expected_history_count := int(manifest.draft_history_count)
+	var expected_blueprint_id := str(manifest.blueprint_id)
+	if phase == "verify-after-second-restart":
+		expected_draft_revision = int(manifest.approved_draft_revision)
+		expected_history_count = int(manifest.approved_draft_history_count)
+		expected_blueprint_id = str(manifest.creature_id)
 	var loaded: Dictionary = app.imagination_draft_store.load_latest(draft_id)
 	check(loaded.get("error", "").is_empty(), "same private draft ID recovers after a full Godot process restart")
 	if not loaded.get("error", "").is_empty():
@@ -106,8 +113,8 @@ func _run_phase(phase: String) -> void:
 	var snapshot: Dictionary = loaded.snapshot
 	var recovered_blueprint: Dictionary = snapshot.blueprint
 	var history: Dictionary = app.imagination_draft_store.load_history(draft_id)
-	check(int(snapshot.revision) == int(manifest.draft_revision) and history.get("history", []).size() == int(manifest.draft_history_count), "draft revision and history survive process restart without duplication")
-	check(str(recovered_blueprint.id) == str(manifest.blueprint_id) and int(recovered_blueprint.body.anatomy.heads) == int(manifest.expected_heads) and int(recovered_blueprint.body.anatomy.fins) == int(manifest.expected_fins) and int(recovered_blueprint.body.anatomy.limbs) == int(manifest.expected_limbs), "blueprint identity and anatomy recover exactly")
+	check(int(snapshot.revision) == expected_draft_revision and history.get("history", []).size() == expected_history_count, "draft revision and history survive process restart without duplication")
+	check(str(recovered_blueprint.id) == expected_blueprint_id and int(recovered_blueprint.body.anatomy.heads) == int(manifest.expected_heads) and int(recovered_blueprint.body.anatomy.fins) == int(manifest.expected_fins) and int(recovered_blueprint.body.anatomy.limbs) == int(manifest.expected_limbs), "blueprint identity and anatomy recover exactly")
 	check(str(recovered_blueprint.personality.temperament) == str(manifest.expected_temperament) and str(recovered_blueprint.body.pattern) == str(manifest.expected_pattern), "personality and markings recover exactly")
 	studio._refresh_saved_lists()
 	var draft_option := -1
