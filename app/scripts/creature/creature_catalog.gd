@@ -71,7 +71,8 @@ static func load_creature(creature_id: String) -> Dictionary:
 	if not validation.is_empty() or str(bp.id) != creature_id:
 		return {"error": "Saved creature blueprint failed validation: " + validation}
 	var life: Dictionary = parsed.life_profile
-	validation = LifeStore.validate_profile(life)
+	var life_store = LifeStore.new()
+	validation = life_store.validate(life)
 	if not validation.is_empty() or str(life.creature_id) != creature_id:
 		return {"error": "Saved creature life profile failed validation: " + validation}
 	return {
@@ -115,7 +116,8 @@ static func save_creature(
 	problem = TypedBlueprint.validate(blueprint)
 	if not problem.is_empty():
 		return {"error": problem}
-	problem = LifeStore.validate_profile(life_profile)
+	var life_store = LifeStore.new()
+	problem = life_store.validate(life_profile)
 	if not problem.is_empty():
 		return {"error": problem}
 	if (
@@ -167,7 +169,8 @@ static func create_life_profile(blueprint: Dictionary) -> Dictionary:
 	var validation := TypedBlueprint.validate(blueprint)
 	if not validation.is_empty():
 		return {"error": validation}
-	var profile := LifeStore.fresh_profile(str(blueprint.id), str(blueprint.name))
+	var life_store = LifeStore.new()
+	var profile: Dictionary = life_store.fresh_profile(str(blueprint.id), str(blueprint.name))
 	profile.identity.description = str(blueprint.description)
 	profile.identity.attributes = {
 		"species": str(blueprint.species),
