@@ -96,7 +96,7 @@ func run_all() -> void:
 	var restore_blueprint: Dictionary = history_rows[0].get("blueprint", custom) if not history_rows.is_empty() else custom
 	var restored: Dictionary = draft_store.save_draft(draft_id, restore_blueprint, prompt, int(recovered.get("revision", 0)))
 	var restored_latest: Dictionary = draft_store.load_latest(draft_id)
-	check(restored.get("error", "").is_empty() and restored_latest.get("error", "").is_empty() and restored_latest.get("snapshot", {}).get("blueprint", {}).get("personality", {}).get("temperament", "") == custom.personality.temperament, "restoring an earlier revision creates a new reversible snapshot")
+	check(restored.get("error", "").is_empty() and restored_latest.get("error", "").is_empty() and restored_latest.get("snapshot", {}).get("blueprint", {}).get("personality", {}).get("temperament", "") == custom.personality.temperament, "restoring an earlier revision creates a new reversible snapshot (save=%s, load=%s)" % [str(restored.get("error", "")), str(restored_latest.get("error", ""))])
 
 	var renderer := Renderer3D.new()
 	root.add_child(renderer.create_canvas())
@@ -141,8 +141,15 @@ func run_all() -> void:
 	studio.count_controls.limbs.value = float(original_limb_count + 1)
 	check(int(studio.blueprint.body.anatomy.limbs) == original_limb_count + 1 and studio.renderer.mesh_nodes.size() > 0, "structured anatomy edit updates canonical draft and live 3D preview")
 	var updated_forge_projection: Dictionary = studio.forge_preview.get("blueprint")
-	var forge_anatomy: Dictionary = JSON.parse_string(str(updated_forge_projection.properties.get("anatomy", "{}")))
+	var updated_forge_properties: Dictionary = updated_forge_projection.get("properties", {})
+	var forge_anatomy: Dictionary = JSON.parse_string(str(updated_forge_properties.get("anatomy", "{}")))
 	check(int(forge_anatomy.get("limbs", -1)) == original_limb_count + 1, "manual anatomy edit synchronizes into the existing Forge blueprint projection")
+	var projected_appendages_json := ""
+	var projected_appendage_chunks := int(updated_forge_properties.get("anatomy_appendage_chunks", "0"))
+	for chunk_index in range(projected_appendage_chunks):
+		projected_appendages_json += str(updated_forge_properties.get("anatomy_appendages_%02d" % chunk_index, ""))
+	var projected_appendages: Variant = JSON.parse_string(projected_appendages_json)
+	check(projected_appendages == studio.blueprint.body.anatomy.appendages, "Forge projection retains every structured custom attachment without truncation")
 	studio._undo()
 	check(int(studio.blueprint.body.anatomy.limbs) == original_limb_count, "studio undo restores the prior anatomy blueprint")
 	studio._redo()

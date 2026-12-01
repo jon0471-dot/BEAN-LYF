@@ -112,7 +112,14 @@ static func to_forge_blueprint(blueprint: Dictionary, project: Dictionary) -> Di
 		_sync_forge_component_count(result, str(definition[0]), int(definition[1]), body_id, str(blueprint.body.primary_color))
 		if _component_count(result, str(definition[0])) != int(definition[1]):
 			return {"error": "The corrected anatomy exceeds the existing 2D Forge component limit."}
-	result.properties["anatomy"] = JSON.stringify(anatomy)
+	var forge_anatomy: Dictionary = anatomy.duplicate(true)
+	forge_anatomy.erase("appendages")
+	result.properties["anatomy"] = JSON.stringify(forge_anatomy)
+	var appendage_payload := JSON.stringify(anatomy.get("appendages", []))
+	var appendage_chunks := maxi(1, ceili(float(appendage_payload.length()) / 240.0))
+	result.properties["anatomy_appendage_chunks"] = str(appendage_chunks)
+	for chunk_index in range(appendage_chunks):
+		result.properties["anatomy_appendages_%02d" % chunk_index] = appendage_payload.substr(chunk_index * 240, 240)
 	result.properties["appearance_version"] = str(int(blueprint.appearance_version))
 	result.properties["body_plan"] = str(blueprint.body.plan)
 	result.properties["size"] = str(blueprint.body.size)
