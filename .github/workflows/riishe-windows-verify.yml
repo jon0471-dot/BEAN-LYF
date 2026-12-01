@@ -354,6 +354,39 @@ jobs:
               exit 1
             fi
           done
+          python -m pip install --disable-pip-version-check pillow
+          python - "$evidence/creature-visuals" <<'PY'
+          import base64
+          from io import BytesIO
+          from pathlib import Path
+          import sys
+          from PIL import Image
+
+          directory = Path(sys.argv[1])
+          previews = (
+              "imagination-studio-initial.png",
+              "imagination-studio-edit-camera.png",
+              "imagination-studio-wireframe.png",
+              "imagination-studio-undo.png",
+              "imagination-studio-redo.png",
+              "approved-creature-life-habitat.png",
+          )
+          for name in previews:
+              image = Image.open(directory / name).convert("RGB")
+              encoded = None
+              for size, quality in [((640, 400), 40), ((512, 320), 35), ((384, 240), 30)]:
+                  thumb = image.copy()
+                  thumb.thumbnail(size)
+                  output = BytesIO()
+                  thumb.save(output, format="JPEG", quality=quality, optimize=True)
+                  encoded = output.getvalue()
+                  if len(encoded) <= 28000:
+                      break
+              if encoded is None or len(encoded) > 28000:
+                  raise SystemExit(f"rendered preview could not be bounded for annotation: {name}")
+              payload = base64.b64encode(encoded).decode("ascii")
+              print(f"::notice title=M5.2.3 genuine rendered screenshot {name}::JPEG_BASE64:{payload}")
+          PY
           restart_evidence="$evidence/paired-restart"
           mkdir -p "$restart_evidence"
           restart_log="$restart_evidence/paired-process-run.log"
