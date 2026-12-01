@@ -36,10 +36,13 @@ func claim(draft_id: String, revision: int) -> String:
 		return "Approval claim could not be created (%d)." % status
 	var owner_file := FileAccess.open(path.path_join("owner.json"), FileAccess.READ)
 	if owner_file == null:
-		return "Approval claim has no owner metadata; preserve for manual repair."
-	var metadata: Variant = JSON.parse_string(owner_file.get_as_text())
-	if typeof(metadata) != TYPE_DICTIONARY or int(metadata.get("pid", 0)) <= 0:
-		return "Approval claim has invalid owner metadata; preserve for manual repair."
+		return "Approval claim owner metadata is not ready; retry."
+	var owner_parser := JSON.new()
+	if owner_parser.parse(owner_file.get_as_text()) != OK or typeof(owner_parser.data) != TYPE_DICTIONARY:
+		return "Approval claim owner metadata is not ready; retry."
+	var metadata: Dictionary = owner_parser.data
+	if int(metadata.get("pid", 0)) <= 0:
+		return "Approval claim owner metadata is not ready; retry."
 	var pid := int(metadata.pid)
 	if pid == OS.get_process_id():
 		return ""
@@ -190,6 +193,13 @@ func list_pending() -> Array[Dictionary]:
 			result.append({"error": "Interrupted approval claim reclaimer; preserve for manual repair.", "key": name, "state": "REPAIR_REQUIRED"})
 		elif name.ends_with(".claim") and not FileAccess.file_exists(_path(name.trim_suffix(".claim"))):
 			result.append({"error": "Approval claim exists without committed intent; preserve for manual repair.", "key": name, "state": "REPAIR_REQUIRED"})
+		elif name.ends_with(".claim"):
+			var claim_key := name.trim_suffix(".claim")
+			var parts := claim_key.split("_")
+			if parts.size() == 2 and Blueprint.valid_id(parts[0]) and parts[1].is_valid_int():
+				var completed := load_intent(parts[0], int(parts[1]))
+				if completed.get("error", "").is_empty() and completed.get("state", "") == "COMPLETED":
+					result.append({"error": "Completed intent retains an interrupted claim release; preserve for manual review.", "key": name, "state": "REPAIR_REQUIRED"})
 	for name in dir.get_files():
 		if not name.ends_with(".json"):
 			continue

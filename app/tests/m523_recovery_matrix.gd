@@ -106,6 +106,7 @@ func run_matrix() -> void:
 		var forge: Dictionary = repo.load_creature(id)
 		var life: Dictionary = repo.get_life_profile(id)
 		var linked: Dictionary = drafts.load_latest(DRAFT_ID)
+		var history: Dictionary = drafts.load_history(DRAFT_ID)
 		var target: Dictionary = repo.environments.load_latest(str(plan.target_environment.id))
 		var old: Dictionary = repo.environments.load_latest(str(plan.old_environment.id)) if not plan.old_environment.is_empty() else {}
 		var outbox: Dictionary = app.creature_brain_client._read_outbox(app.creature_brain_client._outbox_path(id), id)
@@ -121,9 +122,10 @@ func run_matrix() -> void:
 			"old_revision": int(old.get("revision", -1)) if not old.is_empty() else 0,
 			"catalog_members": catalog.get("creatures", []).filter(func(c: Dictionary) -> bool: return str(c.id) == id).size(),
 			"linked_revision": int(linked.get("revision", -1)), "linked_id": str(linked.get("snapshot", {}).get("approved_creature_id", "")),
+			"draft_history_revisions": history.get("history", []).map(func(row: Dictionary) -> int: return int(row.revision)),
 			"outbox_pending": outbox.get("events", []).size(), "forge_count": repo.list_creatures().size()}
 		print("M523 MATRIX ROW: " + JSON.stringify(row))
-		if canonical.get("error", "") != "" or forge.get("error", "") != "" or life.get("error", "") != "" or target.get("error", "") != "" or linked.get("error", "") != "" or outbox.has("error") or catalog.get("error", "") != "" or row.journal_state != "COMPLETED" or row.forge_count != 1 or row.forge_revision != revisions or row.typed_revision != revisions or row.life_revision != revisions or row.target_revision != (2 if checkpoint == "old_habitat_detached" else 1) or row.target_members != 1 or row.old_members != 0 or row.catalog_members != 1 or row.linked_revision != 2 or row.linked_id != id or row.outbox_pending != 0 or row.blueprint_sha256 != str(intent.blueprint_json).sha256_text() or not JSON.stringify(canonical.blueprint) == JSON.stringify(intent.blueprint):
+		if canonical.get("error", "") != "" or forge.get("error", "") != "" or life.get("error", "") != "" or target.get("error", "") != "" or linked.get("error", "") != "" or outbox.has("error") or catalog.get("error", "") != "" or row.journal_state != "COMPLETED" or row.forge_count != 1 or row.forge_revision != revisions or row.typed_revision != revisions or row.life_revision != revisions or row.target_revision != (2 if checkpoint == "old_habitat_detached" else 1) or row.target_members != 1 or row.old_members != 0 or row.catalog_members != 1 or row.linked_revision != 2 or row.linked_id != id or row.draft_history_revisions != [1, 2] or row.outbox_pending != 0 or row.blueprint_sha256 != str(intent.blueprint_json).sha256_text() or not JSON.stringify(canonical.blueprint) == JSON.stringify(intent.blueprint):
 			_fail("reconciled stores do not match intent or revisions", 6); return
 		if checkpoint == "old_habitat_detached" and row.old_revision != 2: _fail("old placement not detached safely", 6); return
 		var studio = app.pages["imagination"]
