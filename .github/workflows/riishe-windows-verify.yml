@@ -366,30 +366,33 @@ jobs:
           directory = Path(sys.argv[1])
           previews = (
               "imagination-studio-initial.png",
-              "imagination-studio-edit-camera.png",
-              "imagination-studio-wireframe.png",
-              "imagination-studio-undo.png",
-              "imagination-studio-redo.png",
               "imagination-studio-anatomy-preview.png",
               "imagination-studio-material-preview.png",
+              "imagination-studio-wireframe.png",
               "approved-creature-life-habitat.png",
               "approved-creature-life-preview.png",
           )
           for name in previews:
-              image = Image.open(directory / name).convert("RGB")
+              source = directory / name
+              image = Image.open(source).convert("RGB")
               encoded = None
-              for size, quality in [((640, 400), 40), ((512, 320), 35), ((384, 240), 30)]:
+              # GitHub check annotations truncate messages at 4096 characters.
+              # The old 28 KB payload displayed only the top ~170 pixels as
+              # valid JPEG followed by gray decoder fill. Keep each derivative
+              # complete and retain the original full-resolution PNG artifact.
+              for size, quality in [((320, 200), 25), ((256, 160), 20), ((192, 120), 15)]:
                   thumb = image.copy()
                   thumb.thumbnail(size)
                   output = BytesIO()
                   thumb.save(output, format="JPEG", quality=quality, optimize=True)
                   encoded = output.getvalue()
-                  if len(encoded) <= 28000:
+                  if len(base64.b64encode(encoded)) <= 3500:
                       break
-              if encoded is None or len(encoded) > 28000:
-                  raise SystemExit(f"rendered preview could not be bounded for annotation: {name}")
               payload = base64.b64encode(encoded).decode("ascii")
-              print(f"::notice title=M5.2.3 genuine rendered screenshot {name}::JPEG_BASE64:{payload}")
+              if len(payload) > 3500:
+                  raise SystemExit(f"complete rendered preview exceeds annotation bound: {name}")
+              print(f"ORIGINAL CAPTURE: {name} · {image.width}x{image.height} · {source.stat().st_size} bytes")
+              print(f"::notice title=M5.2.3 complete rendered preview {name}::JPEG_BASE64:{payload}")
           PY
           restart_evidence="$evidence/paired-restart"
           mkdir -p "$restart_evidence"
@@ -419,12 +422,22 @@ jobs:
           directory = Path(sys.argv[1])
           for name in ("approved-creature-life-habitat-after-restart.png",
                        "approved-creature-life-preview-after-restart.png"):
-              image = Image.open(directory / name).convert("RGB")
-              image.thumbnail((640, 400))
-              output = BytesIO()
-              image.save(output, format="JPEG", quality=40, optimize=True)
-              payload = base64.b64encode(output.getvalue()).decode("ascii")
-              print(f"::notice title=M5.2.3 genuine rendered screenshot {name}::JPEG_BASE64:{payload}")
+              source = directory / name
+              image = Image.open(source).convert("RGB")
+              encoded = None
+              for size, quality in [((320, 200), 25), ((256, 160), 20), ((192, 120), 15)]:
+                  thumb = image.copy()
+                  thumb.thumbnail(size)
+                  output = BytesIO()
+                  thumb.save(output, format="JPEG", quality=quality, optimize=True)
+                  encoded = output.getvalue()
+                  if len(base64.b64encode(encoded)) <= 3500:
+                      break
+              payload = base64.b64encode(encoded).decode("ascii")
+              if len(payload) > 3500:
+                  raise SystemExit(f"complete restart preview exceeds annotation bound: {name}")
+              print(f"ORIGINAL CAPTURE: {name} · {image.width}x{image.height} · {source.stat().st_size} bytes")
+              print(f"::notice title=M5.2.3 complete rendered preview {name}::JPEG_BASE64:{payload}")
           PY
 
       - name: Integration mode — real Godot client and authenticated RPC with injected runtime fake
