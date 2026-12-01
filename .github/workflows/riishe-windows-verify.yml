@@ -347,7 +347,8 @@ jobs:
           fi
           for capture in imagination-studio-initial.png imagination-studio-edit-camera.png \
             imagination-studio-wireframe.png imagination-studio-undo.png imagination-studio-redo.png \
-            approved-creature-life-habitat.png; do
+            imagination-studio-anatomy-preview.png imagination-studio-material-preview.png \
+            approved-creature-life-habitat.png approved-creature-life-preview.png; do
             if [ ! -s "$evidence/creature-visuals/$capture" ]; then
               echo "::error title=Missing rendered evidence::$capture was not captured"
               find "$evidence/creature-visuals" -maxdepth 1 -type f -printf '%f (%s bytes)\n' || true
@@ -369,7 +370,10 @@ jobs:
               "imagination-studio-wireframe.png",
               "imagination-studio-undo.png",
               "imagination-studio-redo.png",
+              "imagination-studio-anatomy-preview.png",
+              "imagination-studio-material-preview.png",
               "approved-creature-life-habitat.png",
+              "approved-creature-life-preview.png",
           )
           for name in previews:
               image = Image.open(directory / name).convert("RGB")
@@ -403,6 +407,25 @@ jobs:
             exit "$result"
           fi
           test -s "$restart_evidence/paired-process-trace.json"
+          test -s "$restart_evidence/approved-creature-life-habitat-after-restart.png"
+          test -s "$restart_evidence/approved-creature-life-preview-after-restart.png"
+          python - "$restart_evidence" <<'PY'
+          import base64
+          from io import BytesIO
+          from pathlib import Path
+          import sys
+          from PIL import Image
+
+          directory = Path(sys.argv[1])
+          for name in ("approved-creature-life-habitat-after-restart.png",
+                       "approved-creature-life-preview-after-restart.png"):
+              image = Image.open(directory / name).convert("RGB")
+              image.thumbnail((640, 400))
+              output = BytesIO()
+              image.save(output, format="JPEG", quality=40, optimize=True)
+              payload = base64.b64encode(output.getvalue()).decode("ascii")
+              print(f"::notice title=M5.2.3 genuine rendered screenshot {name}::JPEG_BASE64:{payload}")
+          PY
 
       - name: Integration mode — real Godot client and authenticated RPC with injected runtime fake
         shell: bash

@@ -1,6 +1,7 @@
 extends SceneTree
 ## Disposable, multi-process M5.2.3 draft + approval recovery acceptance.
 const MainApp = preload("res://scripts/main.gd")
+const MainScene = preload("res://scenes/main.tscn")
 const Blueprint = preload("res://scripts/forge/blueprint.gd")
 const CreatureCatalog = preload("res://scripts/creature/creature_catalog.gd")
 
@@ -39,7 +40,9 @@ func _write_manifest(value: Dictionary) -> bool:
 	return result == OK
 
 func _start_app() -> void:
-	app = MainApp.new()
+	# Instantiate the same full-rect root scene used by the shipped application;
+	# constructing MainApp.new() directly left its Control at 0x0 in GUI evidence.
+	app = MainScene.instantiate() as MainApp
 	root.add_child(app)
 	await process_frame
 	await process_frame
@@ -52,6 +55,93 @@ func _client_status() -> Dictionary:
 		return {"error": str(connected.get("error", "local Python service connection failed"))}
 	var response: Dictionary = await app.creature_brain_client.rpc_client._rpc("riishe.status", {})
 	return {"connected": app.creature_brain_client.rpc_client.is_connected_local(), "response": response}
+
+func _verify_restart_life_visual(creature_id: String, habitat_id: String, approved_appearance: Dictionary) -> void:
+	app._navigate("life")
+	for _frame in range(3):
+		await process_frame
+	var scroll := app.pages["life"].get_parent().get_parent() as ScrollContainer
+	scroll.ensure_control_visible(app.life_renderer.container)
+	for _frame in range(5):
+		await process_frame
+		await RenderingServer.frame_post_draw
+	var renderer = app.life_renderer
+	var typed: Dictionary = CreatureCatalog.load_creature(creature_id)
+	var profile: Dictionary = app.repo.get_life_profile(creature_id)
+	var habitat: Dictionary = app.repo.environments.load_latest(habitat_id)
+	var selected_id := str(app.life_select.get_item_metadata(app.life_select.selected)) if app.life_select.selected >= 0 else ""
+	var generated := renderer.scene_root.get_node_or_null("OrbitPivot/GeneratedCreature") as Node3D
+	var placement_count := habitat.get("environment", {}).get("placements", []).filter(func(row: Dictionary) -> bool: return str(row.creature_id) == creature_id).size() if habitat.get("error", "").is_empty() else 0
+	var surfaces := 0
+	var meshes_active := not renderer.mesh_nodes.is_empty()
+	var meshes_visible := not renderer.mesh_nodes.is_empty()
+	var layers_visible := not renderer.mesh_nodes.is_empty()
+	var fits_camera := not renderer.mesh_nodes.is_empty()
+	for mesh_node in renderer.mesh_nodes:
+		meshes_active = meshes_active and is_instance_valid(mesh_node) and mesh_node.is_inside_tree() and mesh_node.mesh != null and mesh_node.mesh.get_surface_count() > 0
+		if not is_instance_valid(mesh_node) or mesh_node.mesh == null:
+			meshes_visible = false
+			layers_visible = false
+			fits_camera = false
+			continue
+		meshes_visible = meshes_visible and mesh_node.is_visible_in_tree()
+		layers_visible = layers_visible and (mesh_node.layers & renderer.camera.cull_mask) != 0
+		surfaces += mesh_node.mesh.get_surface_count()
+		var aabb: AABB = mesh_node.get_aabb()
+		for corner_index in range(8):
+			var local_point := aabb.position + Vector3(
+				aabb.size.x if (corner_index & 1) != 0 else 0.0,
+				aabb.size.y if (corner_index & 2) != 0 else 0.0,
+				aabb.size.z if (corner_index & 4) != 0 else 0.0
+			)
+			var world_point: Vector3 = mesh_node.global_transform * local_point
+			var projected: Vector2 = renderer.camera.unproject_position(world_point)
+			if renderer.camera.is_position_behind(world_point) or not Rect2(Vector2.ZERO, Vector2(renderer.viewport.size)).has_point(projected):
+				fits_camera = false
+	var body_node: MeshInstance3D
+	for mesh_node in renderer.mesh_nodes:
+		if str(mesh_node.get_meta("component_name", "")) == "Body":
+			body_node = mesh_node
+	var texture_image: Image = renderer.viewport.get_texture().get_image()
+	var body_pixel_lit := false
+	var body_center := Vector2.ZERO
+	if is_instance_valid(body_node) and not texture_image.is_empty():
+		body_center = renderer.camera.unproject_position(body_node.global_position)
+		var sample := texture_image.get_pixel(clampi(roundi(body_center.x), 0, texture_image.get_width() - 1), clampi(roundi(body_center.y), 0, texture_image.get_height() - 1))
+		body_pixel_lit = maxf(sample.r, maxf(sample.g, sample.b)) > 0.14
+	var trace := {
+		"creature_id": creature_id, "selected_id": selected_id,
+		"typed_id": str(typed.get("blueprint", {}).get("id", "")),
+		"profile_id": str(profile.get("profile", {}).get("creature_id", "")),
+		"appearance_version": int(app.life_blueprint.get("appearance_version", -1)),
+		"plan": str(app.life_blueprint.get("body", {}).get("plan", "")),
+		"material": str(app.life_blueprint.get("body", {}).get("material", "")),
+		"parts": renderer.mesh_nodes.size(), "surfaces": surfaces,
+		"meshes_active": meshes_active, "meshes_visible": meshes_visible,
+		"layers_visible": layers_visible, "fits_camera": fits_camera,
+		"camera_current": renderer.camera.current,
+		"camera_position": renderer.camera.global_position,
+		"container_visible": renderer.container.is_visible_in_tree(),
+		"container_size": renderer.container.size,
+		"viewport_size": renderer.viewport.size,
+		"body_center": body_center, "body_pixel_lit": body_pixel_lit,
+		"placement_count": placement_count, "renderer_habitat_id": renderer._habitat_id,
+	}
+	print("M5.2.3 RESTART LIFE RENDER TRACE: " + JSON.stringify(trace))
+	check(selected_id == creature_id and str(typed.get("blueprint", {}).get("id", "")) == creature_id and str(profile.get("profile", {}).get("creature_id", "")) == creature_id and str(app.life_blueprint.get("id", "")) == creature_id, "restarted Life Core selects and loads the same typed creature, profile and identity")
+	check(app.life_blueprint.get("body", {}) == approved_appearance.get("body", {}) and app.life_blueprint.get("personality", {}) == approved_appearance.get("personality", {}) and app.life_blueprint.get("behavior", {}) == approved_appearance.get("behavior", {}), "active Life Core renderer receives the exact approved appearance after process restart")
+	check(placement_count == 1 and renderer._habitat_id == habitat_id, "restarted 3D habitat matches the permanent placement ID exactly once")
+	check(generated != null and str(generated.get_meta("creature_id", "")) == creature_id and meshes_active and meshes_visible and layers_visible and surfaces >= renderer.mesh_nodes.size(), "restarted scene attaches real visible mesh surfaces on camera-visible layers")
+	check(renderer.camera.current and fits_camera and renderer.container.is_visible_in_tree() and renderer.container.size.x > 0 and renderer.container.size.y > 0 and renderer.viewport.size.x > 0 and renderer.viewport.size.y > 0, "restarted viewport is visible and the habitat camera fits every mesh bound")
+	check(body_pixel_lit, "restarted SubViewport framebuffer has lit pixels at the saved creature body")
+	var evidence_dir := OS.get_environment("M523_RESTART_EVIDENCE_DIR")
+	var window_image: Image = root.get_texture().get_image()
+	var preview_image: Image = renderer.viewport.get_texture().get_image()
+	var window_path := evidence_dir.path_join("approved-creature-life-habitat-after-restart.png")
+	var preview_path := evidence_dir.path_join("approved-creature-life-preview-after-restart.png")
+	check(window_image.get_width() == root.get_viewport().size.x and window_image.get_height() == root.get_viewport().size.y, "restart screenshot captures the complete application viewport without cropping")
+	check(window_image.save_png(window_path) == OK and preview_image.save_png(preview_path) == OK, "full-window and native SubViewport restart screenshots are saved")
+
 
 func _run_phase(phase: String) -> void:
 	if phase not in ["prepare", "recover-and-approve", "verify-after-second-restart"]:
@@ -157,6 +247,11 @@ func _run_phase(phase: String) -> void:
 		manifest["habitat_id"] = habitat_id
 		manifest["approved_blueprint_revision"] = int(typed.revision)
 		manifest["approved_life_revision"] = int(life.revision)
+		manifest["approved_appearance"] = {
+			"body": typed.blueprint.body.duplicate(true),
+			"personality": typed.blueprint.personality.duplicate(true),
+			"behavior": typed.blueprint.behavior.duplicate(true),
+		}
 		manifest["approved_draft_revision"] = int(studio.draft_revision)
 		var approved_history: Dictionary = app.imagination_draft_store.load_history(draft_id)
 		manifest["approved_draft_history_count"] = approved_history.get("history", []).size()
@@ -173,6 +268,8 @@ func _run_phase(phase: String) -> void:
 	var habitat_after_restart: Dictionary = app.repo.environments.load_latest(habitat_id)
 	var linked_draft: Dictionary = app.imagination_draft_store.find_by_creature_id(creature_id)
 	check(canonical.get("error", "").is_empty() and canonical.blueprint.id == creature_id and int(canonical.revision) == int(manifest.approved_blueprint_revision), "approved canonical blueprint and revision persist across second restart")
+	var approved_appearance: Dictionary = manifest.get("approved_appearance", {})
+	check(canonical.get("error", "").is_empty() and canonical.blueprint.body == approved_appearance.get("body", {}) and canonical.blueprint.personality == approved_appearance.get("personality", {}) and canonical.blueprint.behavior == approved_appearance.get("behavior", {}), "approved anatomy, materials, markings, personality and behavior survive exact archive reload")
 	check(life_profile.get("error", "").is_empty() and life_profile.profile.creature_id == creature_id and str(life_profile.profile.identity.attributes.get("temperament", "")) == str(manifest.expected_temperament), "approved Life Core profile and personality persist across second restart")
 	var placements: Array = habitat_after_restart.get("environment", {}).get("placements", []).filter(func(row: Dictionary) -> bool: return str(row.creature_id) == creature_id) if habitat_after_restart.get("error", "").is_empty() else []
 	check(placements.size() == 1, "exactly one habitat placement survives the second restart")
@@ -187,6 +284,7 @@ func _run_phase(phase: String) -> void:
 	check(revisions.size() == int(manifest.approved_draft_history_count) and revisions.size() == unique_revisions.size(), "approved draft history has no missing or duplicate revisions")
 	var remote: Dictionary = await app.creature_brain_client.brain_get(creature_id)
 	check(remote.get("status") == "success" and remote.get("identity", {}).get("creature_id") == creature_id and int(remote.get("last_sequence", -1)) == 1, "restarted Python service restores the same synchronized creature brain and sequence")
+	await _verify_restart_life_visual(creature_id, habitat_id, approved_appearance)
 	manifest["final_verified"] = true
 	manifest["final_identity"] = creature_id
 	check(_write_manifest(manifest), "final restart verification recorded")
