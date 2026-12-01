@@ -43,7 +43,7 @@ class CreatureRPCIntegrationTests(unittest.IsolatedAsyncioTestCase):
             creature_id = str(uuid.uuid4())
             identity = {
                 "contract": "bean.creature.identity", "schema_version": 1,
-                "creature_id": creature_id, "profile_schema": 3, "life_revision": 1,
+                "creature_id": creature_id, "profile_schema": 3, "life_revision": 1.0,
                 "name": "Fern", "description": "A gentle blue creature",
             }
             physical = {

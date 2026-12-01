@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import sqlite3
 import threading
 import time
@@ -57,6 +58,13 @@ def _json_bytes(value: Any) -> bytes:
         return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
     except (TypeError, ValueError) as exc:
         raise CreaturePlatformError("value must be finite JSON data") from exc
+
+
+def _normalize_life_revision(identity: dict[str, Any]) -> None:
+    """Normalize a whole-valued JSON float revision for Godot interoperability."""
+    revision = identity.get("life_revision")
+    if type(revision) is float and math.isfinite(revision) and revision.is_integer():
+        identity["life_revision"] = int(revision)
 
 
 class CreaturePlatform:
@@ -236,6 +244,9 @@ class CreaturePlatform:
             expected = {"contract", "schema_version", "creature_id", "profile_schema", "life_revision", "name", "description"}
             if set(identity) != expected or identity.get("contract") != IDENTITY_CONTRACT or identity.get("schema_version") != IDENTITY_SCHEMA or identity.get("creature_id") != creature_id:
                 raise CreaturePlatformError("shared creature identity contract mismatch")
+            # Normalize only finite integral JSON revisions; fractions,
+            # booleans, and negative values remain invalid.
+            _normalize_life_revision(identity)
             if identity.get("profile_schema") != LIFE_PROFILE_SCHEMA or type(identity.get("life_revision")) is not int or identity["life_revision"] < 0:
                 raise CreaturePlatformError("Life Core profile version or revision is stale/unsupported")
             if not all(isinstance(identity.get(key), str) for key in ("name", "description")):
@@ -433,6 +444,7 @@ class CreaturePlatform:
             raise CreaturePlatformError("shared creature identity contract is malformed")
         if identity.get("creature_id") != creature_id or identity.get("schema_version") != IDENTITY_SCHEMA:
             raise CreaturePlatformError("shared creature identity mismatch")
+        _normalize_life_revision(identity)
         if identity.get("profile_schema") != LIFE_PROFILE_SCHEMA or type(identity.get("life_revision")) is not int:
             raise CreaturePlatformError("Life Core profile version is unsupported")
         if identity["life_revision"] < stored_revision:
