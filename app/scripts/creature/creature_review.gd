@@ -112,7 +112,7 @@ static func to_forge_blueprint(blueprint: Dictionary, project: Dictionary) -> Di
 		if _component_count(result, str(definition[0])) != int(definition[1]):
 			return {"error": "The corrected anatomy exceeds the existing 2D Forge component limit."}
 	result.properties["anatomy"] = JSON.stringify(anatomy)
-	result.properties["appearance_version"] = int(blueprint.appearance_version)
+	result.properties["appearance_version"] = str(int(blueprint.appearance_version))
 	result.properties["body_plan"] = str(blueprint.body.plan)
 	result.properties["surface_material"] = str(blueprint.body.material)
 	result.properties["markings"] = ", ".join(PackedStringArray(blueprint.body.markings))

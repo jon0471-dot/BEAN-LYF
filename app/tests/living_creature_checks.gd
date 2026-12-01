@@ -164,6 +164,7 @@ func run_all() -> void:
 			if component.kind == "leg": projected_legs += 1
 		check(projected_legs == int(corrected.body.anatomy.limbs), "2D Forge anatomy projection follows reviewed limb count")
 		check(forge_projection.blueprint.properties.get("body_plan") == "aquatic", "2D projection carries canonical body-plan metadata")
+		check(forge_projection.blueprint.properties.get("appearance_version") == str(corrected.appearance_version), "Forge metadata remains within the legacy string-only property contract")
 
 	var replacement: Dictionary = blueprint.duplicate(true)
 	replacement.id = Blueprint.uuid()
