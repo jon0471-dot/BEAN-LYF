@@ -440,6 +440,88 @@ jobs:
               print(f"::notice title=M5.2.3 complete rendered preview {name}::JPEG_BASE64:{payload}")
           PY
 
+      - name: Publish lossless PNG evidence and integrity manifest
+        shell: bash
+        if: always()
+        run: |
+          set -euo pipefail
+          visuals="$RUNNER_TEMP/riishe-godot-evidence/creature-visuals"
+          restart="$RUNNER_TEMP/riishe-godot-evidence/paired-restart"
+          output="$RUNNER_TEMP/riishe-godot-original-pngs"
+          mkdir -p "$output"
+          python - "$visuals" "$restart" "$output" <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+          import shutil
+          import struct
+          import sys
+
+          visuals, restart, output = map(Path, sys.argv[1:])
+          names = (
+              (visuals, 'imagination-studio-initial.png'),
+              (visuals, 'imagination-studio-anatomy-preview.png'),
+              (visuals, 'imagination-studio-material-preview.png'),
+              (visuals, 'imagination-studio-wireframe.png'),
+              (visuals, 'approved-creature-life-habitat.png'),
+              (visuals, 'approved-creature-life-preview.png'),
+              (restart, 'approved-creature-life-habitat-after-restart.png'),
+              (restart, 'approved-creature-life-preview-after-restart.png'),
+          )
+          manifest = []
+          for folder, name in names:
+              source = folder / name
+              if not source.is_file():
+                  raise SystemExit(f'missing original screenshot: {source}')
+              data = source.read_bytes()
+              if data[:8] != b'\x89PNG\r\n\x1a\n' or data[12:16] != b'IHDR' or data[-12:] != b'\x00\x00\x00\x00IEND\xaeB`\x82':
+                  raise SystemExit(f'invalid original PNG: {source}')
+              width, height = struct.unpack('>II', data[16:24])
+              if width < 500 or height < 350:
+                  raise SystemExit(f'unexpected original image dimensions {name}: {width}x{height}')
+              shutil.copyfile(source, output / name)
+              manifest.append(dict(filename=name, width=width, height=height,
+                                   bytes=len(data), sha256=hashlib.sha256(data).hexdigest()))
+          (output / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+          for entry in manifest:
+              print('ORIGINAL PNG ' + json.dumps(entry, sort_keys=True))
+          PY
+
+      - name: Upload dedicated original-resolution graphical PNGs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m523-original-pngs-${{ github.run_id }}
+          path: ${{ runner.temp }}/riishe-godot-original-pngs/**
+          if-no-files-found: warn
+
+      - name: Expose byte-exact original PNGs through bounded check annotations
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - "$RUNNER_TEMP/riishe-godot-original-pngs" <<'PY'
+          # Fallback for environments where the Actions artifact blob endpoint
+          # is unreachable. These are reversible byte chunks, not rescaled art.
+          import base64
+          import hashlib
+          import json
+          from pathlib import Path
+          import sys
+
+          folder = Path(sys.argv[1])
+          manifest = json.loads((folder / 'manifest.json').read_text())
+          for entry in manifest:
+              data = (folder / entry['filename']).read_bytes()
+              if hashlib.sha256(data).hexdigest() != entry['sha256']:
+                  raise SystemExit('original PNG changed: ' + entry['filename'])
+              encoded = base64.b64encode(data).decode('ascii')
+              pieces = [encoded[i:i + 2700] for i in range(0, len(encoded), 2700)]
+              for index, piece in enumerate(pieces):
+                  print(f"::notice title=M523PNG {entry['filename']} {index + 1}/{len(pieces)}::"
+                        f"SHA256:{entry['sha256']}:BASE64:{piece}")
+          PY
+
       - name: Integration mode — real Godot client and authenticated RPC with injected runtime fake
         shell: bash
         run: |
