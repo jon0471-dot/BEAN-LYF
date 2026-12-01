@@ -329,25 +329,46 @@ jobs:
           sudo apt-get install --yes --no-install-recommends xvfb xauth mesa-utils
           evidence="$RUNNER_TEMP/riishe-godot-evidence"
           mkdir -p "$evidence/creature-visuals" "$RUNNER_TEMP/bean-godot-graphical-data"
+          log="$evidence/godot-graphical-acceptance.log"
+          set +e
           xvfb-run --auto-servernum --server-args='-screen 0 1600x1200x24 +extension GLX +render -noreset' \
             env LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
             sh -c 'glxinfo -B > "$1/mesa-renderer.txt" && \
               XDG_DATA_HOME="$2" XDG_CONFIG_HOME="$2" XDG_CACHE_HOME="$2" HOME="$2" \
               BEAN_VISUAL_EVIDENCE_DIR="$1/creature-visuals" "$3" --path app \
               --rendering-method gl_compatibility --script res://tests/imagination_studio_checks.gd' \
-            sh "$evidence" "$RUNNER_TEMP/bean-godot-graphical-data" "$GODOT_BIN" 2>&1 | tee "$evidence/godot-graphical-acceptance.log"
-          test -s "$evidence/creature-visuals/imagination-studio-initial.png"
-          test -s "$evidence/creature-visuals/imagination-studio-edit-camera.png"
-          test -s "$evidence/creature-visuals/imagination-studio-wireframe.png"
-          test -s "$evidence/creature-visuals/imagination-studio-undo.png"
-          test -s "$evidence/creature-visuals/imagination-studio-redo.png"
-          test -s "$evidence/creature-visuals/approved-creature-life-habitat.png"
+            sh "$evidence" "$RUNNER_TEMP/bean-godot-graphical-data" "$GODOT_BIN" 2>&1 | tee "$log"
+          result=${PIPESTATUS[0]}
+          set -e
+          if [ "$result" -ne 0 ]; then
+            detail=$(tail -n 100 "$log" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/ | /g' | cut -c1-10000)
+            echo "::error title=Godot graphical acceptance failed::$detail"
+            exit "$result"
+          fi
+          for capture in imagination-studio-initial.png imagination-studio-edit-camera.png \
+            imagination-studio-wireframe.png imagination-studio-undo.png imagination-studio-redo.png \
+            approved-creature-life-habitat.png; do
+            if [ ! -s "$evidence/creature-visuals/$capture" ]; then
+              echo "::error title=Missing rendered evidence::$capture was not captured"
+              find "$evidence/creature-visuals" -maxdepth 1 -type f -printf '%f (%s bytes)\n' || true
+              exit 1
+            fi
+          done
           restart_evidence="$evidence/paired-restart"
           mkdir -p "$restart_evidence"
+          restart_log="$restart_evidence/paired-process-run.log"
+          set +e
           xvfb-run --auto-servernum --server-args='-screen 0 1600x1200x24 +extension GLX +render -noreset' \
             env LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe GODOT_BIN="$GODOT_BIN" \
               M523_RESTART_EVIDENCE_DIR="$restart_evidence" \
-              python tests/m523_paired_process_restart.py
+              python tests/m523_paired_process_restart.py 2>&1 | tee "$restart_log"
+          result=${PIPESTATUS[0]}
+          set -e
+          if [ "$result" -ne 0 ]; then
+            detail=$(tail -n 120 "$restart_log" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/ | /g' | cut -c1-10000)
+            echo "::error title=Paired process restart failed::$detail"
+            exit "$result"
+          fi
           test -s "$restart_evidence/paired-process-trace.json"
 
       - name: Integration mode — real Godot client and authenticated RPC with injected runtime fake
