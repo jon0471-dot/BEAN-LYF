@@ -99,6 +99,34 @@ func _normalize_profile_integer_fields(value: Dictionary) -> void:
 		for entry in memory.entries:
 			if typeof(entry) == TYPE_DICTIONARY:
 				_normalize_integer_field(entry, "tick")
+				_normalize_integer_field(entry, "created_unix")
+	var development: Variant = value.get("development")
+	if typeof(development) == TYPE_DICTIONARY:
+		for key in ["experience", "last_fed_unix", "last_interaction_unix"]:
+			_normalize_integer_field(development, key)
+	var knowledge: Variant = value.get("knowledge")
+	if typeof(knowledge) == TYPE_ARRAY:
+		for item in knowledge:
+			if typeof(item) == TYPE_DICTIONARY:
+				_normalize_integer_field(item, "introduced_unix")
+	var skills: Variant = value.get("skills")
+	if typeof(skills) == TYPE_ARRAY:
+		for skill in skills:
+			if typeof(skill) != TYPE_DICTIONARY:
+				continue
+			for key in ["successes", "errors", "last_practiced_unix"]:
+				_normalize_integer_field(skill, key)
+			for entry in skill.get("practice_history", []):
+				if typeof(entry) == TYPE_DICTIONARY:
+					_normalize_integer_field(entry, "at_unix")
+			for entry in skill.get("feedback", []):
+				if typeof(entry) == TYPE_DICTIONARY:
+					_normalize_integer_field(entry, "at_unix")
+	var tasks: Variant = value.get("agent_tasks")
+	if typeof(tasks) == TYPE_ARRAY:
+		for task in tasks:
+			if typeof(task) == TYPE_DICTIONARY:
+				_normalize_integer_field(task, "created_unix")
 	var simulation: Variant = value.get("simulation")
 	if typeof(simulation) != TYPE_DICTIONARY:
 		return
