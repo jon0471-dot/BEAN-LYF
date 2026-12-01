@@ -7,6 +7,7 @@ idempotent, per-creature ordered event stream.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import math
@@ -60,11 +61,12 @@ def _json_bytes(value: Any) -> bytes:
         raise CreaturePlatformError("value must be finite JSON data") from exc
 
 
-def _normalize_life_revision(identity: dict[str, Any]) -> None:
-    """Normalize a whole-valued JSON float revision for Godot interoperability."""
-    revision = identity.get("life_revision")
-    if type(revision) is float and math.isfinite(revision) and revision.is_integer():
-        identity["life_revision"] = int(revision)
+def _normalize_integer_fields(value: dict[str, Any], keys: tuple[str, ...]) -> None:
+    """Normalize whole-valued JSON float integers for Godot interoperability."""
+    for key in keys:
+        number = value.get(key)
+        if type(number) is float and math.isfinite(number) and number.is_integer():
+            value[key] = int(number)
 
 
 class CreaturePlatform:
@@ -160,7 +162,17 @@ class CreaturePlatform:
 
     def apply_event(self, event: dict[str, Any]) -> dict[str, Any]:
         required = {"schema_version", "event_id", "sequence", "creature_id", "kind", "payload"}
-        if not isinstance(event, dict) or set(event) != required or event.get("schema_version") != EVENT_SCHEMA:
+        if not isinstance(event, dict):
+            raise CreaturePlatformError("unsupported or malformed creature event contract")
+        event = copy.deepcopy(event)
+        if set(event) != required:
+            raise CreaturePlatformError("unsupported or malformed creature event contract")
+        _normalize_integer_fields(event, ("schema_version", "sequence"))
+        if event.get("kind") == "life.snapshot" and isinstance(event.get("payload"), dict):
+            identity = event["payload"].get("identity")
+            if isinstance(identity, dict):
+                _normalize_integer_fields(identity, ("schema_version", "profile_schema", "life_revision"))
+        if event.get("schema_version") != EVENT_SCHEMA:
             raise CreaturePlatformError("unsupported or malformed creature event contract")
         event_id = _uuid(event["event_id"], "event_id")
         creature_id = _uuid(event["creature_id"], "creature_id")
@@ -246,7 +258,7 @@ class CreaturePlatform:
                 raise CreaturePlatformError("shared creature identity contract mismatch")
             # Normalize only finite integral JSON revisions; fractions,
             # booleans, and negative values remain invalid.
-            _normalize_life_revision(identity)
+            _normalize_integer_fields(identity, ("schema_version", "profile_schema", "life_revision"))
             if identity.get("profile_schema") != LIFE_PROFILE_SCHEMA or type(identity.get("life_revision")) is not int or identity["life_revision"] < 0:
                 raise CreaturePlatformError("Life Core profile version or revision is stale/unsupported")
             if not all(isinstance(identity.get(key), str) for key in ("name", "description")):
@@ -444,7 +456,7 @@ class CreaturePlatform:
             raise CreaturePlatformError("shared creature identity contract is malformed")
         if identity.get("creature_id") != creature_id or identity.get("schema_version") != IDENTITY_SCHEMA:
             raise CreaturePlatformError("shared creature identity mismatch")
-        _normalize_life_revision(identity)
+        _normalize_integer_fields(identity, ("schema_version", "profile_schema", "life_revision"))
         if identity.get("profile_schema") != LIFE_PROFILE_SCHEMA or type(identity.get("life_revision")) is not int:
             raise CreaturePlatformError("Life Core profile version is unsupported")
         if identity["life_revision"] < stored_revision:

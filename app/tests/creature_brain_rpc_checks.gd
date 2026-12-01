@@ -60,7 +60,7 @@ func _run() -> void:
 	check(sent.get("status") == "success", "Godot flushes sequenced cognitive event to the authenticated production service")
 	var duplicate: Dictionary = await client.rpc_client._rpc("creature.sync.apply", {"contract_version": 1, "event": original_event})
 	check(duplicate.get("status") == "success" and duplicate.get("duplicate", false),
-		"Godot replays the exact acknowledged event ID without duplicate application")
+		"Godot replays the exact acknowledged event ID without duplicate application: " + JSON.stringify(duplicate))
 	var decision: Dictionary = await client.decide(creature_id, client.identity_for(profile, 1), client.physical_for(profile), "moonflowers")
 	check(decision.get("status") == "success" and decision.get("action") == "seek_resources" and decision.get("recalled", []).size() == 1,
 		"Godot sends actual Life Core context and receives a deterministic, creature-scoped decision/recollection")

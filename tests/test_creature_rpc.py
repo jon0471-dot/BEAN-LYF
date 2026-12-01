@@ -62,8 +62,8 @@ class CreatureRPCIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await asyncio.to_thread(unauthorized_call), 401)
 
             def event(sequence: int, kind: str, payload: dict, event_id: str | None = None) -> dict:
-                return {"schema_version": 1, "event_id": event_id or str(uuid.uuid4()),
-                        "sequence": sequence, "creature_id": creature_id,
+                return {"schema_version": 1.0, "event_id": event_id or str(uuid.uuid4()),
+                        "sequence": float(sequence), "creature_id": creature_id,
                         "kind": kind, "payload": payload}
 
             life_event = event(1, "life.snapshot", {"identity": identity, "physical": physical})
