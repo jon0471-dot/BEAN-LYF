@@ -21,6 +21,14 @@ const COLOR_MAP := {
 	"yellow": "#efcc61",
 	"orange": "#ef995d",
 	"pink": "#ed8bc1",
+	"brown": "#8b5d42",
+	"black": "#18202a",
+	"gold": "#d4ad55",
+	"silver": "#b9c7d4",
+	"coral": "#ef8069",
+	"lime": "#8fc85a",
+	"indigo": "#5365b7",
+	"lavender": "#b39ae6",
 }
 const NUMBER_MAP := {
 	"one": 1,
@@ -32,7 +40,9 @@ const NUMBER_MAP := {
 	"seven": 7,
 	"eight": 8,
 	"nine": 9,
-	"ten": 10
+	"ten": 10,
+	"eleven": 11,
+	"twelve": 12
 }
 
 
@@ -53,7 +63,7 @@ static func _number_before(prompt: String, noun: String, fallback: int) -> int:
 		regex
 		. compile(
 			(
-				"(?i)\\b(one|two|three|four|five|six|seven|eight|nine|ten|[0-9]{1,2})\\s+(?:[a-z-]+\\s+){0,2}"
+				"(?i)\\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|[0-9]{1,2})\\s+(?:[a-z-]+\\s+){0,2}"
 				+ noun
 				+ "s?\\b"
 			)
@@ -64,7 +74,7 @@ static func _number_before(prompt: String, noun: String, fallback: int) -> int:
 		return fallback
 	var token: String = found.get_string(1).to_lower()
 	var number: int = int(token) if token.is_valid_int() else int(NUMBER_MAP.get(token, fallback))
-	return clampi(number, 1, 12)
+	return number
 
 
 static func _first_color(prompt_lower: String) -> String:
@@ -305,11 +315,25 @@ static func parse_prompt(prompt: String) -> Dictionary:
 	var horn_count := _number_before(lower, "horn", 0)
 	var ear_count := _number_before(lower, "ear", 0)
 	var spike_count := _number_before(lower, "spike", 0)
+	var tentacle_count := _number_before(lower, "tentacle", 0)
+	var segment_count := _number_before(lower, "segment", 0)
+	if segment_count == 0 and lower.contains("segmented"):
+		segment_count = 5
+	var head_count := _number_before(lower, "head", 0)
+	if head_count > 4:
+		return {"error": "The typed anatomy supports at most four heads; reduce the requested count or describe a different head arrangement."}
+	if tentacle_count > 8:
+		return {"error": "A custom appendage group supports at most eight tentacles; split or reduce this anatomy before drafting."}
 	var eye_count := _number_before(lower, "eye", 2 if lower.contains("eye") else 0)
 	if lower.contains("no eye"):
 		eye_count = 0
+	if eye_count > 16:
+		return {"error": "The typed face supports at most 16 eyes; reduce the count before drafting."}
+	for count_declaration in [["fins", fin_count], ["wings", wing_count], ["limbs", limb_count], ["tails", tail_count], ["horns", horn_count], ["ears", ear_count], ["spikes", spike_count], ["segments", segment_count]]:
+		if int(count_declaration[1]) > 12:
+			return {"error": "The typed anatomy supports at most 12 %s; reduce the requested count before drafting." % str(count_declaration[0])}
 	var traits: Array[String] = []
-	for trait_name in ["friendly", "curious", "cautious", "gentle", "playful", "shy", "bold", "calm"]:
+	for trait_name in ["curious", "playful", "calm", "protective", "independent", "affectionate", "cautious", "adventurous", "social", "shy", "friendly", "gentle", "bold"]:
 		if lower.contains(trait_name):
 			traits.append(trait_name)
 	var requested_animations: Array[String] = []
@@ -331,9 +355,27 @@ static func parse_prompt(prompt: String) -> Dictionary:
 	var effect_requests: Array[String] = []
 	if lower.contains("glow") or lower.contains("bioluminescent") or lower.contains("particle"):
 		effect_requests.append("glowing_particles")
+	var size_name := "tiny" if lower.contains("tiny") or lower.contains("miniature") else "large" if lower.contains("large") or lower.contains("giant") else "medium" if lower.contains("medium") else "small"
+	var body_width := 1.7 if lower.contains("wide") or lower.contains("broad") else 0.72 if lower.contains("slender") or lower.contains("narrow") else 1.25
+	var body_height := 1.9 if lower.contains("tall") else 0.72 if lower.contains("short") or lower.contains("low") else 1.48
+	var body_depth := 1.35 if lower.contains("thick") or lower.contains("bulky") else 0.68 if lower.contains("flat") else 0.84
+	var food_preference := "berry"
+	for food in ["berries", "fruit", "seeds", "moss", "nectar", "fish", "leaves", "insects"]:
+		if lower.contains(food):
+			food_preference = food
+			break
+	var daily_habits: Array[String] = []
+	for habit in ["nocturnal", "basks", "collects shiny objects", "sleeps in a nest", "migrates", "forages", "plays at dawn"]:
+		if lower.contains(habit):
+			daily_habits.append(habit)
+	var special_abilities: Array[String] = []
+	for ability in ["gliding", "camouflage", "echolocation", "bioluminescence", "burrowing", "water breathing", "glowing particles"]:
+		if lower.contains(ability) or (ability == "bioluminescence" and lower.contains("glow")):
+			special_abilities.append(ability)
 	var specification := {
 		"schema": SPEC_SCHEMA,
 		"name": name,
+		"size": size_name,
 		"description": clean.left(MAX_PROMPT_CHARS),
 		"appearance":
 		{
@@ -351,16 +393,13 @@ static func parse_prompt(prompt: String) -> Dictionary:
 			"body_plan": _body_plan(lower),
 			"material": "fur" if lower.contains("fur") or lower.contains("fuzzy") else "scales" if lower.contains("scale") else "feathers" if lower.contains("feather") else "translucent" if lower.contains("translucent") else "skin",
 			"eye_style": "slit" if lower.contains("slit pupil") else "oval" if lower.contains("oval eyes") else "expressive" if lower.contains("expressive") else "round",
+			"eye_layout": "asymmetric" if lower.contains("asymmetr") else "clustered" if lower.contains("cluster") else "vertical" if lower.contains("vertical eyes") else "paired",
 			"eye_color": "#edf3f8",
 			"mouth": "beak" if lower.contains("beak") else "muzzle" if lower.contains("muzzle") else "smile" if lower.contains("mouth") or lower.contains("smile") else "none",
-			"markings": ["stripes"] if lower.contains("stripe") else ["spots"] if lower.contains("spot") or lower.contains("freckle") else [],
+			"pattern": "stripes" if lower.contains("stripe") else "dots" if lower.contains("dots") or lower.contains("polka") else "speckles" if lower.contains("speckle") else "solid",
+			"markings": ["stripes"] if lower.contains("stripe") else ["spots"] if lower.contains("spot") or lower.contains("freckle") else ["glow"] if lower.contains("glow") else [],
 			"accessories": [],
-			"body_shape":
-			(
-				"soft_rounded"
-				if lower.contains("rounded") or lower.contains("round") or lower.contains("soft")
-				else "organic"
-			),
+			"body_shape": "segmented" if lower.contains("segment") else "capsule" if lower.contains("capsule") else "flat" if lower.contains("flat") else "soft_rounded" if lower.contains("rounded") or lower.contains("round") or lower.contains("soft") else "organic",
 		},
 		"anatomy":
 		{
@@ -371,6 +410,9 @@ static func parse_prompt(prompt: String) -> Dictionary:
 			"horns": horn_count,
 			"ears": ear_count,
 			"spikes": spike_count,
+			"segments": segment_count,
+			"heads": head_count,
+			"asymmetry": lower.contains("asymmetr"),
 			"crystal_core": lower.contains("core") or lower.contains("heart"),
 			"eyes": eye_count,
 			"body": true,
@@ -378,9 +420,11 @@ static func parse_prompt(prompt: String) -> Dictionary:
 			"appendages": []
 		},
 		"proportions":
-		{"body_width": 1.25, "body_height": 1.48, "body_depth": 0.84, "symmetry": "bilateral"},
+		{"body_width": body_width, "body_height": body_height, "body_depth": body_depth, "symmetry": "asymmetric" if lower.contains("asymmetr") else "bilateral"},
 		"animation_requirements": requested_animations,
-		"personality": {"traits": traits, "behaviour_requirements": []},
+		"personality": {"traits": traits, "temperament": traits[0] if not traits.is_empty() else "curious", "preferences": {"food": food_preference}, "behaviour_requirements": []},
+		"behavior": {"daily_habits": daily_habits, "special_abilities": special_abilities, "communication": "soft calls" if lower.contains("call") or lower.contains("voice") else ""},
+		"movement": "gliding" if lower.contains("glid") or lower.contains("float") else "swimming" if lower.contains("swim") else "crawling" if lower.contains("crawl") else "flying" if lower.contains("fly") or lower.contains("flight") else "gentle walking",
 		"audio_requirements": audio_requests,
 		"vfx_requirements": effect_requests,
 		"parser":
@@ -398,6 +442,8 @@ static func parse_prompt(prompt: String) -> Dictionary:
 		specification.personality.behaviour_requirements.append("explore")
 	if lower.contains("touch") or lower.contains("react"):
 		specification.personality.behaviour_requirements.append("touch_response")
+	if tentacle_count > 0:
+		specification.anatomy.appendages.append({"kind": "tentacle", "count": tentacle_count, "symmetry": "bilateral"})
 	for anatomy_entry in [
 		["fin", fin_count],
 		["wing", wing_count],

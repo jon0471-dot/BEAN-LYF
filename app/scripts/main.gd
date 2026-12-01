@@ -5,6 +5,10 @@ const SessionLogScript = preload("res://scripts/session_log.gd")
 const Orbit = preload("res://scripts/orbit_art.gd")
 const Forge = preload("res://scripts/forge/forge.gd")
 const CreatureStudio = preload("res://scripts/forge/creature_studio.gd")
+const ImaginationStudio = preload("res://scripts/creature/imagination_studio.gd")
+const ImaginationDraftStore = preload("res://scripts/creature/imagination_draft_store.gd")
+const CreatureSpec = preload("res://scripts/forge/creature_spec.gd")
+const ForgeBlueprint = preload("res://scripts/forge/blueprint.gd")
 const BlueprintStore = preload("res://scripts/forge/blueprint_store.gd")
 const Config = preload("res://scripts/core/config.gd")
 const AppState = preload("res://scripts/core/app_state.gd")
@@ -64,6 +68,7 @@ var collection_status: Label
 var state = AppState.new()
 var services = AppServices.new()
 var repo = Repository.new()
+var imagination_draft_store = ImaginationDraftStore.new()
 var collection_search: LineEdit
 var collection_sort: OptionButton
 var collection_rename: LineEdit
@@ -289,7 +294,7 @@ func _build_interface() -> void:
 	space.custom_minimum_size.y = 35
 	rail_stack.add_child(space)
 	rail_stack.add_child(_label("WORKSPACE", 10, MUTED))
-	for entry in [["home", "01   Overview"], ["collection", "02   Collection"], ["forge", "03   Creature Forge"], ["studio", "04   Creature Studio"], ["environment", "05   Environment"], ["life", "06   Life Core"], ["memory", "07   Memory"], ["assets", "08   Assets"], ["settings", "09   Settings"], ["data", "10   Local data"], ["riishe", "11   RIISHE Chat"]]:
+	for entry in [["home", "01   Overview"], ["collection", "02   Collection"], ["forge", "03   Creature Forge"], ["studio", "04   Creature Studio"], ["environment", "05   Environment"], ["life", "06   Life Core"], ["memory", "07   Memory"], ["assets", "08   Assets"], ["settings", "09   Settings"], ["data", "10   Local data"], ["riishe", "11   RIISHE Chat"], ["imagination", "12   Imagination Studio"]]:
 		var button := _button(entry[1])
 		button.pressed.connect(_navigate.bind(entry[0]))
 		rail_stack.add_child(button)
@@ -328,6 +333,9 @@ func _build_interface() -> void:
 	var creature_studio = CreatureStudio.new()
 	creature_studio.configure(services.creature_projects)
 	pages["studio"] = creature_studio
+	var imagination_studio = ImaginationStudio.new()
+	imagination_studio.configure(imagination_draft_store, repo, Callable(self, "_approve_imagination_creature"))
+	pages["imagination"] = imagination_studio
 	pages["environment"] = _environment_page()
 	pages["life"] = _life_page()
 	pages["memory"] = _memory_page()
@@ -335,7 +343,7 @@ func _build_interface() -> void:
 	pages["settings"] = _settings_page()
 	pages["data"] = _data_page()
 	pages["riishe"] = RiisheChat.new()
-	for key in ["home", "collection", "forge", "studio", "environment", "life", "memory", "assets", "settings", "data", "riishe"]:
+	for key in ["home", "collection", "forge", "studio", "imagination", "environment", "life", "memory", "assets", "settings", "data", "riishe"]:
 		page_host.add_child(pages[key])
 	notify_label = _label("", 12, GREEN)
 	main.add_child(notify_label)
@@ -1263,6 +1271,183 @@ func _life_persist(force: bool) -> void:
 		life_status.text = "Save failed; previous snapshot retained: " + str(result.error)
 		life_simulation_status.text = "Checkpoint pending: " + str(result.error)
 
+func _approve_imagination_creature(raw_blueprint: Dictionary, requested_habitat_id: String, existing_id: String, expected_typed_revision: int) -> Dictionary:
+	var candidate := raw_blueprint.duplicate(true)
+	var editing_existing := not existing_id.is_empty()
+	var old_forge: Dictionary = {}
+	var old_typed: Dictionary = {}
+	var old_life: Dictionary = {}
+	var typed_revision := 0
+	var forge_revision := 0
+	var life_revision_before := 0
+	var profile: Dictionary = {}
+	if editing_existing:
+		candidate.id = existing_id
+		old_forge = repo.load_creature(existing_id)
+		if not str(old_forge.get("error", "")).is_empty():
+			return {"error": "Existing Forge identity could not be loaded: " + str(old_forge.error)}
+		forge_revision = int(old_forge.revision)
+		old_typed = CreatureTypedCatalog.load_creature(existing_id)
+		if old_typed.get("error", "").is_empty():
+			typed_revision = int(old_typed.revision)
+			if typed_revision != expected_typed_revision:
+				return {"error": "Canonical creature revision changed; reload it before approval."}
+		else:
+			old_typed = {"error": "No canonical archive", "blueprint": TypedCreatureBlueprint.from_legacy_blueprint(old_forge.blueprint), "revision": 0}
+			if expected_typed_revision != 0:
+				return {"error": "Canonical appearance archive is unreadable; refusing to overwrite it."}
+		var loaded_life: Dictionary = repo.get_life_profile(existing_id)
+		if not str(loaded_life.get("error", "")).is_empty():
+			return {"error": "Existing Life Core profile could not be loaded: " + str(loaded_life.error)}
+		old_life = loaded_life.duplicate(true)
+		life_revision_before = int(loaded_life.revision)
+		profile = loaded_life.profile.duplicate(true)
+	else:
+		candidate.id = ForgeBlueprint.uuid()
+		if not repo.load_creature(str(candidate.id)).get("error", "").is_empty():
+			candidate.id = ForgeBlueprint.uuid()
+		var created_profile: Dictionary = CreatureCatalog.create_life_profile(candidate)
+		if not str(created_profile.get("error", "")).is_empty():
+			return {"error": "Life Core initialization failed: " + str(created_profile.error)}
+		profile = created_profile.life_profile
+	candidate.creation.method = str(candidate.creation.get("method", "manual_structured"))
+	candidate.creation.model_used = bool(candidate.creation.get("model_used", false))
+	candidate.creation.owner_approved = true
+	candidate.creation.approved_at_unix = int(Time.get_unix_time_from_system())
+	if not editing_existing:
+		candidate.creation.created_at_unix = candidate.creation.approved_at_unix
+	candidate.creation.approval_source = "owner_imagination_studio"
+	var typed_problem: String = TypedCreatureBlueprint.validate(candidate)
+	if not typed_problem.is_empty():
+		return {"error": "Blueprint validation failed: " + typed_problem}
+	var morphology: Dictionary = preload("res://scripts/creature/creature_morphology.gd").build(candidate)
+	if not str(morphology.get("error", "")).is_empty():
+		return {"error": "Anatomy is not representable: " + str(morphology.error)}
+	var base_project: Dictionary
+	if editing_existing:
+		base_project = {"legacy_blueprint": old_forge.blueprint}
+	else:
+		var prompt := str(candidate.description).strip_edges()
+		if prompt.is_empty():
+			prompt = "A small original life form named " + str(candidate.name)
+		var parsed_project: Dictionary = CreatureSpec.parse_prompt(prompt)
+		if not str(parsed_project.get("error", "")).is_empty():
+			return {"error": "2D Forge compatibility projection could not parse the preserved description: " + str(parsed_project.error)}
+		base_project = parsed_project.project
+	var projection: Dictionary = CreatureReview.to_forge_blueprint(candidate, base_project)
+	if not str(projection.get("error", "")).is_empty():
+		return {"error": "Forge projection rejected the reviewed blueprint: " + str(projection.error)}
+	var profile_attributes: Dictionary = profile.identity.get("attributes", {}).duplicate(true)
+	profile.identity.name = str(candidate.name)
+	profile.identity.description = str(candidate.description)
+	profile_attributes["species"] = str(candidate.species)
+	profile_attributes["traits"] = ", ".join(PackedStringArray(candidate.personality.traits)).left(256)
+	profile_attributes["temperament"] = str(candidate.personality.temperament)
+	profile_attributes["movement_style"] = str(candidate.body.movement).left(256)
+	profile_attributes["communication_style"] = str(candidate.behavior.communication).left(256)
+	profile_attributes["daily_habits"] = ", ".join(PackedStringArray(candidate.behavior.daily_habits)).left(256)
+	profile_attributes["special_abilities"] = ", ".join(PackedStringArray(candidate.behavior.special_abilities)).left(256)
+	profile_attributes["preference_food"] = str(candidate.personality.preferences.get("food", "berry")).left(256)
+	profile_attributes["habitat"] = str(candidate.body.habitat).left(256)
+	profile_attributes["needs_profile"] = JSON.stringify(candidate.needs_profile).left(256)
+	if profile_attributes.size() > 32:
+		return {"error": "Life Core identity already uses its 32-attribute limit; remove unused attributes before approving this revision."}
+	profile.identity.attributes = profile_attributes
+	var trait_set: Array = candidate.personality.traits
+	profile.instincts.curiosity = 0.8 if trait_set.has("curious") or trait_set.has("adventurous") else float(profile.instincts.curiosity)
+	profile.instincts.sociability = 0.78 if trait_set.has("social") or trait_set.has("affectionate") or trait_set.has("playful") else 0.32 if trait_set.has("shy") or trait_set.has("independent") else float(profile.instincts.sociability)
+	var habitat_id := requested_habitat_id
+	if habitat_id.is_empty() and editing_existing:
+		habitat_id = str(profile.simulation.get("environment_id", ""))
+	var environment: Dictionary = {}
+	var environment_revision := 0
+	if habitat_id.is_empty():
+		environment = EnvironmentData.fresh(str(candidate.name) + " Habitat")
+		habitat_id = str(environment.id)
+	else:
+		var loaded_environment: Dictionary = repo.environments.load_latest(habitat_id)
+		if not str(loaded_environment.get("error", "")).is_empty():
+			return {"error": "Selected habitat could not be loaded: " + str(loaded_environment.error)}
+		environment = loaded_environment.environment
+		environment_revision = int(loaded_environment.revision)
+	var old_environment_id := str(profile.simulation.get("environment_id", ""))
+	var environment_before := environment.duplicate(true)
+	var moving_existing := editing_existing and not old_environment_id.is_empty() and old_environment_id != habitat_id
+	var previous_environment: Dictionary = {}
+	var previous_environment_before: Dictionary = {}
+	var previous_environment_revision := 0
+	if moving_existing:
+		var loaded_previous_environment: Dictionary = repo.environments.load_latest(old_environment_id)
+		if not str(loaded_previous_environment.get("error", "")).is_empty():
+			return {"error": "Current habitat could not be loaded; refusing to detach the creature: " + str(loaded_previous_environment.error)}
+		previous_environment = loaded_previous_environment.environment
+		previous_environment_before = previous_environment.duplicate(true)
+		previous_environment_revision = int(loaded_previous_environment.revision)
+		for previous_index in range(previous_environment.placements.size() - 1, -1, -1):
+			if str(previous_environment.placements[previous_index].get("creature_id", "")) == str(candidate.id):
+				previous_environment.placements.remove_at(previous_index)
+	var old_position: Dictionary = profile.simulation.get("position", {"x": float(environment.width) * 0.5, "y": float(environment.height) * 0.5})
+	var x := float(old_position.get("x", float(environment.width) * 0.5))
+	var y := float(old_position.get("y", float(environment.height) * 0.5))
+	if not editing_existing or old_environment_id != habitat_id:
+		x = float(environment.width) * 0.5
+		y = float(environment.height) * 0.5
+	for index in range(environment.placements.size() - 1, -1, -1):
+		if str(environment.placements[index].get("creature_id", "")) == str(candidate.id):
+			environment.placements.remove_at(index)
+	environment.placements.append(EnvironmentData.placement(str(candidate.id), x, y))
+	profile.simulation.environment_id = habitat_id
+	profile.simulation.position = {"x": x, "y": y}
+	var saved_forge: Dictionary = repo.save_creature(projection.blueprint, forge_revision if editing_existing else 0)
+	if not str(saved_forge.get("error", "")).is_empty():
+		return {"error": "Forge record was not saved: " + str(saved_forge.error)}
+	var saved_typed: Dictionary = CreatureTypedCatalog.save_creature(candidate, profile, typed_revision if editing_existing else 0)
+	if not str(saved_typed.get("error", "")).is_empty():
+		if editing_existing:
+			repo.save_creature(old_forge.blueprint, int(saved_forge.revision))
+		else:
+			repo.trash_creature(str(candidate.id))
+		return {"error": "Canonical blueprint was not saved: " + str(saved_typed.error) + ". Forge rollback was attempted."}
+	var saved_environment: Dictionary = repo.environments.save(environment, environment_revision)
+	if not str(saved_environment.get("error", "")).is_empty():
+		if editing_existing:
+			CreatureTypedCatalog.save_creature(old_typed.blueprint, old_life.profile, int(saved_typed.revision))
+			repo.save_creature(old_forge.blueprint, int(saved_forge.revision))
+		else:
+			CreatureCatalog.delete_creature(str(candidate.id), true)
+			repo.trash_creature(str(candidate.id))
+		return {"error": "Habitat placement failed: " + str(saved_environment.error) + ". Best-effort profile/Forge rollback was attempted."}
+	var saved_previous_environment: Dictionary = {}
+	if moving_existing:
+		saved_previous_environment = repo.environments.save(previous_environment, previous_environment_revision)
+		if not str(saved_previous_environment.get("error", "")).is_empty():
+			var target_restore_after_detach := repo.environments.save(environment_before, int(saved_environment.revision))
+			if editing_existing:
+				CreatureCatalog.save_creature(old_typed.blueprint, old_life.profile, int(saved_typed.revision))
+				repo.save_creature(old_forge.blueprint, int(saved_forge.revision))
+			return {"error": "Old habitat detach failed: " + str(saved_previous_environment.error) + ". Target rollback: " + str(target_restore_after_detach.get("error", "restored")) + ". Creature rollback was attempted."}
+	var saved_life: Dictionary = repo.save_life_profile(profile, life_revision_before)
+	if not str(saved_life.get("error", "")).is_empty():
+		var target_restore_after_life_failure := repo.environments.save(environment_before, int(saved_environment.revision))
+		var old_habitat_restore := {"error": "not required"}
+		if moving_existing:
+			old_habitat_restore = repo.environments.save(previous_environment_before, int(saved_previous_environment.revision))
+		if editing_existing:
+			CreatureCatalog.save_creature(old_typed.blueprint, old_life.profile, int(saved_typed.revision))
+			repo.save_creature(old_forge.blueprint, int(saved_forge.revision))
+		else:
+			CreatureCatalog.delete_creature(str(candidate.id), true)
+			repo.trash_creature(str(candidate.id))
+		return {"error": "Life Core state failed to persist: " + str(saved_life.error) + ". Habitat rollback: " + str(target_restore_after_life_failure.get("error", "restored")) + "; previous habitat rollback: " + str(old_habitat_restore.get("error", "restored")) + ". Canonical/Forge rollback was attempted."}
+	if creature_brain_client != null:
+		var queued: Dictionary = creature_brain_client.queue_snapshot(profile, int(saved_life.revision))
+		if queued.get("status") == "queued":
+			call_deferred("_flush_creature_outbox", str(candidate.id))
+	if not str(candidate.id).is_empty():
+		_refresh_collection()
+	return {"error": "", "creature_id": str(candidate.id), "blueprint_revision": int(saved_typed.revision), "life_revision": int(saved_life.revision), "habitat_id": habitat_id, "habitat_revision": int(saved_environment.revision), "mesh_count": morphology.parts.size()}
+
+
 func _life_make_creature_draft() -> void:
 	var result: Dictionary = CreatureReview.draft_from_prompt(creature_prompt_input.text)
 	if not result.error.is_empty(): creature_draft_status.text = result.error; return
@@ -1938,11 +2123,13 @@ func _navigate(id: String) -> void:
 		_refresh_environments()
 	elif id == "life":
 		_refresh_life()
+	elif id == "imagination":
+		pages["imagination"].refresh_lists()
 	elif id == "memory":
 		_refresh_memory()
 	elif id == "assets":
 		_refresh_assets()
-	var titles := {"home": ["YOUR WORKSPACE  /  01", "Overview"], "collection": ["YOUR WORKSPACE  /  02", "Collection"], "forge": ["YOUR WORKSPACE  /  03", "Creature Forge"], "studio": ["YOUR WORKSPACE  /  04", "Creature Studio"], "environment": ["YOUR WORKSPACE  /  05", "Environment Studio"], "life": ["YOUR WORKSPACE  /  06", "Life Core"], "memory": ["YOUR WORKSPACE  /  07", "Memory & Learning"], "assets": ["YOUR WORKSPACE  /  08", "Asset Library"], "settings": ["YOUR WORKSPACE  /  09", "Settings"], "data": ["YOUR WORKSPACE  /  10", "Local data"], "riishe": ["LOCAL INTELLIGENCE  /  11", "RIISHE Chat"]}
+	var titles := {"home": ["YOUR WORKSPACE  /  01", "Overview"], "collection": ["YOUR WORKSPACE  /  02", "Collection"], "forge": ["YOUR WORKSPACE  /  03", "Creature Forge"], "studio": ["YOUR WORKSPACE  /  04", "Creature Studio"], "environment": ["YOUR WORKSPACE  /  05", "Environment Studio"], "life": ["YOUR WORKSPACE  /  06", "Life Core"], "memory": ["YOUR WORKSPACE  /  07", "Memory & Learning"], "assets": ["YOUR WORKSPACE  /  08", "Asset Library"], "settings": ["YOUR WORKSPACE  /  09", "Settings"], "data": ["YOUR WORKSPACE  /  10", "Local data"], "riishe": ["LOCAL INTELLIGENCE  /  11", "RIISHE Chat"], "imagination": ["YOUR WORKSPACE  /  12", "Imagination Studio"]}
 	page_index.text = titles[id][0]
 	page_title.text = titles[id][1]
 

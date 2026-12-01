@@ -38,3 +38,7 @@ Earlier failing Godot runs revealed and drove targeted fixes: static typing erro
 - Cross-store typed archive and 2D Forge saves cannot be atomically committed together. The explicit rollback/error path is retained and must not be represented as distributed atomicity.
 
 M5.2.2 must remain **in progress** until the engine and actual UI/persistence acceptance above is evidenced.
+
+## Status update — 2026-11-29
+
+The prior official headless Godot run above remains the M5.2.2 engine evidence; it did not provide interactive visual sign-off. M5.2.3 adds a new Godot-rendered 3D/Forge preview test and optional CI image capture, but that change has not yet run in Godot and has produced no inspected visual artifact. M5.2.2 visual acceptance therefore remains outstanding. See [M5.2.3 Imagination Studio](M5_2_3_IMAGINATION_STUDIO.md) for current status and limitations.

@@ -4,7 +4,7 @@ extends RefCounted
 const Blueprint = preload("res://scripts/forge/blueprint.gd")
 const SCHEMA := 2
 const LEGACY_SCHEMA := 1
-const APPEARANCE_SCHEMA := 1
+const APPEARANCE_SCHEMA := 2
 const MAX_TRAITS := 32
 
 
@@ -33,8 +33,9 @@ static func fresh(name: String = "Untitled creature", creature_id: String = "") 
 			"eye_style": "round",
 			"eye_color": "#edf3f8",
 			"mouth": "smile",
+			"eye_layout": "paired",
 			"face": "expressive",
-			"anatomy": {"fins": 0, "wings": 0, "limbs": 0, "tails": 0, "horns": 0, "ears": 0, "spikes": 0, "separate_head": false},
+			"anatomy": {"fins": 0, "wings": 0, "limbs": 0, "tails": 0, "horns": 0, "ears": 0, "spikes": 0, "segments": 0, "heads": 0, "separate_head": false, "asymmetry": false, "appendages": []},
 			"movement": "gentle",
 			"voice": "quiet",
 			"habitat": "safe starter habitat"
@@ -52,6 +53,7 @@ static func fresh(name: String = "Untitled creature", creature_id: String = "") 
 		"capabilities": ["explore", "rest", "respond_to_owner"],
 		"growth": {"stage": "newborn", "experience_to_grow": 20, "growth_style": "gradual"},
 		"visual": {"renderer": "procedural_2d", "components": []},
+		"behavior": {"daily_habits": [], "communication": "", "special_abilities": []},
 		"creation": {"method": "manual_structured", "model_used": false},
 	}
 
@@ -74,7 +76,7 @@ static func migrate(value: Dictionary) -> Dictionary:
 		body["eye_color"] = "#edf3f8"
 		body["mouth"] = "smile" if int(body.get("eyes", 2)) > 0 else "none"
 	else:
-		result["appearance_schema"] = int(result.get("appearance_schema", APPEARANCE_SCHEMA))
+		result["appearance_schema"] = APPEARANCE_SCHEMA if int(result.get("appearance_schema", 1)) <= APPEARANCE_SCHEMA else int(result.get("appearance_schema"))
 		result["appearance_version"] = int(result.get("appearance_version", 0))
 	var migrated_body: Dictionary = result.body
 	migrated_body["plan"] = str(migrated_body.get("plan", _infer_body_plan(str(migrated_body.get("structure", "")))))
@@ -83,14 +85,79 @@ static func migrate(value: Dictionary) -> Dictionary:
 	migrated_body["eye_style"] = str(migrated_body.get("eye_style", "round"))
 	migrated_body["eye_color"] = str(migrated_body.get("eye_color", "#edf3f8"))
 	migrated_body["mouth"] = str(migrated_body.get("mouth", "smile" if int(migrated_body.get("eyes", 2)) > 0 else "none"))
-	var default_anatomy := {"fins": 4 if migrated_body.plan == "aquatic" else 0, "wings": 2 if migrated_body.plan == "avian" else 0, "limbs": 4 if migrated_body.plan == "quadrupedal" else 2 if migrated_body.plan in ["bipedal", "avian"] else 0, "tails": 1 if migrated_body.plan in ["quadrupedal", "aquatic"] else 0, "horns": 0, "ears": 0, "spikes": 0, "separate_head": false}
+	migrated_body["eye_layout"] = str(migrated_body.get("eye_layout", "paired"))
+	var default_anatomy := {"fins": 4 if migrated_body.plan == "aquatic" else 0, "wings": 2 if migrated_body.plan == "avian" else 0, "limbs": 4 if migrated_body.plan == "quadrupedal" else 2 if migrated_body.plan in ["bipedal", "avian"] else 0, "tails": 1 if migrated_body.plan in ["quadrupedal", "aquatic"] else 0, "horns": 0, "ears": 0, "spikes": 0, "segments": 0, "heads": 0, "separate_head": false, "asymmetry": false, "appendages": []}
 	if typeof(migrated_body.get("anatomy")) != TYPE_DICTIONARY:
 		migrated_body["anatomy"] = default_anatomy
 	else:
 		for anatomy_key in default_anatomy:
 			if not migrated_body.anatomy.has(anatomy_key):
 				migrated_body.anatomy[anatomy_key] = default_anatomy[anatomy_key]
+		_absorb_legacy_anatomy_counts(migrated_body.anatomy)
+		migrated_body.anatomy["appendages"] = _migrate_appendages(migrated_body.anatomy.get("appendages", []), str(migrated_body.get("primary_color", "#39e6d0")))
+	if not migrated_body.has("eye_layout"):
+		migrated_body.eye_layout = "paired"
+	if typeof(result.get("behavior")) != TYPE_DICTIONARY:
+		if not result.has("behavior"):
+			result.behavior = {"daily_habits": [], "communication": "", "special_abilities": []}
+	else:
+		result.behavior["daily_habits"] = result.behavior.get("daily_habits", [])
+		result.behavior["communication"] = str(result.behavior.get("communication", ""))
+		result.behavior["special_abilities"] = result.behavior.get("special_abilities", [])
 	return result
+
+
+static func _absorb_legacy_anatomy_counts(anatomy: Dictionary) -> void:
+	var counter_for_kind := {"fin": "fins", "wing": "wings", "limb": "limbs", "tail": "tails", "horn": "horns", "ear": "ears", "spike": "spikes"}
+	var legacy_parts: Variant = anatomy.get("appendages", [])
+	if typeof(legacy_parts) != TYPE_ARRAY:
+		return
+	for entry in legacy_parts:
+		if typeof(entry) != TYPE_DICTIONARY or entry.has_all(["anchor", "offset", "scale", "color", "asymmetric"]):
+			continue
+		var kind := str(entry.get("kind", ""))
+		if not counter_for_kind.has(kind) or typeof(entry.get("count")) != TYPE_INT or int(entry.count) < 0:
+			continue
+		var counter := str(counter_for_kind[kind])
+		if typeof(anatomy.get(counter)) != TYPE_INT or int(anatomy[counter]) < 0:
+			continue
+		anatomy[counter] = maxi(int(anatomy[counter]), int(entry.count))
+
+
+static func _migrate_appendages(legacy_parts: Variant, body_color: String) -> Variant:
+	if typeof(legacy_parts) != TYPE_ARRAY:
+		return legacy_parts
+	var migrated: Array = []
+	for entry in legacy_parts:
+		if typeof(entry) != TYPE_DICTIONARY:
+			migrated.append(entry)
+			continue
+		if entry.has_all(["kind", "count", "anchor", "offset", "scale", "color", "asymmetric"]):
+			migrated.append(entry.duplicate(true))
+			continue
+		var kind := str(entry.get("kind", ""))
+		if kind in ["fin", "wing", "limb", "tail", "horn", "ear", "spike"]:
+			# Valid historic count hints are absorbed into their typed counters;
+			# malformed hints remain visible to validation instead of disappearing.
+			if typeof(entry.get("count")) == TYPE_INT and int(entry.count) >= 0:
+				continue
+			migrated.append(entry.duplicate(true))
+			continue
+		if kind in ["tentacle", "segment", "head"]:
+			migrated.append({
+				"kind": kind,
+				"count": entry.get("count", 1),
+				"anchor": "bottom" if kind == "tentacle" else "back" if kind == "segment" else "top",
+				"offset": [0.0, -0.25, 0.0] if kind == "tentacle" else [0.0, 0.0, -0.2],
+				"scale": [0.16, 0.62, 0.16] if kind == "tentacle" else [0.25, 0.25, 0.25],
+				"color": body_color,
+				"asymmetric": false,
+			})
+		else:
+			# Preserve unknown legacy payloads so validation blocks approval and
+			# the owner can see the correction is needed; never silently drop it.
+			migrated.append(entry.duplicate(true))
+	return migrated
 
 
 static func _infer_body_plan(description: String) -> String:
@@ -166,6 +233,21 @@ static func from_project(project: Dictionary) -> Dictionary:
 		safe_proportions[target_key] = source_proportions[key]
 	result.appearance_schema = APPEARANCE_SCHEMA
 	result.appearance_version = 0
+	var typed_appendages: Array = []
+	for entry in anatomy.get("appendages", []):
+		if typeof(entry) != TYPE_DICTIONARY or str(entry.get("kind", "")) not in ["tentacle", "segment", "head"]:
+			continue
+		var kind := str(entry.kind)
+		var attach_color := str(appearance.get("primary_color_hex", "#39e6d0"))
+		typed_appendages.append({
+			"kind": kind,
+			"count": entry.get("count", 1),
+			"anchor": "bottom" if kind == "tentacle" else "back" if kind == "segment" else "top",
+			"offset": [0.0, -0.25, 0.0] if kind == "tentacle" else [0.0, 0.0, -0.2],
+			"scale": [0.16, 0.62, 0.16] if kind == "tentacle" else [0.25, 0.25, 0.25],
+			"color": attach_color,
+			"asymmetric": false,
+		})
 	result.body = {
 		"structure": str(appearance.get("body_shape", "organic")),
 		"plan": str(appearance.get("body_plan", _infer_body_plan(str(project.get("description", ""))))),
@@ -173,6 +255,7 @@ static func from_project(project: Dictionary) -> Dictionary:
 		"markings": appearance.get("markings", []).duplicate(),
 		"accessories": appearance.get("accessories", []).duplicate(),
 		"eye_style": str(appearance.get("eye_style", "round")),
+		"eye_layout": str(appearance.get("eye_layout", "paired")),
 		"eye_color": str(appearance.get("eye_color", "#edf3f8")),
 		"mouth": str(appearance.get("mouth", "smile" if int(anatomy.get("eyes", 0)) > 0 else "none")),
 
@@ -185,15 +268,17 @@ static func from_project(project: Dictionary) -> Dictionary:
 		"movement": str(spec.get("movement", "gentle")),
 		"voice": str(spec.get("voice", "quiet")),
 		"habitat": str(spec.get("habitat", "safe starter habitat")),
-		"anatomy": anatomy.duplicate(true),
+		"anatomy": {"fins": int(anatomy.get("fins", 0)), "wings": int(anatomy.get("wings", 0)), "limbs": int(anatomy.get("limbs", 0)), "tails": int(anatomy.get("tails", 0)), "horns": int(anatomy.get("horns", 0)), "ears": int(anatomy.get("ears", 0)), "spikes": int(anatomy.get("spikes", 0)), "segments": int(anatomy.get("segments", 0)), "heads": int(anatomy.get("heads", 0)), "separate_head": bool(anatomy.get("separate_head", false)), "asymmetry": bool(anatomy.get("asymmetry", false)), "appendages": typed_appendages},
 	}
 	result.personality = {
 		"temperament": str(spec.get("personality", {}).get("temperament", "curious")),
 		"traits": traits.duplicate(),
 		"strengths": spec.get("personality", {}).get("strengths", []).duplicate(),
 		"weaknesses": spec.get("personality", {}).get("weaknesses", []).duplicate(),
-		"preferences": {"food": "berry", "interaction": "gentle"},
+		"preferences": {"food": str(spec.get("personality", {}).get("preferences", {}).get("food", "berry")), "interaction": "gentle"},
 	}
+	var behavior_spec: Dictionary = spec.get("behavior", {})
+	result.behavior = {"daily_habits": behavior_spec.get("daily_habits", []).duplicate(), "communication": str(behavior_spec.get("communication", spec.get("voice", "quiet"))), "special_abilities": behavior_spec.get("special_abilities", project.get("specification", {}).get("vfx_requirements", [])).duplicate()}
 	result.visual = {
 		"renderer": "procedural_3d",
 		"components": project.get("procedural", {}).get("components", []).duplicate(true)
@@ -228,6 +313,7 @@ static func validate(value: Variant) -> String:
 				"description",
 				"body",
 				"personality",
+				"behavior",
 				"needs_profile",
 				"capabilities",
 				"growth",
@@ -284,9 +370,11 @@ static func validate(value: Variant) -> String:
 	for key in ["structure", "size", "material", "pattern", "face", "movement", "voice", "habitat"]:
 		if typeof(value.body[key]) != TYPE_STRING or value.body[key].length() > 160:
 			return "Creature body field '%s' is invalid." % key
+	if value.body.size not in ["tiny", "small", "medium", "large", "giant", "huge"]:
+		return "Creature scale must be tiny, small, medium, large, giant or huge."
 	if value.body.plan not in ["bipedal", "quadrupedal", "serpentine", "avian", "aquatic", "floating", "abstract"]:
 		return "Creature body plan is unsupported."
-	if value.body.eye_style not in ["round", "oval", "slit", "expressive"] or value.body.mouth not in ["none", "smile", "beak", "muzzle"]:
+	if value.body.eye_style not in ["round", "oval", "slit", "expressive"] or value.body.mouth not in ["none", "smile", "beak", "muzzle"] or value.body.get("eye_layout", "paired") not in ["paired", "clustered", "vertical", "asymmetric"]:
 		return "Creature facial appearance is unsupported."
 	if value.body.pattern not in ["solid", "stripes", "dots", "speckles"]:
 		return "Creature surface pattern is unsupported."
@@ -320,13 +408,39 @@ static func validate(value: Variant) -> String:
 		return "Creature eye count must be 0-16."
 	if typeof(value.body.anatomy) != TYPE_DICTIONARY or value.body.anatomy.size() > 24:
 		return "Creature anatomy declaration is invalid."
-	for anatomy_key in ["fins", "wings", "limbs", "tails", "horns", "ears", "spikes"]:
+	for anatomy_key in ["fins", "wings", "limbs", "tails", "horns", "ears", "spikes", "segments"]:
 		if value.body.anatomy.has(anatomy_key) and (typeof(value.body.anatomy[anatomy_key]) != TYPE_INT or value.body.anatomy[anatomy_key] < 0 or value.body.anatomy[anatomy_key] > 12):
 			return "Creature anatomy count '%s' is outside its safe range." % anatomy_key
 	if value.body.anatomy.has("separate_head") and typeof(value.body.anatomy.separate_head) != TYPE_BOOL:
 		return "Creature head anatomy flag is invalid."
+	if value.body.anatomy.has("heads") and (typeof(value.body.anatomy.heads) != TYPE_INT or value.body.anatomy.heads < 0 or value.body.anatomy.heads > 4):
+		return "Head group count must be 0-4 (zero uses the body-plan default)."
+	if value.body.anatomy.has("asymmetry") and typeof(value.body.anatomy.asymmetry) != TYPE_BOOL:
+		return "Anatomy asymmetry flag is invalid."
 	if (typeof(value.body.anatomy.get("appendages", [])) != TYPE_ARRAY or value.body.anatomy.get("appendages", []).size() > 32):
 		return "Creature appendage declarations are invalid."
+	var appendage_total := 0
+	for appendage in value.body.anatomy.get("appendages", []):
+		if typeof(appendage) != TYPE_DICTIONARY or not appendage.has_all(["kind", "count", "anchor", "offset", "scale", "color", "asymmetric"]):
+			return "Each custom appendage needs a kind, count, anchor, offset, scale, colour and asymmetry flag."
+		if appendage.kind not in ["tentacle", "fin", "wing", "limb", "tail", "horn", "ear", "spike", "segment", "head"] or typeof(appendage.count) != TYPE_INT or appendage.count < 1 or appendage.count > 8:
+			return "Custom appendage kind/count is unsupported; use 1-8 supported parts."
+		if appendage.anchor not in ["center", "front", "back", "left", "right", "top", "bottom"]:
+			return "Custom appendage anchor must be center, front, back, left, right, top or bottom."
+		for vector_key in ["offset", "scale"]:
+			var vector_value: Variant = appendage[vector_key]
+			if typeof(vector_value) != TYPE_ARRAY or vector_value.size() != 3:
+				return "Custom appendage %s must be a three-value vector." % vector_key
+			for component in vector_value:
+				var minimum := 0.05 if vector_key == "scale" else -2.0
+				var maximum := 2.8 if vector_key == "scale" else 2.0
+				if not Blueprint.numeric(component, minimum, maximum):
+					return "Custom appendage %s component exceeds its safe range." % vector_key
+		if not _valid_hex_color(appendage.color) or typeof(appendage.asymmetric) != TYPE_BOOL:
+			return "Custom appendage colour or asymmetry is invalid."
+		appendage_total += int(appendage.count)
+	if appendage_total + int(value.body.anatomy.get("segments", 0)) > 48:
+		return "Custom appendages and body segments exceed the 48-part composition limit."
 	if (
 		typeof(value.personality) != TYPE_DICTIONARY
 		or not value.personality.has_all(
@@ -350,6 +464,16 @@ static func validate(value: Variant) -> String:
 		or value.personality.preferences.size() > 32
 	):
 		return "Creature temperament/preferences are invalid."
+	if typeof(value.behavior) != TYPE_DICTIONARY or not value.behavior.has_all(["daily_habits", "communication", "special_abilities"]):
+		return "Behavior design requires habits, communication and special abilities."
+	for list_key in ["daily_habits", "special_abilities"]:
+		if typeof(value.behavior[list_key]) != TYPE_ARRAY or value.behavior[list_key].size() > 16:
+			return "Behavior %s must be a bounded list." % list_key
+		for behavior_text in value.behavior[list_key]:
+			if typeof(behavior_text) != TYPE_STRING or behavior_text.strip_edges().is_empty() or behavior_text.length() > 80:
+			return "Behavior entries must contain 1-80 characters."
+	if typeof(value.behavior.communication) != TYPE_STRING or value.behavior.communication.length() > 160:
+		return "Communication style exceeds 160 characters."
 	if (
 		typeof(value.needs_profile) != TYPE_DICTIONARY
 		or not value.needs_profile.has_all(

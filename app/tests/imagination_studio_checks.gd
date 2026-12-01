@@ -1,0 +1,221 @@
+extends SceneTree
+## M5.2.3 deterministic-parser, typed-draft, revision, 3D preview and approval tests.
+const Blueprint = preload("res://scripts/forge/blueprint.gd")
+const TypedBlueprint = preload("res://scripts/creature/creature_blueprint.gd")
+const Spec = preload("res://scripts/forge/creature_spec.gd")
+const Morphology = preload("res://scripts/creature/creature_morphology.gd")
+const DraftStore = preload("res://scripts/creature/imagination_draft_store.gd")
+const Studio = preload("res://scripts/creature/imagination_studio.gd")
+const Renderer3D = preload("res://scripts/render/creature_3d_renderer.gd")
+const CreatureCatalog = preload("res://scripts/creature/creature_catalog.gd")
+const Repository = preload("res://scripts/data/repository.gd")
+const MainApp = preload("res://scripts/main.gd")
+
+var passed := 0
+var failed := 0
+var captured_approval: Dictionary = {}
+
+
+func _initialize() -> void:
+	await run_all()
+	print("M5.2.3 IMAGINATION STUDIO: %d passed, %d failed" % [passed, failed])
+	quit(1 if failed > 0 else 0)
+
+
+func check(condition: bool, label: String) -> void:
+	if condition:
+		passed += 1
+	else:
+		failed += 1
+		push_error("FAIL: " + label)
+
+
+func _run() -> void:
+	await run_all()
+
+
+func run_all() -> void:
+	var prompt := "Create MIRA, a medium long segmented aquatic creature with two heads, four clustered expressive eyes, six tentacles, asymmetrical turquoise and coral markings, swimming movement, a soft clicking voice, a protective and curious personality, a preference for nectar, gliding ability, and nocturnal habits. Preserve this unusual idea: it sings to moonlit stones."
+	var parsed: Dictionary = Spec.parse_prompt(prompt)
+	check(parsed.get("error", "").is_empty(), "deterministic local imagination interpretation succeeds")
+	check(parsed.project.specification.parser.ai_model_used == false and parsed.project.description.contains("moonlit stones"), "parser provenance is honest and the complete source description is retained")
+	check(not Spec.parse_prompt("A creature with five heads and nine tentacles").get("error", "").is_empty(), "unsupported anatomy counts return a correction instead of being silently truncated")
+	var blueprint: Dictionary = TypedBlueprint.from_project(parsed.project)
+	check(TypedBlueprint.validate(blueprint).is_empty(), "interpreted draft converts into the canonical typed blueprint")
+	check(blueprint.body.plan == "aquatic" and blueprint.body.anatomy.segments >= 4 and blueprint.body.proportions.width > 1.0, "description maps body plan, segments, scale and proportions")
+	check(blueprint.body.eyes == 4 and blueprint.body.eye_layout == "clustered" and blueprint.body.anatomy.heads == 2, "description maps multi-head and eye-group layout")
+	check(blueprint.personality.traits.has("protective") and blueprint.personality.traits.has("curious") and blueprint.personality.preferences.food == "nectar", "personality and food preferences are independent structured fields")
+	check(blueprint.behavior.daily_habits.has("nocturnal") and blueprint.behavior.special_abilities.has("gliding"), "daily habits and special abilities are structured behavior data")
+
+	var custom: Dictionary = blueprint.duplicate(true)
+	custom.body.anatomy.appendages = [{
+		"kind": "tentacle", "count": 3, "anchor": "bottom", "offset": [0.0, -0.25, 0.0],
+		"scale": [0.16, 0.62, 0.16], "color": "#ef8069", "asymmetric": true,
+	}]
+	custom.body.anatomy.asymmetry = true
+	var morphology: Dictionary = Morphology.build(custom)
+	check(morphology.get("error", "").is_empty(), "bounded asymmetrical attachments compose into validated morphology")
+	var signature := JSON.stringify(morphology.parts)
+	var rebuilt: Dictionary = Morphology.build(custom.duplicate(true))
+	check(signature == JSON.stringify(rebuilt.parts), "custom attachments retain deterministic part IDs and transforms")
+	var high_count: Dictionary = custom.duplicate(true)
+	high_count.body.eyes = 12
+	high_count.body.anatomy.fins = 10
+	var high_count_result: Dictionary = Morphology.build(high_count)
+	check(high_count_result.get("error", "").is_empty() and high_count_result.parts.filter(func(part: Dictionary) -> bool: return str(part.name).begins_with("Eye ")).size() == 12 and high_count_result.parts.filter(func(part: Dictionary) -> bool: return str(part.name).begins_with("Fin ")).size() == 10, "validated anatomy counts above the former renderer clamp remain represented in geometry")
+	var invalid_custom: Dictionary = custom.duplicate(true)
+	invalid_custom.body.anatomy.appendages[0].anchor = "unsupported-anchor"
+	check(not TypedBlueprint.validate(invalid_custom).is_empty(), "unsupported attachment relationships return a correction error instead of disappearing")
+	var distinct: Dictionary = custom.duplicate(true)
+	distinct.body.plan = "quadrupedal"
+	var distinct_morphology: Dictionary = Morphology.build(distinct)
+	check(distinct_morphology.get("error", "").is_empty() and signature != JSON.stringify(distinct_morphology.parts), "changing body plan composes distinct geometry instead of recolouring the same form")
+	var larger: Dictionary = custom.duplicate(true)
+	larger.body.size = "giant"
+	var large_morphology: Dictionary = Morphology.build(larger)
+	check(large_morphology.get("error", "").is_empty() and large_morphology.parts[0].scale != morphology.parts[0].scale, "structured size changes the generated 3D geometry")
+
+	var draft_path := "user://m5_2_3_drafts_" + Blueprint.uuid()
+	var draft_store = DraftStore.new(draft_path)
+	var draft_id := Blueprint.uuid()
+	var saved_first: Dictionary = draft_store.save_draft(draft_id, custom, prompt, 0)
+	check(saved_first.get("error", "").is_empty() and int(saved_first.revision) == 1, "unfinished imagination remains a separate revisioned local draft")
+	var changed: Dictionary = custom.duplicate(true)
+	changed.personality.temperament = "calm guardian"
+	changed.personality.traits = ["calm", "protective", "curious"]
+	changed.appearance_version += 1
+	var saved_second: Dictionary = draft_store.save_draft(draft_id, changed, prompt, 1)
+	check(saved_second.get("error", "").is_empty() and int(saved_second.revision) == 2, "draft revisions preserve iterative personality and appearance edits")
+	var recovered: Dictionary = draft_store.load_latest(draft_id)
+	check(recovered.get("error", "").is_empty() and recovered.snapshot.blueprint.personality.temperament == "calm guardian", "saved draft recovers after store reload")
+	var stale: Dictionary = draft_store.save_draft(draft_id, custom, prompt, 1)
+	check(not stale.get("error", "").is_empty(), "draft store rejects stale revision writes")
+	var history: Dictionary = draft_store.load_history(draft_id)
+	check(history.get("error", "").is_empty() and history.history.size() == 2, "draft history retains prior accepted blueprints")
+	var restored: Dictionary = draft_store.save_draft(draft_id, history.history[0].blueprint, prompt, 2)
+	check(restored.get("error", "").is_empty() and draft_store.load_latest(draft_id).snapshot.blueprint.personality.temperament == custom.personality.temperament, "restoring an earlier revision creates a new reversible snapshot")
+
+	var renderer := Renderer3D.new()
+	root.add_child(renderer.create_canvas())
+	await process_frame
+	var preview: Dictionary = renderer.render_creature(custom, {})
+	await process_frame
+	check(preview.get("error", "").is_empty() and renderer.mesh_nodes.size() == preview.mesh_count and preview.mesh_count > 20, "live preview instantiates real 3D mesh nodes for composed anatomy")
+	check(renderer.mesh_nodes.all(func(node: MeshInstance3D) -> bool: return node.mesh != null and node.mesh.get_surface_count() > 0), "every custom composition entry is backed by native mesh surfaces")
+	renderer.set_wireframe(true)
+	var wireframe_count := 0
+	for node in renderer.mesh_nodes:
+		var overlay := node.get_node_or_null("WireframeEdges") as MeshInstance3D
+		if overlay != null and overlay.mesh != null and overlay.mesh.get_surface_count() > 0:
+			wireframe_count += 1
+	check(wireframe_count == renderer.mesh_nodes.size(), "wireframe mode creates actual triangle-edge geometry")
+	_save_visual("imagination-wireframe.png", renderer)
+	renderer.set_wireframe(false)
+	check(renderer.mesh_nodes[0].get_node_or_null("WireframeEdges") == null, "wireframe helper geometry is removed when shading is restored")
+	for plan in ["quadrupedal", "avian", "floating"]:
+		var alternative: Dictionary = custom.duplicate(true)
+		alternative.body.plan = plan
+		var result: Dictionary = renderer.render_creature(alternative, {})
+		await process_frame
+		check(result.get("error", "").is_empty() and renderer.mesh_nodes.size() == result.mesh_count, "live preview switches to %s anatomy" % plan)
+		_save_visual("imagination-plan-%s.png" % plan, renderer)
+	var animated: Dictionary = renderer.render_creature(custom, {})
+	await process_frame
+	renderer.play_action("walk")
+	check(animated.get("error", "").is_empty() and renderer.animation_player.current_animation == "walk", "preview supports explicit locomotion animation")
+	_save_visual("imagination-animation-walk.png", renderer)
+
+	var studio := Studio.new()
+	studio.configure(draft_store, null, Callable(self, "_capture_approval"))
+	root.add_child(studio)
+	await process_frame
+	studio.prompt_input.text = prompt
+	studio._interpret_prompt()
+	check(studio.blueprint.get("creation", {}).get("model_used", true) == false and not studio.blueprint.is_empty(), "studio creates a labeled deterministic draft without requiring an inference provider")
+	var forge_projection: Dictionary = studio.forge_preview.get("blueprint")
+	check(forge_projection.get("properties", {}).get("body_plan", "") == "aquatic", "existing Forge 2D projection mirrors the current typed body plan")
+	var original_limb_count := int(studio.blueprint.body.anatomy.limbs)
+	studio.count_controls.limbs.value = float(original_limb_count + 1)
+	check(int(studio.blueprint.body.anatomy.limbs) == original_limb_count + 1 and studio.renderer.mesh_nodes.size() > 0, "structured anatomy edit updates canonical draft and live 3D preview")
+	var updated_forge_projection: Dictionary = studio.forge_preview.get("blueprint")
+	var forge_anatomy: Dictionary = JSON.parse_string(str(updated_forge_projection.properties.get("anatomy", "{}")))
+	check(int(forge_anatomy.get("limbs", -1)) == original_limb_count + 1, "manual anatomy edit synchronizes into the existing Forge blueprint projection")
+	studio._undo()
+	check(int(studio.blueprint.body.anatomy.limbs) == original_limb_count, "studio undo restores the prior anatomy blueprint")
+	studio._redo()
+	check(int(studio.blueprint.body.anatomy.limbs) == original_limb_count + 1, "studio redo replays the accepted anatomy edit")
+	studio.draft_prompt = prompt
+	studio.prompt_input.text = prompt
+	studio._save_draft()
+	check(studio.draft_revision > 0, "studio save action persists a recoverable draft snapshot")
+	var saved_draft_revision := studio.draft_revision
+	studio.approval_handler = Callable(self, "_reject_approval")
+	studio._approve()
+	check(studio.draft_revision == saved_draft_revision and studio.status_label.text.contains("Draft is still available"), "failed explicit approval leaves the private draft revision unchanged")
+	_save_visual("imagination-live-studio.png", studio.renderer)
+	studio.queue_free()
+	await process_frame
+	renderer.dispose()
+	await process_frame
+
+	# Permanent creation integration uses isolated Forge/Life/Environment stores.
+	var data_root := "user://m5_2_3_app_" + Blueprint.uuid()
+	var app := MainApp.new()
+	app.repo = Repository.new(data_root.path_join("forge"), data_root.path_join("life"), data_root.path_join("habitats"), data_root.path_join("assets"))
+	root.add_child(app)
+	await process_frame
+	var approved_source: Dictionary = changed.duplicate(true)
+	approved_source.creation = {"method": "local_rule_parser_v1", "model_used": false}
+	var approved: Dictionary = app._approve_imagination_creature(approved_source, "", "", 0)
+	check(approved.get("error", "").is_empty(), "owner approval commits canonical blueprint, Forge projection, Life Core and a habitat")
+	if approved.get("error", "").is_empty():
+		var stable_id := str(approved.creature_id)
+		check(stable_id != str(approved_source.id) and Blueprint.valid_id(stable_id), "owner approval assigns a new permanent stable creature identity")
+		var canonical: Dictionary = CreatureCatalog.load_creature(stable_id)
+		var life: Dictionary = app.repo.get_life_profile(stable_id)
+		var forge: Dictionary = app.repo.load_creature(stable_id)
+		var environment: Dictionary = app.repo.environments.load_latest(str(approved.habitat_id))
+		check(canonical.get("error", "").is_empty() and canonical.blueprint.id == stable_id, "approved canonical blueprint survives application-style archive reload")
+		check(life.get("error", "").is_empty() and life.profile.creature_id == stable_id and life.profile.identity.attributes.get("temperament") == "calm guardian", "approved personality initializes the matching Life Core identity")
+		check(forge.get("error", "").is_empty() and forge.blueprint.id == stable_id, "approved identity uses the existing synchronized Forge collection")
+		check(environment.get("error", "").is_empty() and environment.environment.placements.any(func(placement: Dictionary) -> bool: return str(placement.creature_id) == stable_id), "approved creature has a persistent initial habitat placement")
+		var second_habitat: Dictionary = app.repo.create_environment("Refinement habitat")
+		var moved: Dictionary = app._approve_imagination_creature(canonical.blueprint, str(second_habitat.environment.id), stable_id, int(canonical.revision))
+		var old_habitat_after_move: Dictionary = app.repo.environments.load_latest(str(approved.habitat_id))
+		var new_habitat_after_move: Dictionary = app.repo.environments.load_latest(str(second_habitat.environment.id))
+		var life_after_move: Dictionary = app.repo.get_life_profile(stable_id)
+		check(moved.get("error", "").is_empty() and old_habitat_after_move.environment.placements.all(func(placement: Dictionary) -> bool: return str(placement.creature_id) != stable_id) and new_habitat_after_move.environment.placements.any(func(placement: Dictionary) -> bool: return str(placement.creature_id) == stable_id) and life_after_move.profile.simulation.environment_id == str(second_habitat.environment.id), "approved habitat move removes the old placement and persists the new Life Core location")
+		var canonical_after_move: Dictionary = CreatureCatalog.load_creature(stable_id)
+		var revised: Dictionary = canonical_after_move.blueprint.duplicate(true)
+		revised.personality.temperament = "quiet explorer"
+		revised.personality.traits = ["independent", "curious"]
+		revised.appearance_version += 1
+		var revision_result: Dictionary = app._approve_imagination_creature(revised, str(second_habitat.environment.id), stable_id, int(canonical_after_move.revision))
+		var after_revision: Dictionary = CreatureCatalog.load_creature(stable_id)
+		check(revision_result.get("error", "").is_empty() and after_revision.blueprint.id == stable_id and after_revision.blueprint.personality.temperament == "quiet explorer", "approved revision changes personality without recreating creature identity")
+		var stale_approval: Dictionary = app._approve_imagination_creature(canonical.blueprint, str(approved.habitat_id), stable_id, int(canonical.revision))
+		var after_stale: Dictionary = CreatureCatalog.load_creature(stable_id)
+		check(not str(stale_approval.get("error", "")).is_empty() and after_stale.blueprint.personality.temperament == "quiet explorer", "stale approval is rejected without overwriting the permanent creature")
+		var archive_cleanup := CreatureCatalog.delete_creature(stable_id, true)
+		check(archive_cleanup.is_empty(), "test cleanup removes its isolated approved typed archive with owner confirmation")
+	app.queue_free()
+	await process_frame
+
+
+func _capture_approval(candidate: Dictionary, _habitat_id: String, existing_id: String, _revision: int) -> Dictionary:
+	captured_approval = candidate.duplicate(true)
+	return {"error": "", "creature_id": existing_id if not existing_id.is_empty() else Blueprint.uuid(), "blueprint_revision": 1}
+
+
+func _reject_approval(_candidate: Dictionary, _habitat_id: String, _existing_id: String, _revision: int) -> Dictionary:
+	return {"error": "injected approval failure"}
+
+
+func _save_visual(filename: String, renderer: RefCounted) -> void:
+	var output_dir := OS.get_environment("BEAN_VISUAL_EVIDENCE_DIR")
+	if output_dir.is_empty() or renderer == null or renderer.viewport == null:
+		return
+	DirAccess.make_dir_recursive_absolute(output_dir)
+	var image: Image = renderer.viewport.get_texture().get_image()
+	if image != null and not image.is_empty():
+		image.save_png(output_dir.path_join(filename))

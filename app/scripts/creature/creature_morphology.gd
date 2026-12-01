@@ -5,6 +5,7 @@ extends RefCounted
 const TypedBlueprint = preload("res://scripts/creature/creature_blueprint.gd")
 const LifeCore = preload("res://scripts/life/life_core.gd")
 const MAX_PARTS := 72
+const SIZE_SCALE := {"tiny": 0.62, "small": 0.82, "medium": 1.0, "large": 1.2, "giant": 1.42, "huge": 1.65}
 
 static func _stable_id(creature_id: String, part_key: String) -> String:
 	var context := HashingContext.new()
@@ -41,8 +42,21 @@ static func _part(parts: Array[Dictionary], blueprint: Dictionary, label: String
 	})
 	return str(parts[-1].id)
 
-static func _count(anatomy: Dictionary, key: String, fallback: int, maximum: int = 8) -> int:
-	return clampi(int(anatomy.get(key, fallback)), 0, maximum)
+static func _count(anatomy: Dictionary, key: String, fallback: int, maximum: int = 12) -> int:
+	# TypedBlueprint.validate has already enforced this range. Do not clamp a
+	# reviewed count here: that would silently erase anatomy from the preview.
+	return int(anatomy.get(key, fallback))
+
+static func _anchor_position(anchor: String) -> Vector3:
+	match anchor:
+		"front": return Vector3(0.0, 0.0, 0.42)
+		"back": return Vector3(0.0, -0.15, -0.42)
+		"left": return Vector3(-0.48, 0.0, 0.0)
+		"right": return Vector3(0.48, 0.0, 0.0)
+		"top": return Vector3(0.0, 0.48, 0.0)
+		"bottom": return Vector3(0.0, -0.48, 0.0)
+	return Vector3.ZERO
+
 
 static func build(blueprint: Dictionary) -> Dictionary:
 	var problem := TypedBlueprint.validate(blueprint)
@@ -63,20 +77,27 @@ static func build(blueprint: Dictionary) -> Dictionary:
 		"avian": body_scale = Vector3(0.62 * width, 0.78 * height, 0.45 * depth)
 		"aquatic": body_scale = Vector3(0.78 * width, 0.56 * height, 0.52 * depth)
 		"floating": body_scale = Vector3(0.70 * width, 0.70 * height, 0.62 * depth)
-	var has_head := plan in ["bipedal", "quadrupedal", "avian", "aquatic"] or bool(anatomy.get("separate_head", false))
-	var eye_count := mini(int(body.eyes), 8)
+	var automatic_head := plan in ["bipedal", "quadrupedal", "avian", "aquatic"] or bool(anatomy.get("separate_head", false))
+	var requested_heads := int(anatomy.get("heads", 0))
+	var head_count := clampi(requested_heads, 1, 4) if requested_heads > 0 else 1 if automatic_head else 0
+	var has_head := head_count > 0
+	var eye_count := int(body.eyes)
 	var limbs := _count(anatomy, "limbs", 2 if plan in ["bipedal", "avian"] else 4 if plan == "quadrupedal" else 0)
-	var wings := _count(anatomy, "wings", 2 if plan == "avian" else 0, 8)
-	var fins := _count(anatomy, "fins", 4 if plan == "aquatic" else 0, 12)
-	var tails := _count(anatomy, "tails", 1 if plan in ["quadrupedal", "aquatic"] else 0, 4)
-	if plan == "serpentine": tails = 0
-	var feature_count := _count(anatomy, "horns", 0, 8) + _count(anatomy, "ears", 0, 8) + _count(anatomy, "spikes", 0, 8)
+	var wings := _count(anatomy, "wings", 2 if plan == "avian" else 0)
+	var fins := _count(anatomy, "fins", 4 if plan == "aquatic" else 0)
+	var tails := _count(anatomy, "tails", 1 if plan in ["quadrupedal", "aquatic"] else 0)
+	var feature_count := _count(anatomy, "horns", 0) + _count(anatomy, "ears", 0) + _count(anatomy, "spikes", 0)
 	var mouth_count := 1 if str(body.mouth) != "none" else 0
 	var neck_count := 1 if plan in ["bipedal", "quadrupedal", "avian"] else 0
 	var pattern_count := 8 if str(body.pattern) == "dots" else 12 if str(body.pattern) == "speckles" else 3 if str(body.pattern) == "stripes" else 0
 	if pattern_count == 0 and (body.markings.has("freckles") or body.markings.has("spots")): pattern_count = 12
-	var part_budget: int = 1 + int(has_head) + neck_count + mouth_count + eye_count * 2 + limbs + wings + fins + tails + feature_count + body.accessories.size() + pattern_count
-	if plan == "serpentine": part_budget += 7
+	var segment_count := clampi(int(anatomy.get("segments", 0)), 0, 12)
+	if plan == "serpentine" and segment_count == 0: segment_count = 7
+	var custom_appendages: Array = anatomy.get("appendages", [])
+	var custom_part_count := 0
+	for appendage in custom_appendages:
+		custom_part_count += int(appendage.get("count", 0))
+	var part_budget: int = 1 + head_count + neck_count + mouth_count + eye_count * 2 + limbs + wings + fins + tails + feature_count + body.accessories.size() + pattern_count + segment_count + custom_part_count
 	if plan == "aquatic": part_budget += 1
 	if part_budget > MAX_PARTS:
 		return {"error": "Reviewed anatomy exceeds the 72-part procedural mesh budget.", "parts": []}
@@ -94,7 +115,13 @@ static func build(blueprint: Dictionary) -> Dictionary:
 		if plan == "aquatic": head_position = Vector3(0.66 * width, 0.1, 0.04)
 		var head_scale := Vector3(0.42, 0.40, 0.38)
 		if plan == "avian": head_scale = Vector3(0.34, 0.34, 0.32)
-		head_id = _part(parts, blueprint, "Head", "ellipsoid", head_position, head_scale, str(body.primary_color), root_id)
+		for head_index in range(head_count):
+			var offset := (float(head_index) - float(head_count - 1) * 0.5) * 0.64
+			var position := head_position + Vector3(offset, 0.0, 0.0)
+			var current_head_id := _part(parts, blueprint, "Head %02d" % (head_index + 1), "ellipsoid", position, head_scale, str(body.primary_color), root_id)
+			if head_index == 0:
+				head_id = current_head_id
+				head_position = position
 		if plan in ["bipedal", "quadrupedal", "avian"]:
 			_part(parts, blueprint, "Neck", "capsule", Vector3(0.0, 0.45, 0.02), Vector3(0.16, 0.38, 0.16), str(body.primary_color), root_id)
 	var face_origin := head_position if has_head else Vector3.ZERO
@@ -108,6 +135,12 @@ static func build(blueprint: Dictionary) -> Dictionary:
 		var side := -1.0 if eye_index % 2 == 0 else 1.0
 		var row := int(eye_index / 2)
 		var eye_position := face_origin + Vector3(side * (0.22 + row * 0.08), 0.08 - row * 0.11, 0.37)
+		match str(body.get("eye_layout", "paired")):
+			"clustered": eye_position = face_origin + Vector3(side * (0.10 + row * 0.055), 0.08 - row * 0.075, 0.39)
+			"vertical": eye_position = face_origin + Vector3(0.0, 0.23 - float(eye_index) * 0.18, 0.38)
+			"asymmetric": eye_position.x += 0.12 if eye_index % 2 == 0 else -0.04
+		if bool(anatomy.get("asymmetry", false)) and eye_index % 2 == 1:
+			eye_position.y += 0.12
 		var eye_scale := Vector3(0.13, 0.16, 0.075)
 		if body.eye_style == "oval": eye_scale = Vector3(0.10, 0.20, 0.07)
 		if body.eye_style == "slit": eye_scale = Vector3(0.055, 0.18, 0.065)
@@ -128,17 +161,18 @@ static func build(blueprint: Dictionary) -> Dictionary:
 		var side := -1.0 if fin_index % 2 == 0 else 1.0
 		var row := int(fin_index / 2)
 		_part(parts, blueprint, "Fin %02d" % (fin_index + 1), "fin", Vector3(side * 0.72, 0.34 - row * 0.48, -0.12), Vector3(0.38, 0.36, 0.09), str(body.primary_color), root_id, Vector3(0, 0, side * 20.0), {"alpha": 0.76})
-	if plan == "serpentine":
-		var segments := 7
-		for segment in range(segments):
-			var t := float(segment + 1) / float(segments + 1)
-			var radius := 0.34 * (1.0 - t * 0.72)
-			_part(parts, blueprint, "Body segment %02d" % (segment + 1), "ellipsoid", Vector3(-0.12 + sin(t * PI * 1.7) * 0.20, -0.12 - t * 0.12, -0.04 - t * 0.1), Vector3(radius, radius * 0.78, radius), str(body.primary_color), root_id, Vector3(0, 0, cos(t * PI * 1.7) * 14.0))
-		tails = 0
+	if segment_count > 0:
+		for segment in range(segment_count):
+			var t := float(segment + 1) / float(segment_count + 1)
+			var radius := 0.34 * (1.0 - t * 0.58)
+			var segment_position := Vector3(-0.12 + sin(t * PI * 1.7) * 0.20, -0.12 - t * 0.20, -0.04 - t * 0.1)
+			if plan == "quadrupedal": segment_position = Vector3(-0.45 - t * 0.62, 0.0, -0.04)
+			elif plan != "serpentine": segment_position = Vector3(0.0, -0.68 - t * 0.24, -0.06)
+			_part(parts, blueprint, "Body segment %02d" % (segment + 1), "ellipsoid", segment_position, Vector3(radius, radius * 0.78, radius), str(body.primary_color), root_id, Vector3(0, 0, cos(t * PI * 1.7) * 14.0))
 	for tail_index in range(tails):
 		_part(parts, blueprint, "Tail %02d" % (tail_index + 1), "capsule", Vector3(0.0, -0.78, -0.18 - tail_index * 0.08), Vector3(0.16, 0.62, 0.16), str(body.primary_color), root_id, Vector3(0, 0, -12.0))
 	for feature in [["horns", "Horn", "crystal"], ["ears", "Ear", "ellipsoid"], ["spikes", "Spike", "crystal"]]:
-		var count := _count(anatomy, str(feature[0]), 0, 8)
+		var count := _count(anatomy, str(feature[0]), 0)
 		for feature_index in range(count):
 			var side := -1.0 if feature_index % 2 == 0 else 1.0
 			var row := int(feature_index / 2)
@@ -146,6 +180,28 @@ static func build(blueprint: Dictionary) -> Dictionary:
 			_part(parts, blueprint, "%s %02d" % [str(feature[1]), feature_index + 1], str(feature[2]), feature_position, Vector3(0.12, 0.28, 0.12), str(body.primary_color), head_id)
 	if plan == "aquatic":
 		_part(parts, blueprint, "Tail fin", "fin", Vector3(0.0, -0.62, -0.10), Vector3(0.42, 0.52, 0.10), str(body.primary_color), root_id)
+	for appendage_index in range(custom_appendages.size()):
+		var definition: Dictionary = custom_appendages[appendage_index]
+		var kind := str(definition.kind)
+		var count := int(definition.count)
+		var anchor := _anchor_position(str(definition.anchor))
+		var user_offset: Array = definition.offset
+		anchor += Vector3(float(user_offset[0]), float(user_offset[1]), float(user_offset[2]))
+		var part_scale_array: Array = definition.scale
+		var part_scale := Vector3(float(part_scale_array[0]), float(part_scale_array[1]), float(part_scale_array[2]))
+		for slot in range(count):
+			var side := -1.0 if slot % 2 == 0 else 1.0
+			var slot_position := anchor
+			if count > 1:
+				slot_position.x += side * (0.14 + float(slot / 2) * 0.08)
+			if bool(definition.asymmetric) or bool(anatomy.get("asymmetry", false)):
+				if slot % 2 == 1: slot_position.y += 0.16
+			var mesh_kind := "capsule"
+			if kind in ["fin", "wing"]: mesh_kind = "fin"
+			elif kind in ["horn", "spike"]: mesh_kind = "crystal"
+			elif kind in ["head", "segment", "ear"]: mesh_kind = "ellipsoid"
+			var part_rotation := Vector3(0.0, 0.0, -side * 18.0) if count > 1 else Vector3.ZERO
+			_part(parts, blueprint, "Custom %s %02d-%02d" % [kind.capitalize(), appendage_index + 1, slot + 1], mesh_kind, slot_position, part_scale, str(definition.color), root_id, part_rotation)
 	var pattern := str(body.pattern)
 	var decorations := 0
 	if pattern in ["dots", "speckles"] or body.markings.has("freckles") or body.markings.has("spots"):
@@ -167,4 +223,10 @@ static func build(blueprint: Dictionary) -> Dictionary:
 			"shell": _part(parts, blueprint, "Shell accessory", "ellipsoid", Vector3(0.0, 0.16, -0.44), Vector3(0.36, 0.40, 0.12), "#c8a882", root_id)
 	if parts.size() > MAX_PARTS:
 		return {"error": "Creature morphology exceeded its safe part limit.", "parts": []}
+	var size_scale := float(SIZE_SCALE[str(body.size)])
+	for part in parts:
+		var position: Array = part.position
+		var scale: Array = part.scale
+		part.position = [float(position[0]) * size_scale, float(position[1]) * size_scale, float(position[2]) * size_scale]
+		part.scale = [float(scale[0]) * size_scale, float(scale[1]) * size_scale, float(scale[2]) * size_scale]
 	return {"error": "", "creature_id": str(blueprint.id), "parts": parts, "seed": LifeCore.stable_seed(str(blueprint.id))}

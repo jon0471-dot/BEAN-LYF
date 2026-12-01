@@ -74,6 +74,7 @@ static func to_forge_blueprint(blueprint: Dictionary, project: Dictionary) -> Di
 	if not project.has("legacy_blueprint") or typeof(project.legacy_blueprint) != TYPE_DICTIONARY:
 		return {"error": "Compatible local renderer project is missing."}
 	var result: Dictionary = project.legacy_blueprint.duplicate(true)
+	var size_scale := float({"tiny": 0.62, "small": 0.82, "medium": 1.0, "large": 1.2, "giant": 1.42, "huge": 1.65}.get(str(blueprint.body.size), 1.0))
 	result.id = blueprint.id
 	result.name = blueprint.name
 	result.description = blueprint.description
@@ -84,8 +85,8 @@ static func to_forge_blueprint(blueprint: Dictionary, project: Dictionary) -> Di
 		if str(component.get("kind", "")) == "body" and body_id.is_empty():
 			body_id = str(component.id)
 			component.color = str(blueprint.body.primary_color)
-			component.width = clampf(float(blueprint.body.proportions.get("width", 1.0)) * 100.0, 20.0, 400.0)
-			component.height = clampf(float(blueprint.body.proportions.get("height", 1.0)) * 100.0, 20.0, 400.0)
+			component.width = clampf(float(blueprint.body.proportions.get("width", 1.0)) * size_scale * 100.0, 20.0, 400.0)
+			component.height = clampf(float(blueprint.body.proportions.get("height", 1.0)) * size_scale * 100.0, 20.0, 400.0)
 			component.pattern = "dots" if str(blueprint.body.pattern) == "speckles" else str(blueprint.body.pattern)
 		elif str(component.get("kind", "")) == "eye":
 			eye_indices.append(index)
@@ -114,6 +115,7 @@ static func to_forge_blueprint(blueprint: Dictionary, project: Dictionary) -> Di
 	result.properties["anatomy"] = JSON.stringify(anatomy)
 	result.properties["appearance_version"] = str(int(blueprint.appearance_version))
 	result.properties["body_plan"] = str(blueprint.body.plan)
+	result.properties["size"] = str(blueprint.body.size)
 	result.properties["surface_material"] = str(blueprint.body.material)
 	result.properties["markings"] = ", ".join(PackedStringArray(blueprint.body.markings))
 	result.properties["accessories"] = ", ".join(PackedStringArray(blueprint.body.accessories))

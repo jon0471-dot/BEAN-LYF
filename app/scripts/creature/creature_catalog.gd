@@ -79,8 +79,11 @@ static func load_creature(creature_id: String) -> Dictionary:
 	if typeof(bp.get("body")) == TYPE_DICTIONARY:
 		_normalize_integer_field(bp.body, "eyes")
 		if typeof(bp.body.get("anatomy")) == TYPE_DICTIONARY:
-			for anatomy_key in ["fins", "wings", "limbs", "tails", "horns", "ears", "spikes"]:
+			for anatomy_key in ["fins", "wings", "limbs", "tails", "horns", "ears", "spikes", "segments", "heads"]:
 				_normalize_integer_field(bp.body.anatomy, anatomy_key)
+			for appendage in bp.body.anatomy.get("appendages", []):
+				if typeof(appendage) == TYPE_DICTIONARY:
+					_normalize_integer_field(appendage, "count")
 	if typeof(bp.get("growth")) == TYPE_DICTIONARY:
 		_normalize_integer_field(bp.growth, "experience_to_grow")
 	var validation := TypedBlueprint.validate(bp)

@@ -1,0 +1,243 @@
+extends RefCounted
+## Owner-local, revisioned scratch drafts. Permanent creature records remain in
+## CreatureTypedCatalog; drafts never enter the collection until explicit approval.
+const TypedBlueprint = preload("res://scripts/creature/creature_blueprint.gd")
+const Blueprint = preload("res://scripts/forge/blueprint.gd")
+const MAX_SNAPSHOT_BYTES := 1048576
+const MAX_REVISIONS := 24
+var directory: String
+
+
+func _init(path: String = "user://imagination_drafts") -> void:
+	directory = path
+
+
+func _ensure() -> bool:
+	return DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(directory)) == OK
+
+
+func _valid_draft_id(draft_id: String) -> bool:
+	return Blueprint.valid_id(draft_id)
+
+
+func _draft_dir(draft_id: String) -> String:
+	return directory.path_join(draft_id)
+
+
+func _normalize_blueprint_numbers(value: Dictionary) -> void:
+	for key in ["schema", "appearance_schema", "appearance_version"]:
+		_normalize_int(value, key)
+	var body: Variant = value.get("body", {})
+	if typeof(body) == TYPE_DICTIONARY:
+		_normalize_int(body, "eyes")
+		var anatomy: Variant = body.get("anatomy", {})
+		if typeof(anatomy) == TYPE_DICTIONARY:
+			for key in ["fins", "wings", "limbs", "tails", "horns", "ears", "spikes", "segments", "heads"]:
+				_normalize_int(anatomy, key)
+			for appendage in anatomy.get("appendages", []):
+				if typeof(appendage) == TYPE_DICTIONARY:
+					_normalize_int(appendage, "count")
+
+
+func _normalize_int(target: Dictionary, key: String) -> void:
+	var value: Variant = target.get(key)
+	if typeof(value) == TYPE_FLOAT and is_finite(float(value)) and floorf(float(value)) == float(value):
+		target[key] = int(value)
+
+
+func _read_snapshot(path: String) -> Dictionary:
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return {"error": "Draft snapshot cannot be opened."}
+	if file.get_length() > MAX_SNAPSHOT_BYTES:
+		file.close()
+		return {"error": "Draft snapshot exceeds 1 MiB."}
+	var parsed: Variant = JSON.parse_string(file.get_as_text())
+	file.close()
+	if typeof(parsed) != TYPE_DICTIONARY or not parsed.has_all(["schema", "draft_id", "revision", "prompt", "blueprint", "history"]):
+		return {"error": "Draft snapshot is malformed and was not changed."}
+	if int(parsed.schema) != 1 or not _valid_draft_id(str(parsed.draft_id)):
+		return {"error": "Draft schema or identity is unsupported."}
+	var blueprint: Dictionary = TypedBlueprint.migrate(parsed.blueprint)
+	_normalize_blueprint_numbers(blueprint)
+	var problem := TypedBlueprint.validate(blueprint)
+	if not problem.is_empty():
+		return {"error": "Draft blueprint failed validation: " + problem}
+	if typeof(parsed.prompt) != TYPE_STRING or str(parsed.prompt).length() > 4000:
+		return {"error": "Draft prompt is invalid."}
+	if typeof(parsed.history) != TYPE_ARRAY or parsed.history.size() > MAX_REVISIONS:
+		return {"error": "Draft history is invalid or exceeds its bound."}
+	parsed.blueprint = blueprint
+	for historical in parsed.history:
+		if typeof(historical) != TYPE_DICTIONARY or not historical.has_all(["revision", "blueprint", "at_unix"]):
+			return {"error": "A saved draft revision is malformed."}
+		var old: Dictionary = TypedBlueprint.migrate(historical.blueprint)
+		_normalize_blueprint_numbers(old)
+		problem = TypedBlueprint.validate(old)
+		if not problem.is_empty():
+			return {"error": "A saved draft revision failed validation: " + problem}
+			historical.blueprint = old
+	return {"error": "", "snapshot": parsed}
+
+
+func list_drafts() -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	if not _ensure():
+		return result
+	var dir := DirAccess.open(directory)
+	if dir == null:
+		return result
+	var ids := dir.get_directories()
+	ids.sort()
+	for draft_id in ids:
+		var loaded := load_latest(str(draft_id))
+		if loaded.get("error", "").is_empty():
+			result.append({
+				"draft_id": str(draft_id),
+				"name": str(loaded.snapshot.blueprint.name),
+				"revision": int(loaded.snapshot.revision),
+				"updated_at_unix": int(loaded.snapshot.updated_at_unix),
+				"approved_creature_id": str(loaded.snapshot.get("approved_creature_id", "")),
+			})
+	return result
+
+
+func load_latest(draft_id: String) -> Dictionary:
+	if not _valid_draft_id(draft_id):
+		return {"error": "Draft ID is invalid."}
+	var path := _draft_dir(draft_id)
+	var dir := DirAccess.open(path)
+	if dir == null:
+		return {"error": "Draft not found."}
+	var snapshots := PackedStringArray()
+	for file in dir.get_files():
+		if file.begins_with("draft_") and file.ends_with(".json"):
+			snapshots.append(file)
+	snapshots.sort()
+	if snapshots.is_empty():
+		return {"error": "Draft has no saved revisions."}
+	var loaded := _read_snapshot(path.path_join(snapshots[-1]))
+	if not loaded.error.is_empty():
+		return loaded
+	loaded["revision"] = int(loaded.snapshot.revision)
+	return loaded
+
+
+func save_draft(draft_id: String, blueprint: Dictionary, prompt: String, expected_revision: int, approved_creature_id: String = "") -> Dictionary:
+	if not _valid_draft_id(draft_id):
+		return {"error": "Draft ID is invalid."}
+	if prompt.length() > 4000 or expected_revision < 0 or expected_revision >= 9223372036854775806:
+		return {"error": "Draft prompt or revision is outside its safe range."}
+	var candidate := TypedBlueprint.migrate(blueprint)
+	var problem := TypedBlueprint.validate(candidate)
+	if not problem.is_empty():
+		return {"error": "Draft not saved: " + problem}
+	if not approved_creature_id.is_empty() and not Blueprint.valid_id(approved_creature_id):
+		return {"error": "Linked approved creature ID is invalid."}
+	if not _ensure():
+		return {"error": "Draft storage is unavailable."}
+	var current := load_latest(draft_id)
+	var next_revision := 1
+	var history: Array = []
+	if current.error.is_empty():
+		if int(current.snapshot.revision) != expected_revision:
+			return {"error": "Draft changed elsewhere; reload before saving."}
+		next_revision = expected_revision + 1
+		history = current.snapshot.history.duplicate(true)
+		history.append({
+			"revision": int(current.snapshot.revision),
+			"at_unix": int(current.snapshot.updated_at_unix),
+			"blueprint": current.snapshot.blueprint.duplicate(true),
+			"prompt": str(current.snapshot.prompt),
+		})
+	elif expected_revision != 0:
+		return {"error": current.error}
+	while history.size() > MAX_REVISIONS:
+		history.pop_front()
+	var path := _draft_dir(draft_id)
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path)) != OK:
+		return {"error": "Draft folder is unavailable."}
+	var snapshot := {
+		"schema": 1,
+		"draft_id": draft_id,
+		"revision": next_revision,
+		"updated_at_unix": int(Time.get_unix_time_from_system()),
+		"prompt": prompt,
+		"blueprint": candidate,
+		"history": history,
+		"approved_creature_id": approved_creature_id,
+	}
+	var serialized := JSON.stringify(snapshot, "\t")
+	if serialized.to_utf8_buffer().size() > MAX_SNAPSHOT_BYTES:
+		return {"error": "Draft and revision history exceed 1 MiB."}
+	var target := path.path_join("draft_%020d.json" % next_revision)
+	var temporary := target + ".tmp"
+	var file := FileAccess.open(temporary, FileAccess.WRITE)
+	if file == null:
+		return {"error": "Could not create draft snapshot."}
+	file.store_string(serialized)
+	file.flush()
+	var write_error: Error = file.get_error()
+	file.close()
+	if write_error != OK:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(temporary))
+		return {"error": "Draft snapshot could not be flushed."}
+	if DirAccess.rename_absolute(ProjectSettings.globalize_path(temporary), ProjectSettings.globalize_path(target)) != OK:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(temporary))
+		return {"error": "Draft snapshot could not be installed; previous revision retained."}
+	_cleanup_old_snapshots(path)
+	return {"error": "", "revision": next_revision, "updated_at_unix": snapshot.updated_at_unix}
+
+
+func _cleanup_old_snapshots(path: String) -> void:
+	var dir := DirAccess.open(path)
+	if dir == null:
+		return
+	var snapshots := PackedStringArray()
+	for file in dir.get_files():
+		if file.begins_with("draft_") and file.ends_with(".json"):
+			snapshots.append(file)
+	snapshots.sort()
+	while snapshots.size() > MAX_REVISIONS + 1:
+		var obsolete: String = snapshots.pop_front()
+		dir.remove(obsolete)
+
+
+func load_history(draft_id: String) -> Dictionary:
+	var loaded := load_latest(draft_id)
+	if not loaded.error.is_empty():
+		return loaded
+	var snapshots: Array[Dictionary] = loaded.snapshot.history.duplicate(true)
+	snapshots.append({
+		"revision": int(loaded.snapshot.revision),
+		"at_unix": int(loaded.snapshot.updated_at_unix),
+		"blueprint": loaded.snapshot.blueprint.duplicate(true),
+		"prompt": str(loaded.snapshot.prompt),
+	})
+	return {"error": "", "history": snapshots}
+
+
+func find_by_creature_id(creature_id: String) -> Dictionary:
+	for row in list_drafts():
+		if str(row.get("approved_creature_id", "")) == creature_id:
+			return load_latest(str(row.draft_id))
+	return {"error": "No studio draft is linked to this creature."}
+
+
+func delete_draft(draft_id: String, owner_confirmed: bool) -> String:
+	if not owner_confirmed:
+		return "Owner confirmation is required before deleting a draft."
+	if not _valid_draft_id(draft_id):
+		return "Draft ID is invalid."
+	var path := ProjectSettings.globalize_path(_draft_dir(draft_id))
+	if not DirAccess.dir_exists_absolute(path):
+		return "Draft not found."
+	var dir := DirAccess.open(path)
+	if dir == null:
+		return "Draft folder cannot be opened."
+	for file in dir.get_files():
+		if dir.remove(file) != OK:
+			return "Draft deletion stopped; remaining files are retained."
+	if DirAccess.remove_absolute(path) != OK:
+		return "Draft files removed but folder cleanup failed."
+	return ""

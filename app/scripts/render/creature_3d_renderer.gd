@@ -23,6 +23,8 @@ var _life_profile: Dictionary = {}
 var _life_state := "idle"
 var _forced_sleep := false
 var _mesh_cache: Dictionary = {}
+var _wire_mesh_cache: Dictionary = {}
+var _wireframe_material: StandardMaterial3D
 var _material_cache: Dictionary = {}
 var _blink_track_paths: Array[String] = []
 var _morph_track_paths: Dictionary = {}
@@ -324,6 +326,8 @@ func render_creature(blueprint: Dictionary, profile: Dictionary) -> Dictionary:
 func _render_parts(creature_id: String, parts: Array, profile: Dictionary, flat_coordinates: bool = false) -> Dictionary:
 	if orbit_pivot == null:
 		return {"error": "3D viewport is not initialized.", "mesh_count": 0}
+	if animation_player != null:
+		animation_player.stop()
 	for child in orbit_pivot.get_children():
 		orbit_pivot.remove_child(child)
 		child.free()
@@ -627,16 +631,67 @@ func _material_for(definition: Dictionary) -> StandardMaterial3D:
 	return material
 
 
+func _wireframe_mesh(source: Mesh) -> Mesh:
+	var cache_key := str(source.get_instance_id())
+	if _wire_mesh_cache.has(cache_key):
+		return _wire_mesh_cache[cache_key]
+	var line_mesh := ImmediateMesh.new()
+	for surface_index in range(source.get_surface_count()):
+		var arrays: Array = source.surface_get_arrays(surface_index)
+		if arrays.size() <= Mesh.ARRAY_VERTEX:
+			continue
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var indices := PackedInt32Array()
+		if arrays.size() > Mesh.ARRAY_INDEX and typeof(arrays[Mesh.ARRAY_INDEX]) == TYPE_PACKED_INT32_ARRAY:
+			indices = arrays[Mesh.ARRAY_INDEX]
+		line_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
+		if indices.is_empty():
+			for vertex_index in range(0, vertices.size() - 2, 3):
+				line_mesh.surface_add_vertex(vertices[vertex_index])
+				line_mesh.surface_add_vertex(vertices[vertex_index + 1])
+				line_mesh.surface_add_vertex(vertices[vertex_index + 1])
+				line_mesh.surface_add_vertex(vertices[vertex_index + 2])
+				line_mesh.surface_add_vertex(vertices[vertex_index + 2])
+				line_mesh.surface_add_vertex(vertices[vertex_index])
+		else:
+			for index in range(0, indices.size() - 2, 3):
+				var a: Vector3 = vertices[indices[index]]
+				var b: Vector3 = vertices[indices[index + 1]]
+				var c: Vector3 = vertices[indices[index + 2]]
+				line_mesh.surface_add_vertex(a)
+				line_mesh.surface_add_vertex(b)
+				line_mesh.surface_add_vertex(b)
+				line_mesh.surface_add_vertex(c)
+				line_mesh.surface_add_vertex(c)
+				line_mesh.surface_add_vertex(a)
+		line_mesh.surface_end()
+	if _wire_mesh_cache.size() >= 64:
+		_wire_mesh_cache.clear()
+	_wire_mesh_cache[cache_key] = line_mesh
+	return line_mesh
+
+
 func _apply_wireframe(mesh_instance: MeshInstance3D) -> void:
+	var overlay := mesh_instance.get_node_or_null("WireframeEdges") as MeshInstance3D
 	if not wireframe:
-		mesh_instance.material_overlay = null
+		if overlay != null:
+			mesh_instance.remove_child(overlay)
+			overlay.free()
 		return
-	var overlay := StandardMaterial3D.new()
-	overlay.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	overlay.albedo_color = Color("39e6d0")
-	overlay.wireframe = true
-	overlay.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mesh_instance.material_overlay = overlay
+	if mesh_instance.mesh == null:
+		return
+	if _wireframe_material == null:
+		_wireframe_material = StandardMaterial3D.new()
+		_wireframe_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_wireframe_material.albedo_color = Color("39e6d0")
+		_wireframe_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	if overlay == null:
+		overlay = MeshInstance3D.new()
+		overlay.name = "WireframeEdges"
+		overlay.mesh = _wireframe_mesh(mesh_instance.mesh)
+		overlay.material_override = _wireframe_material
+		overlay.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mesh_instance.add_child(overlay)
 
 
 func set_wireframe(enabled: bool) -> void:
@@ -685,5 +740,7 @@ func dispose() -> void:
 	animation_player = null
 	mesh_nodes.clear()
 	_mesh_cache.clear()
+	_wire_mesh_cache.clear()
+	_wireframe_material = null
 	_material_cache.clear()
 	_life_profile.clear()
