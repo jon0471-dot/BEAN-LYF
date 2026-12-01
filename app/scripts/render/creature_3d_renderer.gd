@@ -406,9 +406,9 @@ func _configure_limb_motion() -> void:
 		var new_paths: Array[String] = []
 		for mesh_instance in mesh_nodes:
 			var name := str(mesh_instance.get_meta("component_name", ""))
-			var animate_leg := animation_name == "walk" and name.begins_with("Leg ")
-			var animate_wing := animation_name == "walk" and name.begins_with("Wing ")
-			var animate_tail := name.begins_with("Tail") and animation_name in ["idle", "walk"]
+			var animate_leg: bool = animation_name == "walk" and name.begins_with("Leg ")
+			var animate_wing: bool = animation_name == "walk" and name.begins_with("Wing ")
+			var animate_tail: bool = name.begins_with("Tail") and animation_name in ["idle", "walk"]
 			if not animate_leg and not animate_wing and not animate_tail:
 				continue
 			var node_path := str(scene_root.get_path_to(mesh_instance)) + ":rotation:z"

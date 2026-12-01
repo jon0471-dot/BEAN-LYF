@@ -160,7 +160,7 @@ static func from_project(project: Dictionary) -> Dictionary:
 		# The rule parser names dimensions body_width/body_height/body_depth;
 		# normalize only those aliases and preserve malformed numeric values so
 		# validate() rejects them rather than silently using defaults.
-		var target_key := {"body_width": "width", "body_height": "height", "body_depth": "depth"}.get(str(key), str(key))
+		var target_key: String = str({"body_width": "width", "body_height": "height", "body_depth": "depth"}.get(str(key), str(key)) )
 		if str(key) in ["fin_pair_count", "symmetry"]:
 			continue
 		safe_proportions[target_key] = source_proportions[key]
