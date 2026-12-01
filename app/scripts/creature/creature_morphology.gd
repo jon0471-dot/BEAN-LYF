@@ -75,7 +75,7 @@ static func build(blueprint: Dictionary) -> Dictionary:
 	var neck_count := 1 if plan in ["bipedal", "quadrupedal", "avian"] else 0
 	var pattern_count := 8 if str(body.pattern) == "dots" else 12 if str(body.pattern) == "speckles" else 3 if str(body.pattern) == "stripes" else 0
 	if pattern_count == 0 and (body.markings.has("freckles") or body.markings.has("spots")): pattern_count = 12
-	var part_budget := 1 + int(has_head) + neck_count + mouth_count + eye_count * 2 + limbs + wings + fins + tails + feature_count + body.accessories.size() + pattern_count
+	var part_budget: int = 1 + int(has_head) + neck_count + mouth_count + eye_count * 2 + limbs + wings + fins + tails + feature_count + body.accessories.size() + pattern_count
 	if plan == "serpentine": part_budget += 7
 	if plan == "aquatic": part_budget += 1
 	if part_budget > MAX_PARTS:
