@@ -3,28 +3,45 @@ extends RefCounted
 ## It consumes plain project data; geometry and materials are rebuilt from the
 ## saved construction definitions, never serialized as scene-node objects.
 const Spec = preload("res://scripts/forge/creature_spec.gd")
+const Morphology = preload("res://scripts/creature/creature_morphology.gd")
+const TypedBlueprint = preload("res://scripts/creature/creature_blueprint.gd")
 
 var container: SubViewportContainer
 var viewport: SubViewport
 var scene_root: Node3D
+var habitat_root: Node3D
+var habitat_props: Node3D
+var habitat_floor: MeshInstance3D
+var _habitat_id := ""
 var orbit_pivot: Node3D
 var camera: Camera3D
 var animation_player: AnimationPlayer
 var mesh_nodes: Array[MeshInstance3D] = []
 var wireframe := false
+var _dragging := false
+var _life_profile: Dictionary = {}
+var _life_state := "idle"
+var _forced_sleep := false
+var _mesh_cache: Dictionary = {}
+var _material_cache: Dictionary = {}
+var _blink_track_paths: Array[String] = []
+var _morph_track_paths: Dictionary = {}
 
 
 func create_canvas() -> SubViewportContainer:
 	container = SubViewportContainer.new()
 	container.name = "Creature3DViewport"
 	container.custom_minimum_size = Vector2(560, 380)
+	container.mouse_filter = Control.MOUSE_FILTER_STOP
+	container.focus_mode = Control.FOCUS_ALL
+	container.gui_input.connect(_on_canvas_input)
 	container.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	container.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	container.stretch = true
 	viewport = SubViewport.new()
 	viewport.name = "CreatureSubViewport"
 	viewport.size = Vector2i(900, 560)
-	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
 	container.add_child(viewport)
 	scene_root = Node3D.new()
 	scene_root.name = "CreaturePreviewRoot"
@@ -49,6 +66,12 @@ func create_canvas() -> SubViewportContainer:
 	fill_light.light_energy = 1.1
 	fill_light.omni_range = 8.0
 	scene_root.add_child(fill_light)
+	habitat_root = Node3D.new()
+	habitat_root.name = "ReusableCreatureHabitat"
+	scene_root.add_child(habitat_root)
+	habitat_props = Node3D.new()
+	habitat_props.name = "HabitatProps"
+	habitat_root.add_child(habitat_props)
 	var floor := MeshInstance3D.new()
 	floor.name = "PreviewGridFloor"
 	var plane := PlaneMesh.new()
@@ -59,7 +82,8 @@ func create_canvas() -> SubViewportContainer:
 	floor_material.albedo_color = Color("142231")
 	floor_material.roughness = 0.95
 	floor.material_override = floor_material
-	scene_root.add_child(floor)
+	habitat_floor = floor
+	habitat_root.add_child(floor)
 	var grid := MeshInstance3D.new()
 	grid.name = "PreviewGridLines"
 	var grid_mesh := ImmediateMesh.new()
@@ -77,7 +101,7 @@ func create_canvas() -> SubViewportContainer:
 	grid_material.albedo_color = Color(0.22, 0.42, 0.48, 0.42)
 	grid_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	grid.material_override = grid_material
-	scene_root.add_child(grid)
+	habitat_root.add_child(grid)
 	orbit_pivot = Node3D.new()
 	orbit_pivot.name = "OrbitPivot"
 	scene_root.add_child(orbit_pivot)
@@ -93,93 +117,411 @@ func create_canvas() -> SubViewportContainer:
 	return container
 
 
+func _on_canvas_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var button := event as InputEventMouseButton
+		if button.button_index == MOUSE_BUTTON_LEFT:
+			_dragging = button.pressed
+		elif button.pressed and button.button_index == MOUSE_BUTTON_WHEEL_UP:
+			zoom(-0.45)
+		elif button.pressed and button.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			zoom(0.45)
+		if container != null:
+			container.accept_event()
+	elif event is InputEventMouseMotion and _dragging:
+		orbit((event as InputEventMouseMotion).relative)
+		if container != null:
+			container.accept_event()
+
+
 func _create_animation_player() -> void:
 	animation_player = AnimationPlayer.new()
-	animation_player.name = "ProceduralAnimationPlayer"
+	animation_player.name = "LifeProjectionAnimator"
 	scene_root.add_child(animation_player)
-	var animation := Animation.new()
-	animation.resource_name = "idle"
-	animation.length = 2.4
-	animation.loop_mode = Animation.LOOP_LINEAR
-	var bob_track: int = animation.add_track(Animation.TYPE_VALUE)
-	animation.track_set_path(bob_track, NodePath("OrbitPivot/GeneratedCreature:position:y"))
-	animation.track_insert_key(bob_track, 0.0, 0.0)
-	animation.track_insert_key(bob_track, 0.6, 0.07)
-	animation.track_insert_key(bob_track, 1.2, 0.0)
-	animation.track_insert_key(bob_track, 1.8, -0.07)
-	animation.track_insert_key(bob_track, 2.4, 0.0)
-	var sway_track: int = animation.add_track(Animation.TYPE_VALUE)
-	animation.track_set_path(sway_track, NodePath("OrbitPivot/GeneratedCreature:rotation:z"))
-	animation.track_insert_key(sway_track, 0.0, 0.0)
-	animation.track_insert_key(sway_track, 1.2, deg_to_rad(2.0))
-	animation.track_insert_key(sway_track, 2.4, 0.0)
 	var library := AnimationLibrary.new()
-	library.add_animation("idle", animation)
+	library.add_animation("idle", _animation("idle", 2.4, true, [
+		["position:y", [[0.0, 0.0], [0.6, 0.055], [1.2, 0.0], [1.8, -0.045], [2.4, 0.0]]],
+		["rotation:z", [[0.0, 0.0], [1.2, 0.025], [2.4, 0.0]]],
+	]))
+	library.add_animation("sleep", _animation("sleep", 3.2, true, [
+		["position:y", [[0.0, -0.10], [1.6, -0.08], [3.2, -0.10]]],
+		["scale:y", [[0.0, 0.96], [1.6, 1.0], [3.2, 0.96]]],
+	]))
+	library.add_animation("hungry", _animation("hungry", 2.0, true, [
+		["position:y", [[0.0, -0.06], [0.5, -0.13], [1.0, -0.06], [1.5, -0.13], [2.0, -0.06]]],
+		["rotation:z", [[0.0, -0.035], [1.0, 0.035], [2.0, -0.035]]],
+	]))
+	library.add_animation("unwell", _animation("unwell", 2.8, true, [
+		["position:y", [[0.0, -0.12], [1.4, -0.09], [2.8, -0.12]]],
+		["rotation:z", [[0.0, -0.025], [1.4, 0.025], [2.8, -0.025]]],
+	]))
+	library.add_animation("curious", _animation("curious", 2.0, true, [
+		["rotation:y", [[0.0, 0.0], [0.45, 0.16], [0.9, -0.08], [1.3, 0.0]]],
+		["position:y", [[0.0, 0.0], [0.45, 0.08], [1.3, 0.0]]],
+	]))
+	library.add_animation("walk", _animation("walk", 1.0, false, [
+		["position:x", [[0.0, -0.08], [0.5, 0.08], [1.0, -0.08]]],
+		["rotation:z", [[0.0, -0.04], [0.5, 0.04], [1.0, -0.04]]],
+	]))
+	library.add_animation("feed", _animation("feed", 0.9, false, [
+		["position:z", [[0.0, 0.0], [0.35, 0.18], [0.65, 0.08], [0.9, 0.0]]],
+		["rotation:x", [[0.0, 0.0], [0.4, -0.10], [0.9, 0.0]]],
+	]))
+	library.add_animation("drink", _animation("drink", 0.9, false, [
+		["position:z", [[0.0, 0.0], [0.35, 0.14], [0.7, 0.05], [0.9, 0.0]]],
+		["rotation:x", [[0.0, 0.0], [0.4, -0.08], [0.9, 0.0]]],
+	]))
+	library.add_animation("interact", _animation("interact", 1.0, false, [
+		["position:y", [[0.0, 0.0], [0.25, 0.16], [0.55, 0.0], [0.8, 0.10], [1.0, 0.0]]],
+		["rotation:y", [[0.0, 0.0], [0.5, 0.18], [1.0, 0.0]]],
+	]))
+	library.add_animation("happy", _animation("happy", 1.2, false, [
+		["position:y", [[0.0, 0.0], [0.3, 0.22], [0.6, 0.0], [0.9, 0.18], [1.2, 0.0]]],
+		["scale:y", [[0.0, 1.0], [0.3, 1.06], [0.6, 1.0], [1.2, 1.0]]],
+	]))
+	library.add_animation("wake", _animation("wake", 0.8, false, [
+		["position:y", [[0.0, -0.12], [0.35, 0.10], [0.8, 0.0]]],
+		["scale:y", [[0.0, 0.96], [0.4, 1.05], [0.8, 1.0]]],
+	]))
 	animation_player.add_animation_library("", library)
+	animation_player.animation_finished.connect(_on_life_animation_finished)
 
 
-static func _vector3(data: Array, fallback: Vector3 = Vector3.ZERO) -> Vector3:
-	if data.size() != 3:
+func _animation(animation_name: String, duration: float, looping: bool, tracks: Array) -> Animation:
+	var animation := Animation.new()
+	animation.resource_name = animation_name
+	animation.length = duration
+	animation.loop_mode = Animation.LOOP_LINEAR if looping else Animation.LOOP_NONE
+	for track_definition in tracks:
+		var track := animation.add_track(Animation.TYPE_VALUE)
+		animation.track_set_path(track, NodePath("OrbitPivot/GeneratedCreature:" + str(track_definition[0])))
+		for key in track_definition[1]:
+			animation.track_insert_key(track, float(key[0]), key[1])
+	return animation
+
+
+func _on_life_animation_finished(animation_name: StringName) -> void:
+	if str(animation_name) in ["feed", "drink", "interact", "happy", "wake", "curious", "walk"]:
+		animation_player.play(_life_state)
+
+
+static func _vector3(data: Variant, fallback: Vector3 = Vector3.ZERO) -> Vector3:
+	if typeof(data) != TYPE_ARRAY or data.size() != 3:
 		return fallback
 	return Vector3(float(data[0]), float(data[1]), float(data[2]))
+
+
+func _habitat_position(entry: Dictionary, environment: Dictionary) -> Vector3:
+	var width := maxf(100.0, float(environment.get("width", 800.0)))
+	var height := maxf(100.0, float(environment.get("height", 600.0)))
+	return Vector3((float(entry.get("x", width * 0.5)) / width - 0.5) * 5.0, 0.0,
+		(float(entry.get("y", height * 0.5)) / height - 0.5) * 4.0)
+
+
+func set_habitat(environment: Dictionary, profile: Dictionary) -> void:
+	if habitat_root == null:
+		return
+	var environment_id := str(environment.get("id", "default"))
+	if environment_id != _habitat_id:
+		_habitat_id = environment_id
+		for child in habitat_props.get_children():
+			habitat_props.remove_child(child)
+			child.free()
+		var conditions: Dictionary = environment.get("conditions", {})
+		var light := clampf(float(conditions.get("light", 0.7)), 0.0, 1.0)
+		var humidity := clampf(float(conditions.get("humidity", 0.5)), 0.0, 1.0)
+		if habitat_floor != null and habitat_floor.material_override is StandardMaterial3D:
+			var ground: StandardMaterial3D = habitat_floor.material_override
+			ground.albedo_color = Color(0.07 + humidity * 0.035, 0.12 + light * 0.06, 0.16 + humidity * 0.04)
+		var width := maxf(100.0, float(environment.get("width", 800.0)))
+		var height := maxf(100.0, float(environment.get("height", 600.0)))
+		var count := 0
+		for surface in environment.get("surfaces", []):
+			if typeof(surface) != TYPE_DICTIONARY or str(surface.get("kind", "")) != "water" or count >= 24:
+				continue
+			var water := MeshInstance3D.new()
+			var plane := PlaneMesh.new()
+			plane.size = Vector2(clampf(float(surface.get("width", 120.0)) / width * 10.0, 0.4, 8.0), clampf(float(surface.get("height", 100.0)) / height * 8.0, 0.4, 7.0))
+			water.mesh = plane
+			var water_material := StandardMaterial3D.new()
+			water_material.albedo_color = Color(0.12, 0.48, 0.78, 0.78)
+			water_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			water_material.roughness = 0.22
+			water.material_override = water_material
+			var pos := _habitat_position(surface, environment)
+			water.position = Vector3(pos.x, -1.22, pos.z)
+			habitat_props.add_child(water)
+			count += 1
+		for obstacle in environment.get("obstacles", []):
+			if typeof(obstacle) != TYPE_DICTIONARY or count >= 32:
+				continue
+			var rock := MeshInstance3D.new()
+			var box := BoxMesh.new()
+			box.size = Vector3(clampf(float(obstacle.get("width", 80.0)) / width * 4.0, 0.25, 2.0), 0.35, clampf(float(obstacle.get("height", 60.0)) / height * 3.0, 0.25, 1.5))
+			rock.mesh = box
+			rock.material_override = _habitat_material(Color("536675"), 0.92)
+			var rock_pos := _habitat_position(obstacle, environment)
+			rock.position = Vector3(rock_pos.x, -1.08, rock_pos.z)
+			habitat_props.add_child(rock)
+			count += 1
+		for object in environment.get("objects", []):
+			if typeof(object) != TYPE_DICTIONARY or count >= 40:
+				continue
+			var node := MeshInstance3D.new()
+			var kind := str(object.get("kind", "decor"))
+			if kind == "shelter":
+				var shelter := BoxMesh.new()
+				shelter.size = Vector3(0.68, 0.70, 0.68)
+				node.mesh = shelter
+			else:
+				var orb := SphereMesh.new()
+				orb.radius = 0.16
+				orb.height = 0.32
+				orb.radial_segments = 12
+				orb.rings = 6
+				node.mesh = orb
+			var color := Color("9278ff")
+			if kind == "food": color = Color("c6f36a")
+			elif kind == "sensor": color = Color("39e6d0")
+			elif kind == "shelter": color = Color("836849")
+			node.material_override = _habitat_material(color, 0.6)
+			var object_pos := _habitat_position(object, environment)
+			node.position = Vector3(object_pos.x, -1.12, object_pos.z)
+			habitat_props.add_child(node)
+			count += 1
+	var placement: Dictionary = profile.get("simulation", {}).get("position", {})
+	var creature_pos := _habitat_position(placement, environment)
+	if orbit_pivot != null:
+		var placement_delta := creature_pos - orbit_pivot.position
+		orbit_pivot.position = creature_pos
+		if camera != null:
+			camera.position += placement_delta
+			if camera.is_inside_tree():
+				camera.look_at(orbit_pivot.position)
+
+
+func _habitat_material(color: Color, roughness: float) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	material.roughness = roughness
+	return material
 
 
 func render(project: Dictionary) -> Dictionary:
 	var problem: String = Spec.validate_project(project)
 	if not problem.is_empty():
 		return {"error": problem, "mesh_count": 0}
+	return _render_parts(str(project.creature_id), project.procedural.components, {}, false)
+
+
+func render_creature(blueprint: Dictionary, profile: Dictionary) -> Dictionary:
+	var projection: Dictionary = Morphology.build(blueprint)
+	if not str(projection.get("error", "")).is_empty():
+		return {"error": str(projection.error), "mesh_count": 0}
+	return _render_parts(str(blueprint.id), projection.parts, profile, true)
+
+
+func _render_parts(creature_id: String, parts: Array, profile: Dictionary, flat_coordinates: bool = false) -> Dictionary:
 	if orbit_pivot == null:
 		return {"error": "3D viewport is not initialized.", "mesh_count": 0}
 	for child in orbit_pivot.get_children():
-		child.queue_free()
+		orbit_pivot.remove_child(child)
+		child.free()
 	mesh_nodes.clear()
+	orbit_pivot.position = Vector3.ZERO
+	orbit_pivot.rotation = Vector3.ZERO
 	var creature := Node3D.new()
 	creature.name = "GeneratedCreature"
-	creature.set_meta("creature_id", project.creature_id)
+	creature.set_meta("creature_id", creature_id)
 	orbit_pivot.add_child(creature)
 	var nodes_by_id: Dictionary = {}
-	for definition in project.procedural.components:
+	for definition in parts:
+		if typeof(definition) != TYPE_DICTIONARY:
+			continue
 		var mesh_instance := MeshInstance3D.new()
-		mesh_instance.name = "Part_%s" % str(definition.id).substr(0, 8)
-		mesh_instance.set_meta("component_id", definition.id)
-		mesh_instance.set_meta("component_name", definition.name)
+		mesh_instance.name = "Part_%s" % str(definition.get("id", "part")).substr(0, 8)
+		mesh_instance.set_meta("component_id", str(definition.get("id", "")))
+		mesh_instance.set_meta("component_name", str(definition.get("name", "Part")))
 		mesh_instance.mesh = _mesh_for(definition)
 		mesh_instance.material_override = _material_for(definition)
-		mesh_instance.position = _vector3(definition.position)
-		mesh_instance.rotation_degrees = _vector3(definition.rotation_degrees)
-		mesh_instance.scale = _vector3(definition.scale, Vector3.ONE)
+		mesh_instance.position = _vector3(definition.get("position", []))
+		mesh_instance.rotation_degrees = _vector3(definition.get("rotation_degrees", []))
+		mesh_instance.scale = _vector3(definition.get("scale", []), Vector3.ONE)
 		mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		var parent_id: String = str(definition.get("parent_id", ""))
-		var parent: Node3D = nodes_by_id.get(parent_id, creature) as Node3D
-		if parent == null:
-			parent = creature
-		parent.add_child(mesh_instance)
-		nodes_by_id[definition.id] = mesh_instance
+		if flat_coordinates:
+			# Typed morphology coordinates are authored in creature-root space;
+			# sibling parts avoid inheriting the body's shape scale.
+			mesh_instance.set_meta("parent_component_id", parent_id)
+			creature.add_child(mesh_instance)
+		else:
+			var parent: Node3D = nodes_by_id.get(parent_id, creature) as Node3D
+			if parent == null: parent = creature
+			parent.add_child(mesh_instance)
+		nodes_by_id[str(definition.get("id", ""))] = mesh_instance
 		mesh_nodes.append(mesh_instance)
 		_apply_wireframe(mesh_instance)
+	_configure_eye_blinks()
+	_configure_limb_motion()
+	_life_profile = profile.duplicate(true)
+	_forced_sleep = false
+	_update_life_state(profile)
+	return {"error": "", "creature_id": creature_id, "mesh_count": mesh_nodes.size(), "animation": _life_state}
+
+
+func _configure_eye_blinks() -> void:
+	if animation_player == null or not animation_player.has_animation("idle") or not scene_root.is_inside_tree():
+		return
+	var idle: Animation = animation_player.get_animation("idle")
+	for track_index in range(idle.get_track_count() - 1, -1, -1):
+		if _blink_track_paths.has(str(idle.track_get_path(track_index))):
+			idle.remove_track(track_index)
+	_blink_track_paths.clear()
+	for mesh_instance in mesh_nodes:
+		if not str(mesh_instance.get_meta("component_name", "")).begins_with("Eye "):
+			continue
+		var node_path := str(scene_root.get_path_to(mesh_instance)) + ":scale:y"
+		var track := idle.add_track(Animation.TYPE_VALUE)
+		idle.track_set_path(track, NodePath(node_path))
+		var open_scale := mesh_instance.scale.y
+		idle.track_insert_key(track, 0.0, open_scale)
+		idle.track_insert_key(track, 1.62, open_scale)
+		idle.track_insert_key(track, 1.68, open_scale * 0.12)
+		idle.track_insert_key(track, 1.74, open_scale)
+		idle.track_insert_key(track, 2.4, open_scale)
+		_blink_track_paths.append(node_path)
+
+
+func _configure_limb_motion() -> void:
+	if animation_player == null or not scene_root.is_inside_tree():
+		return
+	for animation_name in ["idle", "walk"]:
+		if not animation_player.has_animation(animation_name):
+			continue
+		var animation: Animation = animation_player.get_animation(animation_name)
+		var old_paths: Array = _morph_track_paths.get(animation_name, [])
+		for track_index in range(animation.get_track_count() - 1, -1, -1):
+			if old_paths.has(str(animation.track_get_path(track_index))):
+				animation.remove_track(track_index)
+		var new_paths: Array[String] = []
+		for mesh_instance in mesh_nodes:
+			var name := str(mesh_instance.get_meta("component_name", ""))
+			var animate_leg := animation_name == "walk" and name.begins_with("Leg ")
+			var animate_wing := animation_name == "walk" and name.begins_with("Wing ")
+			var animate_tail := name.begins_with("Tail") and animation_name in ["idle", "walk"]
+			if not animate_leg and not animate_wing and not animate_tail:
+				continue
+			var node_path := str(scene_root.get_path_to(mesh_instance)) + ":rotation:z"
+			var track := animation.add_track(Animation.TYPE_VALUE)
+			animation.track_set_path(track, NodePath(node_path))
+			var rest_angle := mesh_instance.rotation.z
+			var amplitude := 0.24 if animate_leg or animate_wing else 0.12
+			if animation_name == "idle": amplitude = 0.055
+			animation.track_insert_key(track, 0.0, rest_angle)
+			animation.track_insert_key(track, animation.length * 0.25, rest_angle + amplitude)
+			animation.track_insert_key(track, animation.length * 0.5, rest_angle)
+			animation.track_insert_key(track, animation.length * 0.75, rest_angle - amplitude)
+			animation.track_insert_key(track, animation.length, rest_angle)
+			new_paths.append(node_path)
+		_morph_track_paths[animation_name] = new_paths
+
+
+func _update_life_state(profile: Dictionary) -> void:
+	var next_state := "idle"
+	var identity: Dictionary = profile.get("identity", {})
+	var attributes: Dictionary = identity.get("attributes", {})
+	_forced_sleep = _forced_sleep or bool(attributes.get("owner_sleep_requested", false))
+	if _forced_sleep:
+		next_state = "sleep"
+	elif typeof(profile.get("simulation")) == TYPE_DICTIONARY and typeof(profile.simulation.get("needs")) == TYPE_DICTIONARY:
+		var needs: Dictionary = profile.simulation.needs
+		var development: Dictionary = profile.get("development", {})
+		if float(development.get("health", 1.0)) < 0.35 or float(development.get("thirst", 0.0)) > 0.9:
+			next_state = "unwell"
+		elif float(needs.get("hunger", 0.0)) >= 0.78:
+			next_state = "hungry"
+		elif float(needs.get("energy", 1.0)) < 0.22 or float(needs.get("rest", 1.0)) < 0.18:
+			next_state = "sleep"
+		elif float(needs.get("curiosity", 0.0)) >= 0.82:
+			next_state = "curious"
+		elif float(development.get("mood", 0.5)) >= 0.78:
+			next_state = "happy"
+	var changed := next_state != _life_state
+	_life_state = next_state
+	if animation_player != null and animation_player.has_animation(next_state):
+		if changed or animation_player.current_animation != next_state:
+			animation_player.play(next_state)
+
+
+func update_life_state(profile: Dictionary) -> void:
+	_life_profile = profile.duplicate(true)
+	_update_life_state(profile)
+
+
+func play_action(action: String) -> void:
+	if animation_player == null or not animation_player.has_animation(action):
+		return
+	if (_forced_sleep or _life_state == "sleep") and action not in ["wake"]:
+		return
+	animation_player.play(action)
+
+
+func clear_creature() -> void:
+	if orbit_pivot != null:
+		for child in orbit_pivot.get_children():
+			orbit_pivot.remove_child(child)
+			child.free()
+	mesh_nodes.clear()
+	_life_profile.clear()
+	_life_state = "idle"
+	_forced_sleep = false
 	if animation_player != null:
 		animation_player.stop()
-		animation_player.play("idle")
-	return {"error": "", "mesh_count": mesh_nodes.size(), "animation": "idle"}
+
+
+func request_sleep() -> void:
+	_forced_sleep = true
+	_life_state = "sleep"
+	if animation_player != null:
+		animation_player.play("sleep")
+
+
+func wake() -> void:
+	if not _forced_sleep:
+		return
+	_forced_sleep = false
+	if not _life_profile.is_empty():
+		_update_life_state(_life_profile)
+	if animation_player != null:
+		animation_player.play("wake")
 
 
 func _mesh_for(definition: Dictionary) -> Mesh:
-	var kind: String = str(definition.mesh_kind)
+	var kind := str(definition.get("mesh_kind", "ellipsoid"))
+	var cache_key := kind + ":" + JSON.stringify(definition.get("shape_points", []))
+	if _mesh_cache.has(cache_key):
+		return _mesh_cache[cache_key]
+	var mesh: Mesh
 	if kind == "fin" or kind == "custom_prism":
-		return _extruded_profile(definition.get("shape_points", []))
-	if kind == "crystal":
-		return _octahedron()
-	if kind == "capsule":
+		mesh = _extruded_profile(definition.get("shape_points", []))
+	elif kind == "crystal":
+		mesh = _octahedron()
+	elif kind == "capsule":
 		var capsule := CapsuleMesh.new()
 		capsule.radius = 0.3
 		capsule.height = 1.0
-		return capsule
-	var sphere := SphereMesh.new()
-	sphere.radius = 0.5
-	sphere.height = 1.0
-	sphere.radial_segments = 24
-	sphere.rings = 12
-	return sphere
+		mesh = capsule
+	else:
+		var sphere := SphereMesh.new()
+		sphere.radius = 0.5
+		sphere.height = 1.0
+		sphere.radial_segments = 18
+		sphere.rings = 10
+		mesh = sphere
+	if _mesh_cache.size() >= 64:
+		_mesh_cache.clear()
+	_mesh_cache[cache_key] = mesh
+	return mesh
 
 
 func _extruded_profile(custom_points: Array) -> ArrayMesh:
@@ -257,9 +599,13 @@ func _octahedron() -> ArrayMesh:
 
 
 func _material_for(definition: Dictionary) -> StandardMaterial3D:
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Color.from_string(str(definition.color), Color("39e6d0"))
 	var parameters: Dictionary = definition.get("material", {})
+	var color_value := str(definition.get("color", "#39e6d0"))
+	var cache_key := color_value + ":" + JSON.stringify(parameters)
+	if _material_cache.has(cache_key):
+		return _material_cache[cache_key]
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color.from_string(color_value, Color("39e6d0"))
 	material.roughness = clampf(float(parameters.get("roughness", 0.42)), 0.0, 1.0)
 	material.metallic = clampf(float(parameters.get("metallic", 0.0)), 0.0, 1.0)
 	var alpha := clampf(float(parameters.get("alpha", 1.0)), 0.0, 1.0)
@@ -273,8 +619,11 @@ func _material_for(definition: Dictionary) -> StandardMaterial3D:
 	var emission_strength := maxf(0.0, float(parameters.get("emission", 0.0)))
 	if emission_strength > 0.0:
 		material.emission_enabled = true
-		material.emission = Color.from_string(str(definition.color), Color("39e6d0"))
+		material.emission = Color.from_string(color_value, Color("39e6d0"))
 		material.emission_energy_multiplier = emission_strength
+	if _material_cache.size() >= 192:
+		_material_cache.clear()
+	_material_cache[cache_key] = material
 	return material
 
 
@@ -335,3 +684,6 @@ func dispose() -> void:
 	camera = null
 	animation_player = null
 	mesh_nodes.clear()
+	_mesh_cache.clear()
+	_material_cache.clear()
+	_life_profile.clear()

@@ -74,6 +74,22 @@ static func _first_color(prompt_lower: String) -> String:
 	return "turquoise"
 
 
+static func _body_plan(prompt_lower: String) -> String:
+	if prompt_lower.contains("serpentine") or prompt_lower.contains("snake") or prompt_lower.contains("worm"):
+		return "serpentine"
+	if prompt_lower.contains("quadruped") or prompt_lower.contains("four-legged") or prompt_lower.contains("four leg"):
+		return "quadrupedal"
+	if prompt_lower.contains("avian") or prompt_lower.contains("bird"):
+		return "avian"
+	if prompt_lower.contains("aquatic") or prompt_lower.contains("fish") or prompt_lower.contains("whale"):
+		return "aquatic"
+	if prompt_lower.contains("biped") or prompt_lower.contains("humanoid") or prompt_lower.contains("two-legged"):
+		return "bipedal"
+	if prompt_lower.contains("float") or prompt_lower.contains("hover"):
+		return "floating"
+	return "abstract"
+
+
 static func _component(
 	name: String,
 	kind: String,
@@ -281,11 +297,17 @@ static func parse_prompt(prompt: String) -> Dictionary:
 	var name := _extract_name(prompt)
 	var primary_color := _first_color(lower)
 	var hex: String = COLOR_MAP[primary_color]
-	var fin_count := _number_before(lower, "fin", 0)
-	var wing_count := _number_before(lower, "wing", 0)
-	var limb_count := _number_before(lower, "limb", _number_before(lower, "leg", 0))
+	var plan := _body_plan(lower)
+	var fin_count := _number_before(lower, "fin", 4 if plan == "aquatic" else 0)
+	var wing_count := _number_before(lower, "wing", 2 if plan == "avian" else 0)
+	var limb_count := _number_before(lower, "limb", _number_before(lower, "leg", 4 if plan == "quadrupedal" else 2 if plan in ["bipedal", "avian"] else 0))
 	var tail_count := _number_before(lower, "tail", 0)
 	var horn_count := _number_before(lower, "horn", 0)
+	var ear_count := _number_before(lower, "ear", 0)
+	var spike_count := _number_before(lower, "spike", 0)
+	var eye_count := _number_before(lower, "eye", 2 if lower.contains("eye") else 0)
+	if lower.contains("no eye"):
+		eye_count = 0
 	var traits: Array[String] = []
 	for trait_name in ["friendly", "curious", "cautious", "gentle", "playful", "shy", "bold", "calm"]:
 		if lower.contains(trait_name):
@@ -326,6 +348,13 @@ static func parse_prompt(prompt: String) -> Dictionary:
 			),
 			"style":
 			"magical" if lower.contains("magical") or lower.contains("fantasy") else "stylized",
+			"body_plan": _body_plan(lower),
+			"material": "fur" if lower.contains("fur") or lower.contains("fuzzy") else "scales" if lower.contains("scale") else "feathers" if lower.contains("feather") else "translucent" if lower.contains("translucent") else "skin",
+			"eye_style": "slit" if lower.contains("slit pupil") else "oval" if lower.contains("oval eyes") else "expressive" if lower.contains("expressive") else "round",
+			"eye_color": "#edf3f8",
+			"mouth": "beak" if lower.contains("beak") else "muzzle" if lower.contains("muzzle") else "smile" if lower.contains("mouth") or lower.contains("smile") else "none",
+			"markings": ["stripes"] if lower.contains("stripe") else ["spots"] if lower.contains("spot") or lower.contains("freckle") else [],
+			"accessories": [],
 			"body_shape":
 			(
 				"soft_rounded"
@@ -340,8 +369,10 @@ static func parse_prompt(prompt: String) -> Dictionary:
 			"limbs": limb_count,
 			"tails": tail_count,
 			"horns": horn_count,
+			"ears": ear_count,
+			"spikes": spike_count,
 			"crystal_core": lower.contains("core") or lower.contains("heart"),
-			"eyes": 2 if lower.contains("eye") else 0,
+			"eyes": eye_count,
 			"body": true,
 			"separate_head": lower.contains("head"),
 			"appendages": []

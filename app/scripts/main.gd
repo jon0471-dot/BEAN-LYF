@@ -16,6 +16,7 @@ const CreatureBrain = preload("res://scripts/life/creature_brain.gd")
 const CreatureReview = preload("res://scripts/creature/creature_review.gd")
 const CreatureTypedCatalog = preload("res://scripts/creature/creature_catalog.gd")
 const TypedCreatureBlueprint = preload("res://scripts/creature/creature_blueprint.gd")
+const Creature3DRenderer = preload("res://scripts/render/creature_3d_renderer.gd")
 const SimulationEngine = preload("res://scripts/life/simulation_engine.gd")
 const EnvironmentData = preload("res://scripts/world/environment.gd")
 const RiisheChat = preload("res://scripts/ai/riishe_chat.gd")
@@ -80,6 +81,20 @@ var life_identity_attributes: TextEdit
 var life_autonomy: OptionButton
 var life_profile: Dictionary = {}
 var life_revision := 0
+var life_blueprint: Dictionary = {}
+var life_blueprint_revision := 0
+var life_renderer = null
+var life_view_status: Label
+var life_appearance_status: Label
+var life_appearance_plan: OptionButton
+var life_appearance_material: OptionButton
+var life_appearance_pattern: OptionButton
+var life_appearance_eye_style: OptionButton
+var life_appearance_eye_count: SpinBox
+var life_appearance_limb_count: SpinBox
+var life_appearance_accessory: OptionButton
+var life_appearance_color: ColorPickerButton
+var life_sleeping := false
 var creature_brain_client: Node
 var brain_sync_status: Label
 var life_engine = null
@@ -172,12 +187,17 @@ func _process(delta: float) -> void:
 		life_dirty_ticks += tick_count
 		_refresh_life_development()
 		_refresh_life_simulation()
+		if life_renderer != null:
+			life_renderer.update_life_state(life_profile)
+			life_renderer.set_habitat(life_world, life_profile)
 	if life_dirty_ticks >= 5:
 		_life_persist(false)
 
 func _exit_tree() -> void:
 	if life_dirty_ticks > 0:
 		_life_persist(false)
+	if life_renderer != null:
+		life_renderer.dispose()
 	logger.finish()
 	services.shutdown()
 
@@ -625,6 +645,78 @@ func _life_page() -> VBoxContainer:
 	v.add_child(life_select)
 	life_status = _label("Select a creature to load its life profile.", 12, MUTED)
 	v.add_child(life_status)
+	var living_card := _card()
+	v.add_child(living_card)
+	var living_stack := _stack(10)
+	living_card.add_child(living_stack)
+	living_stack.add_child(_label("LIVING CREATURE  /  CANONICAL 3D PROJECTION", 11, CYAN))
+	living_stack.add_child(_label("Meet your creature in its habitat.", 20, WHITE))
+	living_stack.add_child(_label("Drag to orbit · scroll to zoom", 11, MUTED))
+	var living_row := HBoxContainer.new()
+	living_row.add_theme_constant_override("separation", 14)
+	living_stack.add_child(living_row)
+	life_renderer = Creature3DRenderer.new()
+	var living_view: SubViewportContainer = life_renderer.create_canvas()
+	living_view.custom_minimum_size = Vector2(560, 420)
+	living_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	living_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	living_row.add_child(living_view)
+	var appearance_column := _stack(8)
+	appearance_column.custom_minimum_size.x = 210
+	living_row.add_child(appearance_column)
+	appearance_column.add_child(_label("MAKE IT YOURS", 10, GREEN))
+	life_appearance_plan = _option()
+	for item in [["Abstract", "abstract"], ["Bipedal", "bipedal"], ["Quadrupedal", "quadrupedal"], ["Serpentine", "serpentine"], ["Avian", "avian"], ["Aquatic", "aquatic"], ["Floating", "floating"]]:
+		life_appearance_plan.add_item(str(item[0]))
+		life_appearance_plan.set_item_metadata(life_appearance_plan.item_count - 1, str(item[1]))
+	appearance_column.add_child(life_appearance_plan)
+	life_appearance_color = ColorPickerButton.new()
+	life_appearance_color.custom_minimum_size.y = 38
+	life_appearance_color.text = "Body colour"
+	appearance_column.add_child(life_appearance_color)
+	life_appearance_material = _option()
+	for material in ["Smooth skin", "Fur-like", "Scaled", "Feathered", "Translucent"]:
+		life_appearance_material.add_item(material)
+	appearance_column.add_child(life_appearance_material)
+	life_appearance_pattern = _option()
+	for pattern in ["solid", "stripes", "dots", "speckles"]:
+		life_appearance_pattern.add_item(pattern.capitalize())
+	appearance_column.add_child(life_appearance_pattern)
+	life_appearance_eye_style = _option()
+	for eye_style in ["round", "oval", "slit", "expressive"]:
+		life_appearance_eye_style.add_item("Eyes · " + eye_style)
+	appearance_column.add_child(life_appearance_eye_style)
+	life_appearance_eye_count = SpinBox.new()
+	life_appearance_eye_count.min_value = 0
+	life_appearance_eye_count.max_value = 16
+	life_appearance_eye_count.step = 1
+	life_appearance_eye_count.prefix = "Eyes "
+	appearance_column.add_child(life_appearance_eye_count)
+	life_appearance_limb_count = SpinBox.new()
+	life_appearance_limb_count.min_value = 0
+	life_appearance_limb_count.max_value = 12
+	life_appearance_limb_count.step = 1
+	life_appearance_limb_count.prefix = "Limbs "
+	appearance_column.add_child(life_appearance_limb_count)
+	life_appearance_accessory = _option()
+	for accessory in ["None", "Leaf crown", "Necklace", "Ribbon", "Shell"]:
+		life_appearance_accessory.add_item(accessory)
+	appearance_column.add_child(life_appearance_accessory)
+	var save_appearance := _button("Save appearance", true)
+	save_appearance.pressed.connect(_life_save_appearance)
+	appearance_column.add_child(save_appearance)
+	var interact_row := HBoxContainer.new()
+	var interact_button := _button("Greet / play")
+	interact_button.pressed.connect(_life_interact)
+	interact_row.add_child(interact_button)
+	var sleep_button := _button("Sleep / wake")
+	sleep_button.pressed.connect(_life_toggle_sleep)
+	interact_row.add_child(sleep_button)
+	appearance_column.add_child(interact_row)
+	life_view_status = _label("Select a saved creature to build its persistent 3D form.", 11, MUTED)
+	appearance_column.add_child(life_view_status)
+	life_appearance_status = _label("Appearance edits are staged until saved.", 11, MUTED)
+	appearance_column.add_child(life_appearance_status)
 	v.add_child(_label("Identity name and description remain editable in Creature Forge. Add optional local attributes below (key = value).", 12, MUTED))
 	life_identity_attributes = TextEdit.new()
 	life_identity_attributes.placeholder_text = "habitat = woodland\npreferred_color = teal"
@@ -824,7 +916,13 @@ func _life_selected(index: int) -> void:
 	if index < 0 or life_select.item_count == 0:
 		return
 	if not life_profile.is_empty() and life_dirty_ticks > 0:
-		_life_persist(false)
+		_life_persist(true)
+		if life_dirty_ticks > 0:
+			life_status.text = "Creature switch stopped because pending Life Core state could not be saved."
+			return
+	if life_renderer != null:
+		life_renderer.clear_creature()
+	life_blueprint.clear()
 	var creature_id: String = life_select.get_item_metadata(index)
 	var loaded: Dictionary = repo.get_life_profile(creature_id)
 	if not loaded.error.is_empty():
@@ -833,6 +931,16 @@ func _life_selected(index: int) -> void:
 	life_profile = loaded.profile
 	life_revision = loaded.revision
 	life_dirty_ticks = 0
+	life_sleeping = bool(life_profile.identity.get("attributes", {}).get("owner_sleep_requested", false))
+	var typed_saved: Dictionary = CreatureTypedCatalog.load_creature(creature_id)
+	if typed_saved.error.is_empty():
+		life_blueprint = typed_saved.blueprint.duplicate(true)
+		life_blueprint_revision = int(typed_saved.revision)
+	else:
+		var forge_saved: Dictionary = repo.load_creature(creature_id)
+		life_blueprint = TypedCreatureBlueprint.from_legacy_blueprint(forge_saved.blueprint) if forge_saved.get("error", "").is_empty() else {}
+		life_blueprint_revision = 0
+	_refresh_living_creature()
 	for key in life_instincts:
 		life_instincts[key].set_value_no_signal(float(life_profile.instincts[key]))
 	var lines: Array[String] = []
@@ -860,6 +968,137 @@ func _life_selected(index: int) -> void:
 		call_deferred("_flush_creature_outbox", str(life_profile.creature_id))
 	elif brain_sync_status != null:
 		brain_sync_status.text = "Python creature brain · " + str(queued_snapshot.get("error", "offline"))
+
+func _refresh_living_creature() -> void:
+	if life_blueprint.is_empty():
+		if life_view_status != null:
+			life_view_status.text = "No valid canonical appearance is available. The saved 2D creature remains untouched."
+		return
+	var plan_index := 0
+	for index in range(life_appearance_plan.item_count):
+		if str(life_appearance_plan.get_item_metadata(index)) == str(life_blueprint.body.plan):
+			plan_index = index
+	life_appearance_plan.select(plan_index)
+	life_appearance_color.color = Color.from_string(str(life_blueprint.body.primary_color), Color("39e6d0"))
+	life_appearance_material.select(["skin", "fur", "scales", "feathers", "translucent"].find(str(life_blueprint.body.material).to_lower()))
+	if life_appearance_material.selected < 0:
+		life_appearance_material.select(0)
+	life_appearance_pattern.select(["solid", "stripes", "dots", "speckles"].find(str(life_blueprint.body.pattern)))
+	life_appearance_eye_style.select(["round", "oval", "slit", "expressive"].find(str(life_blueprint.body.eye_style)))
+	life_appearance_eye_count.value = int(life_blueprint.body.eyes)
+	life_appearance_limb_count.value = int(life_blueprint.body.anatomy.get("limbs", 0))
+	var accessory_names := ["leaf_crown", "necklace", "ribbon", "shell"]
+	life_appearance_accessory.select(0)
+	if not life_blueprint.body.accessories.is_empty():
+		life_appearance_accessory.select(accessory_names.find(str(life_blueprint.body.accessories[0])) + 1)
+	var rendered: Dictionary = life_renderer.render_creature(life_blueprint, life_profile)
+	if rendered.get("error", "").is_empty():
+		life_view_status.text = "%s · %s · %d procedural parts · appearance v%d" % [str(life_blueprint.name), str(life_blueprint.body.plan).capitalize(), int(rendered.mesh_count), int(life_blueprint.appearance_version)]
+		life_appearance_status.text = "Canonical appearance is saved with the creature identity. 2D Forge projection and 3D scene share this blueprint."
+	else:
+		life_view_status.text = "Appearance could not be projected safely: " + str(rendered.get("error", "unknown renderer error"))
+
+
+func _life_save_appearance() -> void:
+	if life_profile.is_empty() or life_blueprint.is_empty():
+		life_appearance_status.text = "Select a creature with a valid appearance first."
+		return
+	var candidate: Dictionary = life_blueprint.duplicate(true)
+	candidate.body.plan = str(life_appearance_plan.get_item_metadata(life_appearance_plan.selected))
+	candidate.body.primary_color = life_appearance_color.color.to_html(false)
+	candidate.body.material = ["skin", "fur", "scales", "feathers", "translucent"][life_appearance_material.selected]
+	candidate.body.pattern = ["solid", "stripes", "dots", "speckles"][life_appearance_pattern.selected]
+	candidate.body.eye_style = ["round", "oval", "slit", "expressive"][life_appearance_eye_style.selected]
+	candidate.body.eyes = int(life_appearance_eye_count.value)
+	candidate.body.anatomy.limbs = int(life_appearance_limb_count.value)
+	var accessory_value := int(life_appearance_accessory.selected)
+	candidate.body.accessories = [] if accessory_value <= 0 else [["leaf_crown", "necklace", "ribbon", "shell"][accessory_value - 1]]
+	candidate.appearance_version = int(candidate.appearance_version) + 1
+	var problem: String = TypedCreatureBlueprint.validate(candidate)
+	if not problem.is_empty():
+		life_appearance_status.text = "Review change not saved: " + problem
+		return
+	_life_persist(true)
+	if life_dirty_ticks > 0:
+		life_appearance_status.text = "Appearance save stopped because the current Life Core snapshot did not persist."
+		return
+	var forge_saved: Dictionary = repo.load_creature(str(candidate.id))
+	if not forge_saved.get("error", "").is_empty():
+		life_appearance_status.text = "Could not load the matching 2D Forge blueprint: " + str(forge_saved.error)
+		return
+	var projection: Dictionary = CreatureReview.to_forge_blueprint(candidate, {"legacy_blueprint": forge_saved.blueprint})
+	if not projection.get("error", "").is_empty():
+		life_appearance_status.text = "Appearance correction rejected: " + str(projection.error)
+		return
+	var saved_2d: Dictionary = repo.save_creature(projection.blueprint, int(forge_saved.revision))
+	if not saved_2d.get("error", "").is_empty():
+		life_appearance_status.text = "2D projection was not updated; canonical appearance was not written: " + str(saved_2d.error)
+		return
+	var saved_typed: Dictionary = CreatureTypedCatalog.save_creature(candidate, life_profile, life_blueprint_revision)
+	if not saved_typed.get("error", "").is_empty():
+		var rollback: Dictionary = repo.save_creature(forge_saved.blueprint, int(saved_2d.revision))
+		life_appearance_status.text = "Appearance archive rejected: %s. 2D projection rollback %s." % [str(saved_typed.error), "succeeded" if rollback.get("error", "").is_empty() else "needs repair: " + str(rollback.get("error", ""))]
+		return
+	life_blueprint = candidate
+	life_blueprint_revision = int(saved_typed.revision)
+	var result: Dictionary = life_renderer.render_creature(life_blueprint, life_profile)
+	life_appearance_status.text = "Appearance v%d saved. 2D Forge and 3D projection updated; %d parts rebuilt." % [int(candidate.appearance_version), int(result.get("mesh_count", 0))]
+	_refresh_collection()
+
+
+func _life_interact() -> void:
+	if life_profile.is_empty():
+		return
+	if life_sleeping:
+		life_appearance_status.text = "Wake your creature before greeting or playing."
+		return
+	var proposal: Dictionary = CreatureSystems.propose_task(life_profile, "Greet and play with " + str(life_profile.identity.name), "Owner interaction", "interact")
+	if not proposal.get("error", "").is_empty():
+		life_appearance_status.text = str(proposal.error)
+		return
+	var result: Dictionary = CreatureSystems.execute_task(life_profile, str(proposal.task.id))
+	if not result.get("error", "").is_empty():
+		life_appearance_status.text = str(result.error)
+		return
+	life_dirty_ticks += 1
+	life_profile.development.last_interaction_unix = int(Time.get_unix_time_from_system())
+	life_renderer.update_life_state(life_profile)
+	life_renderer.play_action("interact")
+	_life_persist(true)
+	_refresh_life_development()
+	_refresh_life_simulation()
+	life_appearance_status.text = "Owner interaction recorded in Life Core; the creature responded."
+
+
+func _life_toggle_sleep() -> void:
+	if life_profile.is_empty():
+		return
+	if life_sleeping:
+		life_sleeping = false
+		life_profile.identity.attributes["owner_sleep_requested"] = false
+		life_dirty_ticks += 1
+		life_renderer.update_life_state(life_profile)
+		life_renderer.wake()
+		_life_persist(true)
+		life_appearance_status.text = "Wake response saved; Life Core needs remain authoritative."
+		return
+	var proposal: Dictionary = CreatureSystems.propose_task(life_profile, "Rest for " + str(life_profile.identity.name), "Owner-requested rest", "rest")
+	if not proposal.get("error", "").is_empty():
+		life_appearance_status.text = str(proposal.error)
+		return
+	var result: Dictionary = CreatureSystems.execute_task(life_profile, str(proposal.task.id))
+	if not result.get("error", "").is_empty():
+		life_appearance_status.text = str(result.error)
+		return
+	life_sleeping = true
+	life_profile.identity.attributes["owner_sleep_requested"] = true
+	life_dirty_ticks += 1
+	life_renderer.request_sleep()
+	_life_persist(true)
+	_refresh_life_development()
+	_refresh_life_simulation()
+	life_appearance_status.text = "Life Core recorded a rest action; sleep animation is a visual projection."
+
 
 func _refresh_life_environments() -> void:
 	if life_environment_select == null:
@@ -909,6 +1148,8 @@ func _life_load_environment(environment_id: String) -> void:
 			if is_equal_approx(float(life_speed_select.get_item_metadata(option_index)), float(life_profile.simulation.speed)):
 				life_speed_select.select(option_index)
 				break
+	if life_renderer != null:
+		life_renderer.set_habitat(life_world, life_profile)
 
 func _life_speed_changed(index: int) -> void:
 	if life_engine == null or index < 0:
@@ -1008,8 +1249,16 @@ func _life_persist(force: bool) -> void:
 	var result: Dictionary = repo.save_life_profile(life_profile, life_revision)
 	if result.error.is_empty():
 		life_revision = int(result.revision)
-		life_dirty_ticks = 0
+		var archive_ok := true
 		life_status.text = "Life and simulation state saved (revision %d)." % life_revision
+		if not life_blueprint.is_empty():
+			var typed_saved: Dictionary = CreatureTypedCatalog.save_creature(life_blueprint, life_profile, life_blueprint_revision)
+			if typed_saved.get("error", "").is_empty():
+				life_blueprint_revision = int(typed_saved.revision)
+			else:
+				archive_ok = false
+				life_status.text += " · appearance archive needs retry: " + str(typed_saved.error)
+		life_dirty_ticks = 0 if archive_ok else maxi(1, life_dirty_ticks)
 	else:
 		life_status.text = "Save failed; previous snapshot retained: " + str(result.error)
 		life_simulation_status.text = "Checkpoint pending: " + str(result.error)
@@ -1140,23 +1389,39 @@ func _refresh_life_skill_options() -> void:
 
 func _life_feed() -> void:
 	if life_profile.is_empty(): care_status.text = "Select a creature first."; return
+	if life_sleeping:
+		life_sleeping = false
+		life_profile.identity.attributes["owner_sleep_requested"] = false
+		life_renderer.update_life_state(life_profile)
+		life_renderer.wake()
 	var result: Dictionary = CreatureSystems.feed(life_profile, care_food_select.get_item_text(care_food_select.selected).to_lower(), str(life_profile.identity.attributes.get("preference_food", "")))
 	if not result.error.is_empty(): care_status.text = result.error; return
 	life_dirty_ticks += 1
 	_life_persist(true)
 	care_status.text = "%s accepted its food; hunger %.2f → %.2f." % [str(life_profile.identity.name), float(result.hunger_before), float(result.hunger_after)]
 	_refresh_life_development(); _refresh_life_simulation()
+	if life_renderer != null:
+		life_renderer.update_life_state(life_profile)
+		life_renderer.play_action("feed")
 	var sync: Dictionary = await _sync_current_snapshot()
 	care_status.text += " Python sync: %s" % str(sync.get("status", "queued"))
 
 func _life_water() -> void:
 	if life_profile.is_empty(): care_status.text = "Select a creature first."; return
+	if life_sleeping:
+		life_sleeping = false
+		life_profile.identity.attributes["owner_sleep_requested"] = false
+		life_renderer.update_life_state(life_profile)
+		life_renderer.wake()
 	var result: Dictionary = CreatureSystems.give_water(life_profile)
 	if not result.error.is_empty(): care_status.text = result.error; return
 	life_dirty_ticks += 1
 	_life_persist(true)
 	care_status.text = "Offered water; thirst is now %.2f." % float(result.thirst)
 	_refresh_life_development()
+	if life_renderer != null:
+		life_renderer.update_life_state(life_profile)
+		life_renderer.play_action("drink")
 	var sync: Dictionary = await _sync_current_snapshot()
 	care_status.text += " Python sync: %s" % str(sync.get("status", "queued"))
 
@@ -1221,6 +1486,14 @@ func _life_run_brain() -> void:
 	var result: Dictionary = CreatureBrain.cycle(life_profile, observation, brain_query.text)
 	if not result.error.is_empty(): care_status.text = result.error; return
 	life_dirty_ticks += 1
+	if life_renderer != null:
+		life_renderer.update_life_state(life_profile)
+		match str(result.action):
+			"rest":
+				life_sleeping = true
+				life_renderer.request_sleep()
+			"explore": life_renderer.play_action("walk")
+			"interact": life_renderer.play_action("interact")
 	if python_decision.get("status") == "success":
 		brain_output.text = "Authenticated Python brain · deterministic (no language model) · %s\n%s\n\nGodot-authorized Life Core action · %s\n%s" % [str(python_decision.action), "\n".join(python_decision.stages), str(result.action), "\n".join(result.stages)]
 	else:
@@ -1359,15 +1632,11 @@ func _life_save() -> void:
 	if life_profile.is_empty():
 		life_status.text = "Select a creature first."
 		return
-	var result: Dictionary = repo.save_life_profile(life_profile, life_revision)
-	if result.error.is_empty():
-		life_revision = result.revision
-		life_dirty_ticks = 0
-		life_status.text = "Saved life, care and simulation profile revision %d." % life_revision
-		_notify("Life profile saved.")
-		_refresh_life_development(); _refresh_life_audit(); _refresh_life_simulation()
-	else:
-		life_status.text = result.error
+	life_dirty_ticks = maxi(1, life_dirty_ticks)
+	_life_persist(true)
+	if life_dirty_ticks == 0:
+		_notify("Life profile and canonical creature archive saved.")
+	_refresh_life_development(); _refresh_life_audit(); _refresh_life_simulation()
 
 func _memory_page() -> VBoxContainer:
 	var page := _stack(14)

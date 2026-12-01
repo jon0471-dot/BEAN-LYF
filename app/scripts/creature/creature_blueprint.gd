@@ -2,7 +2,9 @@ extends RefCounted
 ## Persistent typed creature identity/appearance/personality data, separate from
 ## transient Life Core state. Procedural parsing is labelled honestly as local.
 const Blueprint = preload("res://scripts/forge/blueprint.gd")
-const SCHEMA := 1
+const SCHEMA := 2
+const LEGACY_SCHEMA := 1
+const APPEARANCE_SCHEMA := 1
 const MAX_TRAITS := 32
 
 
@@ -10,6 +12,8 @@ static func fresh(name: String = "Untitled creature", creature_id: String = "") 
 	var resolved_id := creature_id if not creature_id.is_empty() else Blueprint.uuid()
 	return {
 		"schema": SCHEMA,
+		"appearance_schema": APPEARANCE_SCHEMA,
+		"appearance_version": 0,
 		"id": resolved_id,
 		"name": name,
 		"species": "invented life form",
@@ -17,13 +21,20 @@ static func fresh(name: String = "Untitled creature", creature_id: String = "") 
 		"body":
 		{
 			"structure": "soft rounded body",
+			"plan": "abstract",
 			"size": "small",
 			"proportions": {"width": 1.0, "height": 1.0, "depth": 1.0},
 			"material": "soft organic",
 			"primary_color": "#39e6d0",
 			"pattern": "solid",
+			"markings": [],
+			"accessories": [],
 			"eyes": 2,
+			"eye_style": "round",
+			"eye_color": "#edf3f8",
+			"mouth": "smile",
 			"face": "expressive",
+			"anatomy": {"fins": 0, "wings": 0, "limbs": 0, "tails": 0, "horns": 0, "ears": 0, "spikes": 0, "separate_head": false},
 			"movement": "gentle",
 			"voice": "quiet",
 			"habitat": "safe starter habitat"
@@ -45,6 +56,92 @@ static func fresh(name: String = "Untitled creature", creature_id: String = "") 
 	}
 
 
+static func migrate(value: Dictionary) -> Dictionary:
+	## Add the M5.2.2 appearance contract without changing creature identity.
+	## Schema-1 records keep all existing reviewed fields and acquire safe defaults.
+	var result := value.duplicate(true)
+	if typeof(result.get("body")) != TYPE_DICTIONARY:
+		return result
+	if int(result.get("schema", LEGACY_SCHEMA)) == LEGACY_SCHEMA:
+		result["schema"] = SCHEMA
+		result["appearance_schema"] = APPEARANCE_SCHEMA
+		result["appearance_version"] = 0
+		var body: Dictionary = result.body
+		body["plan"] = _infer_body_plan(str(body.get("structure", "")))
+		body["markings"] = []
+		body["accessories"] = []
+		body["eye_style"] = "round"
+		body["eye_color"] = "#edf3f8"
+		body["mouth"] = "smile" if int(body.get("eyes", 2)) > 0 else "none"
+	else:
+		result["appearance_schema"] = int(result.get("appearance_schema", APPEARANCE_SCHEMA))
+		result["appearance_version"] = int(result.get("appearance_version", 0))
+	var migrated_body: Dictionary = result.body
+	migrated_body["plan"] = str(migrated_body.get("plan", _infer_body_plan(str(migrated_body.get("structure", "")))))
+	migrated_body["markings"] = migrated_body.get("markings", [])
+	migrated_body["accessories"] = migrated_body.get("accessories", [])
+	migrated_body["eye_style"] = str(migrated_body.get("eye_style", "round"))
+	migrated_body["eye_color"] = str(migrated_body.get("eye_color", "#edf3f8"))
+	migrated_body["mouth"] = str(migrated_body.get("mouth", "smile" if int(migrated_body.get("eyes", 2)) > 0 else "none"))
+	var default_anatomy := {"fins": 4 if migrated_body.plan == "aquatic" else 0, "wings": 2 if migrated_body.plan == "avian" else 0, "limbs": 4 if migrated_body.plan == "quadrupedal" else 2 if migrated_body.plan in ["bipedal", "avian"] else 0, "tails": 1 if migrated_body.plan in ["quadrupedal", "aquatic"] else 0, "horns": 0, "ears": 0, "spikes": 0, "separate_head": false}
+	if typeof(migrated_body.get("anatomy")) != TYPE_DICTIONARY:
+		migrated_body["anatomy"] = default_anatomy
+	else:
+		for anatomy_key in default_anatomy:
+			if not migrated_body.anatomy.has(anatomy_key):
+				migrated_body.anatomy[anatomy_key] = default_anatomy[anatomy_key]
+	return result
+
+
+static func _infer_body_plan(description: String) -> String:
+	var text := description.to_lower()
+	if text.contains("serpent") or text.contains("snake") or text.contains("worm"):
+		return "serpentine"
+	if text.contains("quadruped") or text.contains("four-legged") or text.contains("four leg"):
+		return "quadrupedal"
+	if text.contains("avian") or text.contains("bird"):
+		return "avian"
+	if text.contains("aquatic") or text.contains("fish") or text.contains("whale"):
+		return "aquatic"
+	if text.contains("biped") or text.contains("humanoid") or text.contains("two-legged"):
+		return "bipedal"
+	if text.contains("float") or text.contains("hover"):
+		return "floating"
+	return "abstract"
+
+
+static func from_legacy_blueprint(legacy: Dictionary) -> Dictionary:
+	if Blueprint.validate(legacy) != "":
+		return {}
+	var result := fresh(str(legacy.name), str(legacy.id))
+	result.description = str(legacy.description)
+	var body_part: Dictionary = {}
+	result.body.anatomy.limbs = 0
+	result.body.anatomy.wings = 0
+	result.body.anatomy.tails = 0
+	var eye_count := 0
+	for component in legacy.components:
+		match str(component.get("kind", "")):
+			"body":
+				if body_part.is_empty(): body_part = component
+			"eye": eye_count += 1
+			"wing": result.body.anatomy.wings += 1
+			"leg": result.body.anatomy.limbs += 1
+			"tail": result.body.anatomy.tails += 1
+	if not body_part.is_empty():
+		result.body.primary_color = str(body_part.get("color", result.body.primary_color))
+		result.body.structure = str(body_part.get("shape", "ellipse"))
+		result.body.proportions = {
+			"width": clampf(float(body_part.get("width", 100.0)) / 100.0, 0.05, 20.0),
+			"height": clampf(float(body_part.get("height", 100.0)) / 100.0, 0.05, 20.0),
+			"depth": 1.0,
+		}
+	result.body.eyes = clampi(eye_count, 0, 16)
+	result.body.plan = _infer_body_plan(str(legacy.get("description", "")))
+	result.visual.components = []
+	return result if validate(result).is_empty() else {}
+
+
 static func from_project(project: Dictionary) -> Dictionary:
 	var spec: Dictionary = project.get("specification", {})
 	var appearance: Dictionary = spec.get("appearance", {})
@@ -60,15 +157,25 @@ static func from_project(project: Dictionary) -> Dictionary:
 	var source_proportions: Dictionary = spec.get("proportions", {})
 	var safe_proportions := {"width": 1.0, "height": 1.0, "depth": 1.0}
 	for key in source_proportions:
-		# These are parser bookkeeping, not body proportions. Preserve every
-		# actual dimension as-is so validate() rejects unsafe or malformed data
-		# instead of silently replacing it with a default.
+		# The rule parser names dimensions body_width/body_height/body_depth;
+		# normalize only those aliases and preserve malformed numeric values so
+		# validate() rejects them rather than silently using defaults.
+		var target_key := {"body_width": "width", "body_height": "height", "body_depth": "depth"}.get(str(key), str(key))
 		if str(key) in ["fin_pair_count", "symmetry"]:
 			continue
-		safe_proportions[key] = source_proportions[key]
+		safe_proportions[target_key] = source_proportions[key]
+	result.appearance_schema = APPEARANCE_SCHEMA
+	result.appearance_version = 0
 	result.body = {
 		"structure": str(appearance.get("body_shape", "organic")),
+		"plan": str(appearance.get("body_plan", _infer_body_plan(str(project.get("description", ""))))),
 		"size": str(spec.get("size", "small")),
+		"markings": appearance.get("markings", []).duplicate(),
+		"accessories": appearance.get("accessories", []).duplicate(),
+		"eye_style": str(appearance.get("eye_style", "round")),
+		"eye_color": str(appearance.get("eye_color", "#edf3f8")),
+		"mouth": str(appearance.get("mouth", "smile" if int(anatomy.get("eyes", 0)) > 0 else "none")),
+
 		"proportions": safe_proportions,
 		"material": str(appearance.get("material", "soft organic")),
 		"primary_color": str(appearance.get("primary_color_hex", "#39e6d0")),
@@ -98,12 +205,23 @@ static func from_project(project: Dictionary) -> Dictionary:
 	return result
 
 
+static func _valid_hex_color(value: Variant) -> bool:
+	if typeof(value) != TYPE_STRING or value.length() != 7 or not value.begins_with("#"):
+		return false
+	for digit in value.substr(1):
+		if not "0123456789abcdefABCDEF".contains(digit):
+			return false
+	return true
+
+
 static func validate(value: Variant) -> String:
 	if (
 		typeof(value) != TYPE_DICTIONARY
 		or not value.has_all(
 			[
 				"schema",
+				"appearance_schema",
+				"appearance_version",
 				"id",
 				"name",
 				"species",
@@ -119,8 +237,10 @@ static func validate(value: Variant) -> String:
 		)
 	):
 		return "Creature blueprint is incomplete."
-	if int(value.schema) != SCHEMA or not Blueprint.valid_id(value.id):
-		return "Creature blueprint schema or stable ID is invalid."
+	if int(value.schema) != SCHEMA or int(value.appearance_schema) != APPEARANCE_SCHEMA or not Blueprint.valid_id(value.id):
+		return "Creature blueprint schema, appearance schema or stable ID is invalid."
+	if typeof(value.appearance_version) != TYPE_INT or value.appearance_version < 0 or value.appearance_version > 2147483647:
+		return "Creature appearance version is invalid."
 	if (
 		typeof(value.name) != TYPE_STRING
 		or value.name.strip_edges().is_empty()
@@ -140,12 +260,19 @@ static func validate(value: Variant) -> String:
 		or not value.body.has_all(
 			[
 				"structure",
+				"plan",
 				"size",
 				"proportions",
 				"material",
 				"primary_color",
 				"pattern",
+				"markings",
+				"accessories",
 				"eyes",
+				"eye_style",
+				"eye_color",
+				"mouth",
+				"anatomy",
 				"face",
 				"movement",
 				"voice",
@@ -157,6 +284,24 @@ static func validate(value: Variant) -> String:
 	for key in ["structure", "size", "material", "pattern", "face", "movement", "voice", "habitat"]:
 		if typeof(value.body[key]) != TYPE_STRING or value.body[key].length() > 160:
 			return "Creature body field '%s' is invalid." % key
+	if value.body.plan not in ["bipedal", "quadrupedal", "serpentine", "avian", "aquatic", "floating", "abstract"]:
+		return "Creature body plan is unsupported."
+	if value.body.eye_style not in ["round", "oval", "slit", "expressive"] or value.body.mouth not in ["none", "smile", "beak", "muzzle"]:
+		return "Creature facial appearance is unsupported."
+	if value.body.pattern not in ["solid", "stripes", "dots", "speckles"]:
+		return "Creature surface pattern is unsupported."
+	if not _valid_hex_color(value.body.eye_color):
+		return "Creature eye colour must be #RRGGBB."
+	if typeof(value.body.markings) != TYPE_ARRAY or value.body.markings.size() > 12:
+		return "Creature markings list is invalid."
+	for marking in value.body.markings:
+		if marking not in ["freckles", "stripes", "spots", "glow"]:
+			return "Creature marking is unsupported."
+	if typeof(value.body.accessories) != TYPE_ARRAY or value.body.accessories.size() > 12:
+		return "Creature accessories list is invalid."
+	for accessory in value.body.accessories:
+		if typeof(accessory) != TYPE_STRING or accessory not in ["leaf_crown", "necklace", "ribbon", "shell"]:
+			return "Creature accessory is unsupported."
 	if (
 		typeof(value.body.proportions) != TYPE_DICTIONARY
 		or value.body.proportions.is_empty()
@@ -169,17 +314,19 @@ static func validate(value: Variant) -> String:
 			or not Blueprint.numeric(value.body.proportions[proportion], 0.05, 20.0)
 		):
 			return "Creature proportion is outside its safe range."
-	if (
-		typeof(value.body.primary_color) != TYPE_STRING
-		or value.body.primary_color.length() != 7
-		or not value.body.primary_color.begins_with("#")
-	):
+	if not _valid_hex_color(value.body.primary_color):
 		return "Creature colour must be #RRGGBB."
-	for digit in value.body.primary_color.substr(1):
-		if not "0123456789abcdefABCDEF".contains(digit):
-			return "Creature colour must be #RRGGBB."
 	if typeof(value.body.eyes) != TYPE_INT or value.body.eyes < 0 or value.body.eyes > 16:
 		return "Creature eye count must be 0-16."
+	if typeof(value.body.anatomy) != TYPE_DICTIONARY or value.body.anatomy.size() > 24:
+		return "Creature anatomy declaration is invalid."
+	for anatomy_key in ["fins", "wings", "limbs", "tails", "horns", "ears", "spikes"]:
+		if value.body.anatomy.has(anatomy_key) and (typeof(value.body.anatomy[anatomy_key]) != TYPE_INT or value.body.anatomy[anatomy_key] < 0 or value.body.anatomy[anatomy_key] > 12):
+			return "Creature anatomy count '%s' is outside its safe range." % anatomy_key
+	if value.body.anatomy.has("separate_head") and typeof(value.body.anatomy.separate_head) != TYPE_BOOL:
+		return "Creature head anatomy flag is invalid."
+	if (typeof(value.body.anatomy.get("appendages", [])) != TYPE_ARRAY or value.body.anatomy.get("appendages", []).size() > 32):
+		return "Creature appendage declarations are invalid."
 	if (
 		typeof(value.personality) != TYPE_DICTIONARY
 		or not value.personality.has_all(
@@ -264,9 +411,3 @@ static func validate(value: Variant) -> String:
 	):
 		return "Creature creation provenance is invalid."
 	return ""
-
-
-static func migrate(value: Dictionary) -> Dictionary:
-	var migrated := value.duplicate(true)
-	# This v1 typed format is immutable; unknown future versions fail closed.
-	return migrated

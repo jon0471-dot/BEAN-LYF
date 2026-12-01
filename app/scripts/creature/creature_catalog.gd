@@ -72,8 +72,10 @@ static func load_creature(creature_id: String) -> Dictionary:
 	var parsed: Variant = JSON.parse_string(file.get_as_text())
 	if typeof(parsed) != TYPE_DICTIONARY or not parsed.has_all(["blueprint", "life_profile"]):
 		return {"error": "Creature record is invalid."}
-	var bp: Dictionary = parsed.blueprint
+	var bp: Dictionary = TypedBlueprint.migrate(parsed.blueprint)
 	_normalize_integer_field(bp, "schema")
+	_normalize_integer_field(bp, "appearance_schema")
+	_normalize_integer_field(bp, "appearance_version")
 	if typeof(bp.get("body")) == TYPE_DICTIONARY:
 		_normalize_integer_field(bp.body, "eyes")
 	if typeof(bp.get("growth")) == TYPE_DICTIONARY:
