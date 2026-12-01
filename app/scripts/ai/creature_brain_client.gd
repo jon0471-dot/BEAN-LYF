@@ -39,11 +39,11 @@ func physical_for(profile: Dictionary) -> Dictionary:
 		"habitat_id": str(simulation.get("environment_id", "")),
 		"simulation": simulation.duplicate(true), "goals": profile.get("goals", []).duplicate(true)}
 
-func queue_snapshot(profile: Dictionary, revision: int) -> Dictionary:
+func queue_snapshot(profile: Dictionary, revision: int, event_id: String = "") -> Dictionary:
 	var identity := identity_for(profile, revision)
 	if identity.is_empty() or not _valid_uuid(str(identity.get("creature_id", ""))) or typeof(profile.get("simulation")) != TYPE_DICTIONARY:
 		return {"status": "error", "error": "Life Core snapshot does not match the versioned creature contract."}
-	var queued := _enqueue(str(identity.creature_id), "life.snapshot", {"identity": identity, "physical": physical_for(profile)})
+	var queued := _enqueue(str(identity.creature_id), "life.snapshot", {"identity": identity, "physical": physical_for(profile)}, event_id)
 	queued.identity = identity
 	return queued
 
@@ -117,15 +117,23 @@ func _rpc_call(method: String, fields: Dictionary) -> Dictionary:
 	params.merge(fields, true)
 	return await rpc_client._rpc(method, params)
 
-func _enqueue(creature_id: String, kind: String, payload: Dictionary) -> Dictionary:
+func _enqueue(creature_id: String, kind: String, payload: Dictionary, stable_event_id: String = "") -> Dictionary:
+	if not stable_event_id.is_empty() and not _valid_uuid(stable_event_id):
+		return {"status": "error", "error": "Stable event ID is invalid."}
 	var path := _outbox_path(creature_id)
 	var outbox := _read_outbox(path, creature_id)
 	if outbox.has("error"):
 		return {"status": "error", "error": str(outbox.error)}
+	if not stable_event_id.is_empty():
+		for pending in outbox.events:
+			if str(pending.event_id) == stable_event_id:
+				if str(pending.kind) != kind or JSON.stringify(JSON.parse_string(JSON.stringify(pending.payload))) != JSON.stringify(JSON.parse_string(JSON.stringify(payload))):
+					return {"status": "error", "error": "Approval event ID conflicts with another payload."}
+				return {"status": "queued", "sequence": int(pending.sequence), "event_id": stable_event_id}
 	if outbox.events.size() >= 10000:
 		return {"status": "error", "error": "Durable creature outbox reached its 10,000-event safety limit."}
 	var sequence := int(outbox.next_sequence)
-	var event := {"schema_version": EVENT_SCHEMA, "event_id": _uuid(), "sequence": sequence,
+	var event := {"schema_version": EVENT_SCHEMA, "event_id": stable_event_id if not stable_event_id.is_empty() else _uuid(), "sequence": sequence,
 		"creature_id": creature_id, "kind": kind, "payload": payload.duplicate(true)}
 	outbox.events.append(event)
 	outbox.next_sequence = sequence + 1

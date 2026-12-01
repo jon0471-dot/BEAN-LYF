@@ -184,6 +184,36 @@ static func save_creature(
 	return {"error": "", "revision": revision}
 
 
+## Repair a missing catalog index entry only after validating the already-saved
+## per-creature archive. This does not create another typed revision.
+static func ensure_index(creature_id: String) -> String:
+	var saved := load_creature(creature_id)
+	if not saved.get("error", "").is_empty():
+		return "Cannot index a missing or invalid canonical creature: " + str(saved.error)
+	var catalog := load_catalog()
+	if not catalog.get("error", "").is_empty():
+		return str(catalog.error)
+	var name := str(saved.blueprint.name)
+	for row in catalog.creatures:
+		if str(row.id) == creature_id:
+			return "" if str(row.name) == name else "Catalog name conflicts with the canonical archive."
+	catalog.creatures.append({"id": creature_id, "name": name})
+	var path := CATALOG + ".tmp"
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		return "Could not write catalog repair snapshot."
+	file.store_string(JSON.stringify({"schema": 1, "creatures": catalog.creatures}, "\t"))
+	file.flush()
+	var error := file.get_error()
+	file.close()
+	if error != OK or DirAccess.rename_absolute(ProjectSettings.globalize_path(path), ProjectSettings.globalize_path(CATALOG)) != OK:
+		return "Could not promote catalog repair snapshot."
+	var verified := load_catalog()
+	if not verified.get("error", "").is_empty() or verified.creatures.filter(func(row: Dictionary) -> bool: return str(row.id) == creature_id and str(row.name) == name).size() != 1:
+		return "Catalog repair could not be verified."
+	return ""
+
+
 static func create_life_profile(blueprint: Dictionary) -> Dictionary:
 	var validation := TypedBlueprint.validate(blueprint)
 	if not validation.is_empty():
