@@ -70,6 +70,7 @@ func run_all() -> void:
 	excessive.body.anatomy.wings = 8
 	excessive.body.anatomy.fins = 12
 	excessive.body.eyes = 16
+	excessive.body.pattern = "speckles"
 	check(not Morphology.build(excessive).get("error", "").is_empty(), "excessive valid anatomy fails closed at the 72-part geometry budget")
 
 	var life_result: Dictionary = CreatureCatalog.create_life_profile(blueprint)
@@ -202,8 +203,8 @@ func run_all() -> void:
 	app._life_save_appearance()
 	var app_typed_reload: Dictionary = CreatureCatalog.load_creature(str(blueprint.id))
 	var app_forge_reload: Dictionary = app.repo.load_creature(str(blueprint.id))
-	check(app_typed_reload.get("error", "").is_empty() and app_typed_reload.blueprint.body.plan == "aquatic" and app_typed_reload.blueprint.body.eyes == 3, "real appearance UI persists canonical owner corrections")
-	check(app_forge_reload.get("error", "").is_empty() and app_forge_reload.blueprint.properties.get("body_plan") == "aquatic", "real appearance save synchronizes the existing 2D Forge record")
+	check(app_typed_reload.get("error", "").is_empty() and app_typed_reload.blueprint.body.plan == "aquatic" and app_typed_reload.blueprint.body.eyes == 3, "real appearance UI persists canonical owner corrections: " + str(app.life_appearance_status.text))
+	check(app_forge_reload.get("error", "").is_empty() and app_forge_reload.blueprint.properties.get("body_plan") == "aquatic", "real appearance save synchronizes the existing 2D Forge record: " + str(app.life_appearance_status.text))
 	await app._life_feed()
 	await app._life_water()
 	check(float(app.life_profile.simulation.needs.hunger) < 0.9 and float(app.life_profile.development.thirst) < 0.5, "real care controls invoke bounded Life Core feed and drink actions")
@@ -213,6 +214,7 @@ func run_all() -> void:
 	check(not app.life_sleeping and not bool(app.life_profile.identity.attributes.get("owner_sleep_requested", true)), "real wake control clears and persists sleep presentation")
 	app._life_selected(0)
 	check(app.life_blueprint.body.plan == "aquatic" and float(app.life_profile.simulation.needs.hunger) < 0.9, "real Life Core page reloads saved appearance and care state")
+	var disposed_renderer = app.life_renderer
 	app.queue_free()
 	await process_frame
-	check(app.life_renderer.container == null, "leaving the real page disposes its viewport cleanly")
+	check(disposed_renderer.container == null, "leaving the real page disposes its viewport cleanly")

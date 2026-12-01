@@ -467,6 +467,8 @@ func play_action(action: String) -> void:
 
 
 func clear_creature() -> void:
+	if animation_player != null:
+		animation_player.stop()
 	if orbit_pivot != null:
 		for child in orbit_pivot.get_children():
 			orbit_pivot.remove_child(child)
@@ -475,8 +477,6 @@ func clear_creature() -> void:
 	_life_profile.clear()
 	_life_state = "idle"
 	_forced_sleep = false
-	if animation_player != null:
-		animation_player.stop()
 
 
 func request_sleep() -> void:

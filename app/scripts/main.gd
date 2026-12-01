@@ -1005,7 +1005,7 @@ func _life_save_appearance() -> void:
 		return
 	var candidate: Dictionary = life_blueprint.duplicate(true)
 	candidate.body.plan = str(life_appearance_plan.get_item_metadata(life_appearance_plan.selected))
-	candidate.body.primary_color = life_appearance_color.color.to_html(false)
+	candidate.body.primary_color = "#" + life_appearance_color.color.to_html(false).trim_prefix("#")
 	candidate.body.material = ["skin", "fur", "scales", "feathers", "translucent"][life_appearance_material.selected]
 	candidate.body.pattern = ["solid", "stripes", "dots", "speckles"][life_appearance_pattern.selected]
 	candidate.body.eye_style = ["round", "oval", "slit", "expressive"][life_appearance_eye_style.selected]
