@@ -68,8 +68,10 @@ func _read_snapshot(path: String) -> Dictionary:
 		return {"error": "Draft blueprint failed validation: " + problem}
 	if typeof(parsed.prompt) != TYPE_STRING or str(parsed.prompt).length() > 4000:
 		return {"error": "Draft prompt is invalid."}
-	if typeof(parsed.get("base_creature_revision", -1)) != TYPE_INT or int(parsed.get("base_creature_revision", -1)) < -1:
+	var base_value: Variant = parsed.get("base_creature_revision", -1)
+	if typeof(base_value) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(float(base_value)) or floorf(float(base_value)) != float(base_value) or int(base_value) < -1:
 		return {"error": "Draft base creature revision is invalid."}
+	parsed["base_creature_revision"] = int(base_value)
 	if typeof(parsed.history) != TYPE_ARRAY or parsed.history.size() > MAX_REVISIONS:
 		return {"error": "Draft history is invalid or exceeds its bound."}
 	parsed.blueprint = blueprint

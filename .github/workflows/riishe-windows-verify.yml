@@ -535,6 +535,23 @@ jobs:
               print('::notice title=M5.2.3 second crash ' + row['scenario'] + '::' + json.dumps(row, separators=(',', ':')))
           PY
 
+      - name: Race distinct drafts against the same canonical creature revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/riishe-godot-evidence/cross-draft-concurrency"
+          mkdir -p "$evidence"
+          xvfb-run --auto-servernum --server-args='-screen 0 1600x1200x24 +extension GLX +render -noreset' \
+            env LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe GODOT_BIN="$GODOT_BIN" \
+              M523_CROSS_EVIDENCE_DIR="$evidence" \
+              python tests/m523_cross_draft.py
+          python - "$evidence/cross-draft.json" <<'PY'
+          import json
+          import sys
+          row = json.load(open(sys.argv[1], encoding='utf-8'))
+          print('::notice title=M5.2.3.1 cross-draft independent race::' + json.dumps(row, separators=(',', ':')))
+          PY
+
       - name: Publish lossless PNG evidence and integrity manifest
         shell: bash
         if: always()
