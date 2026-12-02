@@ -84,14 +84,19 @@ func _owner_status(metadata: Dictionary) -> String:
 			return "stale"
 		return "live" if probe.identity == recorded else "stale"
 	if OS.has_feature("linux"):
-		# Old start-tick-only claims have no boot identity; even if the PID
-		# exists we cannot establish whether it is the same process.
+		# Godot OS.is_process_running() on Unix only tracks CHILD processes;
+		# it reports false for this process and other live claim owners. Never
+		# interpret that false result as proof that a PID is dead.
+		if DirAccess.open("/proc") == null:
+			return "unknown"
+		var present := DirAccess.dir_exists_absolute("/proc/%d" % pid)
+		# Old start-tick-only records cannot prove same-boot ownership.
 		if not recorded.contains(":"):
-			return "unknown" if OS.is_process_running(pid) else "stale"
+			return "unknown" if present else "stale"
 		var actual := _process_identity(pid)
 		if actual == recorded:
 			return "live"
-		if actual.is_empty() and OS.is_process_running(pid):
+		if actual.is_empty() and present:
 			return "unknown"
 		return "stale"
 	return "unknown"
