@@ -1003,5 +1003,39 @@
       ]
     ],
     "one_logical_operation": true
+  },
+  "m5231_hardening": {
+    "status": "in_progress_not_accepted",
+    "prior_evidence": "10/10 owner SIGKILL checkpoints and 3/3 second-crash scenarios are historical M5.2.3 evidence, not M5.2.3.1 hardening evidence",
+    "cross_draft_same_creature": {
+      "test": "not_run",
+      "safe": null,
+      "observation": "Draft snapshots do not persist base creature revision; Studio keeps target_creature_revision only in memory. No per-creature claim serializes different draft IDs."
+    },
+    "claim_creation_metadata": {
+      "test": "not_run",
+      "safe": null,
+      "observation": "mkdir precedes owner.json flush: termination between them leaves a claim without owner metadata and claim() returns retry rather than a verified recovery."
+    },
+    "claim_reclamation": {
+      "test": "not_run",
+      "safe": null,
+      "observation": "A terminated reclaimer leaves a .reclaim directory that blocks later claim(); PID-only liveness can conservatively block on PID reuse."
+    },
+    "offline_acknowledgement": {
+      "test": "not_run",
+      "safe": null,
+      "observation": "The journal has SYNC_PENDING and COMPLETED but does not durably distinguish attempted delivery from remote acknowledgement before local cleanup. No dedicated offline->reconnect actual-process test has run."
+    },
+    "required_new_crash_tests": {
+      "claim_acquisition": "not_run",
+      "claim_metadata": "not_run",
+      "stale_reclaimer": "not_run",
+      "claim_takeover": "not_run",
+      "claim_release": "not_run",
+      "offline_reconnection": "not_run",
+      "remote_ack_before_local_mark": "not_run",
+      "different_drafts_same_creature": "not_run"
+    }
   }
 }
