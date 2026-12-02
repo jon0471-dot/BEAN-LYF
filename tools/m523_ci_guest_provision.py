@@ -178,8 +178,19 @@ def main() -> int:
     root = Path(os.environ.get('RUNNER_TEMP', '')).resolve()
     if not root.is_dir() or not args.directory.resolve().is_relative_to(root) or not args.evidence.resolve().is_relative_to(root):
         parser.error('All guest data/evidence must stay under RUNNER_TEMP')
-    result = provision(args.directory, args.commit)
     args.evidence.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        result = provision(args.directory, args.commit)
+    except Exception as exc:
+        log = args.directory / 'provision-qemu.log'
+        tail = log.read_bytes()[-6000:].decode('utf-8', errors='replace') if log.is_file() else ''
+        failure = {'result': 'BLOCKED: provisioning failed', 'error': str(exc),
+                   'qemu_log_tail': tail, 'cloud_source': IMAGE_URL,
+                   'pinned_sha256': IMAGE_SHA256, 'commit': args.commit}
+        (args.evidence.parent / 'guest-provision-failure.json').write_text(json.dumps(failure, indent=2) + '\n')
+        detail = (str(exc) + ' | QEMU log tail: ' + tail)[-7000:].replace('\n', ' | ').replace('%', '%25')
+        print('::error title=Disposable guest provisioning failed::' + detail, flush=True)
+        return 1
     args.evidence.write_text(json.dumps(result, indent=2) + '\n')
     print('M523 PREPARED GUEST: ' + json.dumps(result))
     return 0

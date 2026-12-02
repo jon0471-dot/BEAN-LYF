@@ -919,7 +919,7 @@ jobs:
           base=pathlib.Path(os.environ['RUNNER_TEMP'])/'m523-evidence'
           summary=pathlib.Path(os.environ['GITHUB_STEP_SUMMARY'])
           lines=['## M5.2.3 guest durability (distinct from physical power loss)', '']
-          for name in ('runner-capabilities.json','loop-capabilities.json','guest-provision.json','guest-crash.json'):
+          for name in ('runner-capabilities.json','loop-capabilities.json','guest-provision.json','guest-provision-failure.json','guest-crash.json'):
               path=base/name
               if path.is_file():
                   value=json.loads(path.read_text())
