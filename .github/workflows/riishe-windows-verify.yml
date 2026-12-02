@@ -256,7 +256,9 @@ jobs:
           }
           $env:M523_CLAIM_PHASE = 'hold'
           Write-Host "Windows Godot owner probe: $godot; seed: $seedOutput"
-          $owner = Start-Process -FilePath $godot -ArgumentList $args -PassThru -WindowStyle Hidden
+          $ownerStdout = Join-Path $env:RIISHE_EVIDENCE 'godot-windows-owner.stdout.log'
+          $ownerStderr = Join-Path $env:RIISHE_EVIDENCE 'godot-windows-owner.stderr.log'
+          $owner = Start-Process -FilePath $godot -ArgumentList $args -PassThru -WindowStyle Hidden -RedirectStandardOutput $ownerStdout -RedirectStandardError $ownerStderr
           try {
             for ($i = 0; $i -lt 300 -and -not (Test-Path $env:M523_CLAIM_MARKER); $i++) {
               if ($owner.HasExited) { throw 'Godot claim owner exited before checkpoint' }
@@ -281,6 +283,11 @@ jobs:
             }
             [ordered]@{ mechanism='Windows Stop-Process -Force'; owner_pid=$owner.Id; owner_exited=$owner.HasExited;
               first=$a; second=$b } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $env:RIISHE_EVIDENCE 'windows-godot-owner-restart.json')
+          } catch {
+            $detail = $_.Exception.Message + ' | stdout: ' + (Get-Content $ownerStdout -Raw -ErrorAction SilentlyContinue) +
+              ' | stderr: ' + (Get-Content $ownerStderr -Raw -ErrorAction SilentlyContinue)
+            Write-Host ('::error title=Windows Godot owner restart::' + ($detail -replace '[\r\n]+', ' | '))
+            throw
           } finally {
             if (-not $owner.HasExited) { Stop-Process -Id $owner.Id -Force }
           }
