@@ -860,6 +860,8 @@ jobs:
     steps:
       - name: Check out the exact triggering commit
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Install pinned QEMU TCG and disposable guest tools
         shell: bash
         run: |
@@ -898,7 +900,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          umask 077
+          python3 tools/m523_source_handoff.py \
+            --repo "$GITHUB_WORKSPACE" --commit "$GITHUB_SHA" \
+            --output "$RUNNER_TEMP/bean-lyf-source.tar.gz" \
+            --manifest "$RUNNER_TEMP/bean-lyf-source.json"
+          source_sha=$(python3 -c 'import json,os,pathlib; print(json.loads((pathlib.Path(os.environ["RUNNER_TEMP"])/"bean-lyf-source.json").read_text())["source_sha256"])')
           python3 tools/m523_ci_guest_provision.py \
+            --source-archive "$RUNNER_TEMP/bean-lyf-source.tar.gz" \
+            --source-sha256 "$source_sha" \
             --directory "$RUNNER_TEMP/m523-guest-test" --commit "$GITHUB_SHA" \
             --evidence "$RUNNER_TEMP/m523-evidence/guest-provision.json"
           python3 tools/m523_vm_crash.py vm-run \
@@ -906,7 +917,7 @@ jobs:
             --known-hosts "$RUNNER_TEMP/m523-guest-test/known_hosts" \
             --ssh-key "$RUNNER_TEMP/m523-guest-test/id_ed25519" --ssh-user bean \
             --guest-repo /home/bean/BEAN-LYF --guest-godot /opt/bean/Godot_4.7.2 \
-            --expected-commit "$GITHUB_SHA" --scratch "$RUNNER_TEMP" \
+            --expected-commit "$GITHUB_SHA" --source-sha256 "$source_sha" --scratch "$RUNNER_TEMP" \
             --evidence "$RUNNER_TEMP/m523-evidence/guest-crash.json" \
             --ack-disposable-vm I_CONFIRM_DISPOSABLE_VM
       - name: Publish bounded evidence summary and clean disposable disks
@@ -929,6 +940,7 @@ jobs:
                     'QEMU guest interruption is not host crash or physical power-loss evidence.']
           summary.write_text('\n'.join(lines)+'\n')
           PYSUM
+          rm -f -- "$RUNNER_TEMP/bean-lyf-source.tar.gz" "$RUNNER_TEMP/bean-lyf-source.json"
           # This exact directory is created solely by the manual guest job.
           if [ -d "$RUNNER_TEMP/m523-guest-test" ]; then
             rm -rf -- "$RUNNER_TEMP/m523-guest-test"

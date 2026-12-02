@@ -21,15 +21,16 @@ class GuestProvisionSafetyTests(unittest.TestCase):
 
     def test_guest_script_pins_commit_and_checks_official_godot_sums(self):
         commit = 'a' * 40
-        script = provider.guest_script(commit)
-        self.assertIn('checkout --detach ' + commit, script)
+        script = provider.guest_script(commit, 'b' * 64)
+        self.assertIn(commit, script)
+        self.assertNotIn('git clone', script)
         self.assertIn('SHA512-SUMS.txt', script)
         self.assertIn('sha512sum --check --strict', script)
         self.assertIn('sha256sum --check --strict', script)
         self.assertIn('Godot_4.7.2 --headless', script)
         self.assertNotIn('GH_TOKEN', script)
         with self.assertRaises(AssertionError):
-            provider.guest_script('untrusted; command')
+            provider.guest_script('untrusted; command', 'b' * 64)
 
 
 if __name__ == '__main__':

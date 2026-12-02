@@ -129,3 +129,23 @@ gate: cross-draft and claim/reclaimer guest-crash fixtures still require
 implementation and execution. Physical power loss remains separate. Until
 actual CI results exist, all new guest-crash and cache-loss claims are
 BLOCKED/UNTESTED. GitHub-hosted nested VMs remain experimental and unsupported.
+
+### Private-repository source handoff remediation
+
+The repository is now private (GitHub API and unauthenticated HTTP checked at
+`bb6d85b`). Guest run `46824224576` reached verified image and Godot archive
+processing, but guest `git clone` failed for lack of credentials. The guest
+must not receive a GitHub token. The host now verifies `HEAD == GITHUB_SHA`,
+checks out with `persist-credentials: false`, builds a bounded tracked-only
+`git archive` in `RUNNER_TEMP`, verifies its SHA-256 and file listing, and
+embeds it as cloud-init base64 `write_files` in the disposable seed. The guest
+checks the digest and required files, writes a commit+archive digest manifest,
+then checks that manifest without GitHub access; the VM controller checks both
+values on each boot. Source is private to the temporary guest disk. The host
+archive, seed and keys are removed in the always-running cleanup step. Prior
+hosted guest runs `46820381937` (SSH probe timeout), `46821483085` (slow TCG
+probe), `46822379903` (guest root disk full) and `46824224576` (private clone)
+**did not execute an approval guest crash**. The preflight `46820278467` passed;
+its dm-flakey access does not establish a successful isolated storage fault.
+None of these results close OS-crash, isolated storage-loss or physical power
+loss gates.

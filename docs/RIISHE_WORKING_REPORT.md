@@ -659,3 +659,15 @@ all guest tests remain to be recorded. The older process-SIGKILL evidence,
 storage simulations and historical pre-journal failure are unchanged. M5.2.3
 remains in progress, including physical power-loss and any unexecuted guest
 fixtures.
+
+### Private checkout remediation status
+
+Guest provisioning no longer tries to clone the private repository from inside
+QEMU. Only the host Actions checkout uses the job-scoped read token; it does
+not persist credentials. A tracked-only source archive and manifest with the
+exact triggering SHA and archive digest are passed via the disposable local
+NoCloud seed and revalidated on guest boot/reboot. See
+`docs/M5_2_3_4_CI_DURABILITY.md`. Previously observed provisioning failures
+are not counted as guest OS-crash successes. Cross-draft, claim/reclaimer,
+offline acknowledgement, isolated storage loss and physical power loss gates
+remain untested until their own actual interruption evidence is available.

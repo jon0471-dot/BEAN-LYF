@@ -65,6 +65,14 @@ def guest_command(repo: str, phase: str, stage: str, store: str, godot: str) -> 
     return 'cd ' + shlex.quote(repo) + ' && ' + shlex.join(args)
 
 
+def source_manifest_matches(text: str, commit: str, source_sha256: str) -> bool:
+    try:
+        value = json.loads(text)
+    except (ValueError, TypeError):
+        return False
+    return value == {'commit': commit, 'source_sha256': source_sha256}
+
+
 def run_case(args: argparse.Namespace, stage: str, base_hash: str) -> dict:
     # Keep overlays outside the checkout and never modify the supplied base.
     scratch = Path(args.scratch).resolve()
@@ -96,11 +104,10 @@ def run_case(args: argparse.Namespace, stage: str, base_hash: str) -> dict:
                     vm = subprocess.Popen(vm_command, stdout=log, stderr=subprocess.STDOUT)
                     try:
                         wait_ssh(ssh, vm)
-                        if args.expected_commit:
-                            version = subprocess.run(ssh + ['git -C ' + shlex.quote(args.guest_repo) + ' rev-parse HEAD'],
-                                                     capture_output=True, text=True, timeout=20)
-                            if version.returncode or version.stdout.strip() != args.expected_commit:
-                                raise RuntimeError('Guest checkout is not the triggering commit')
+                        version = subprocess.run(ssh + ['cat ' + shlex.quote(args.guest_repo + '/.m523-source-manifest.json')],
+                                                 capture_output=True, text=True, timeout=20)
+                        if version.returncode or not source_manifest_matches(version.stdout, args.expected_commit, args.source_sha256):
+                            raise RuntimeError('Guest source manifest does not match triggering commit and archive SHA-256')
                         if boot == 0:
                             owner = subprocess.Popen(ssh + [hold], stdout=subprocess.PIPE,
                                                      stderr=subprocess.PIPE, text=True)
@@ -116,6 +123,7 @@ def run_case(args: argparse.Namespace, stage: str, base_hash: str) -> dict:
                                     time.sleep(.2)
                                 if marker is None or owner.poll() is not None or marker.get('checkpoint') != stage:
                                     raise RuntimeError('Live guest owner checkpoint not established')
+                                marker_sha256 = hashlib.sha256(json.dumps(marker, sort_keys=True).encode()).hexdigest()
                                 # Only the QEMU child launched above is killed; never the host.
                                 vm.kill()
                                 code = vm.wait(timeout=30)
@@ -169,7 +177,8 @@ def main() -> int:
     parser.add_argument('--known-hosts', type=Path, help='Pinned SSH host key for preprovisioned guest')
     parser.add_argument('--ssh-user', default='')
     parser.add_argument('--ssh-key', type=Path, help='Disposable guest-only SSH identity, not GitHub credentials')
-    parser.add_argument('--expected-commit', default='', help='Require identical guest checkout SHA')
+    parser.add_argument('--expected-commit', required=False, default='', help='Exact guest source manifest commit')
+    parser.add_argument('--source-sha256', default='', help='Exact guest source archive SHA-256')
     parser.add_argument('--guest-repo', default='')
     parser.add_argument('--guest-godot', default='')
     parser.add_argument('--scratch', default=tempfile.gettempdir(), help='Overlay creation outside checkout')
@@ -189,6 +198,8 @@ def main() -> int:
         parser.error('Existing qcow2 base image and pinned guest known-hosts file required')
     if args.ssh_key and not args.ssh_key.is_file():
         parser.error('Guest-only SSH identity file is missing')
+    if not __import__('re').fullmatch(r'[0-9a-f]{40}', args.expected_commit) or not __import__('re').fullmatch(r'[0-9a-f]{64}', args.source_sha256):
+        parser.error('Exact triggering commit and source archive digest required')
     if not args.evidence or not args.ssh_user or not args.guest_repo.startswith('/') or not args.guest_godot.startswith('/'):
         parser.error('Evidence path, SSH user and absolute guest repo/Godot paths required')
     if args.ram_mb < 1024 or args.ram_mb > 8192 or args.base.resolve() == args.evidence.resolve():
