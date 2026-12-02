@@ -82,6 +82,11 @@ func _record_owner(path: String) -> String:
 		return "Approval claim owner cannot be flushed; preserve claim for repair."
 	return ""
 
+func release_creature_claim(creature_id: String) -> String:
+	if not Blueprint.valid_id(creature_id):
+		return "Invalid creature claim identity."
+	return _release_claim(creature_id, 0)
+
 func _release_claim(draft_id: String, revision: int) -> String:
 	var path := ProjectSettings.globalize_path(directory.path_join(_key(draft_id, revision) + ".claim"))
 	var owner_file := FileAccess.open(path.path_join("owner.json"), FileAccess.READ)

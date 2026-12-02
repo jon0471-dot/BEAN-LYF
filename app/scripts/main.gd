@@ -1300,6 +1300,11 @@ func _flush_approval_outbox(draft_id: String, draft_revision: int) -> void:
 		return # durable outbox and intent remain available for a later retry
 	entry = approval_journal.load_intent(draft_id, draft_revision)
 	if entry.get("error", "").is_empty() and entry.steps.has("studio_draft_link"):
+		if int(entry.plan.get("typed_revision", 0)) > 0:
+			var release_error: String = approval_journal.release_creature_claim(str(entry.creature_id))
+			if not release_error.is_empty():
+				approval_recovery_error += "Creature claim release requires review: " + release_error + "; "
+				return
 		approval_journal.mark(entry, "outbox_acknowledged", "COMPLETED")
 
 
@@ -1316,8 +1321,10 @@ func _approve_studio_creature(raw_blueprint: Dictionary, requested_habitat_id: S
 		if str(entry.get("state", "")) == "COMPLETED":
 			return {"error": "", "creature_id": str(entry.creature_id), "operation_id": str(entry.operation_id), "blueprint_revision": int(entry.plan.typed_revision) + 1, "pending_sync": false}
 		return ApprovalRecovery.new(self, approval_journal).resume(entry)
-	if not current.get("error", "").is_empty() or int(current.revision) != draft_revision or str(current.snapshot.get("approved_creature_id", "")) != "":
+	if not current.get("error", "").is_empty() or int(current.revision) != draft_revision or str(current.snapshot.get("approved_creature_id", "")) not in ["", existing_id]:
 		return {"error": "Draft revision changed or is already approved; reload before approval."}
+	if not existing_id.is_empty() and (int(current.snapshot.get("base_creature_revision", -1)) != expected_typed_revision or expected_typed_revision < 1):
+		return {"error": "Draft base creature revision is missing or differs from the selected revision; resolve explicitly with a new draft."}
 	return _approve_imagination_creature(raw_blueprint, requested_habitat_id, existing_id, expected_typed_revision,
 		{"draft_id": draft_id, "draft_revision": draft_revision, "draft_prompt": str(studio.draft_prompt)})
 

@@ -5,6 +5,8 @@ const Catalog = preload("res://scripts/creature/creature_catalog.gd")
 const Blueprint = preload("res://scripts/forge/blueprint.gd")
 var app
 var journal
+var _creature_claimed := false
+var _claimed_creature := ""
 
 func _init(owner, ledger) -> void:
 	app = owner
@@ -15,6 +17,9 @@ func _same(left: Variant, right: Variant) -> bool:
 
 func _block(entry: Dictionary, message: String, conflict: bool = false) -> Dictionary:
 	var updated: Dictionary = journal.mark(entry, "", "REPAIR_REQUIRED" if conflict else "RECONCILING", message)
+	if _creature_claimed:
+		journal.release_creature_claim(_claimed_creature)
+		_creature_claimed = false
 	return {"error": "Approval %s: %s" % [str(entry.operation_id), message],
 		"state": str(updated.get("state", "REPAIR_REQUIRED"))}
 
@@ -47,12 +52,25 @@ func resume(entry: Dictionary) -> Dictionary:
 	if not draft_before.get("error", "").is_empty():
 		return _block(entry, "Studio draft is missing or unreadable before reconciliation: " + str(draft_before.error), true)
 	var base_revision := int(entry.draft_revision)
+	if int(plan.typed_revision) > 0 and int(draft_before.snapshot.get("base_creature_revision", -1)) != int(plan.typed_revision):
+		return _block(entry, "Draft base creature revision conflicts with immutable operation; preserve both drafts.", true)
 	if int(draft_before.revision) not in [base_revision, base_revision + 1]:
 		return _block(entry, "Studio draft advanced beyond the approved revision; preserve for owner repair.", true)
-	if int(draft_before.revision) == base_revision and (str(draft_before.snapshot.get("approved_creature_id", "")) != "" or not _same(draft_before.snapshot.blueprint.get("body", {}), entry.blueprint.body)):
+	if int(draft_before.revision) == base_revision and (str(draft_before.snapshot.get("approved_creature_id", "")) not in ["", creature_id if int(plan.typed_revision) > 0 else ""] or not _same(draft_before.snapshot.blueprint.get("body", {}), entry.blueprint.body)):
 		return _block(entry, "Studio draft changed before approval reconciliation; preserve newer draft.", true)
 	if int(draft_before.revision) == base_revision + 1 and (str(draft_before.snapshot.get("approved_creature_id", "")) != creature_id or not _same(draft_before.snapshot.blueprint, entry.blueprint)):
 		return _block(entry, "Studio draft link conflicts with approved intent; preserve newer revision.", true)
+	if int(plan.typed_revision) > 0:
+		# Same-filesystem atomic claim serializes *different draft IDs* for the
+		# same creature. Held through local projection and remote acknowledgement.
+		var creature_claim: String = journal.claim(creature_id, 0)
+		if not creature_claim.is_empty():
+			return {"error": "Creature revision is owned by another approval; preserve draft: " + creature_claim}
+		_creature_claimed = true
+		_claimed_creature = creature_id
+		var latest_typed: Dictionary = Catalog.load_creature(creature_id)
+		if not latest_typed.get("error", "").is_empty() or int(latest_typed.revision) not in [int(plan.typed_revision), int(plan.typed_revision) + 1]:
+			return _block(entry, "Canonical creature revision changed before locked approval; resolve conflicting draft explicitly.", true)
 	var saved_forge: Dictionary = app.repo.load_creature(creature_id)
 	var forge_base := int(plan.forge_revision)
 	if saved_forge.get("error", "").is_empty():

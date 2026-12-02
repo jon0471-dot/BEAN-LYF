@@ -700,7 +700,7 @@ func _save_draft() -> void:
 	if draft_prompt.length() > 4000:
 		status_label.text = "Draft prompt exceeds 4,000 characters; shorten it before saving."
 		return
-	var saved: Dictionary = draft_store.save_draft(draft_id, blueprint, draft_prompt, draft_revision, target_creature_id)
+	var saved: Dictionary = draft_store.save_draft(draft_id, blueprint, draft_prompt, draft_revision, target_creature_id, target_creature_revision if not target_creature_id.is_empty() else -1)
 	if not str(saved.get("error", "")).is_empty():
 		status_label.text = str(saved.error)
 		status_label.add_theme_color_override("font_color", TEXT_WARN)
@@ -759,6 +759,7 @@ func _load_draft_selected(index: int) -> void:
 	draft_revision = int(snapshot.revision)
 	draft_prompt = str(snapshot.prompt)
 	target_creature_id = str(snapshot.get("approved_creature_id", ""))
+	target_creature_revision = int(snapshot.get("base_creature_revision", -1))
 	undo_stack.clear()
 	redo_stack.clear()
 	_populate_controls()
@@ -783,17 +784,14 @@ func _load_creature_selected(index: int) -> void:
 		target_creature_revision = int(typed.revision)
 	target_creature_id = creature_id
 	draft_prompt = str(blueprint.description)
-	var linked: Dictionary = draft_store.find_by_creature_id(creature_id) if draft_store != null else {"error": ""}
-	if str(linked.get("error", "")).is_empty():
-		draft_id = str(linked.snapshot.draft_id)
-		draft_revision = int(linked.snapshot.revision)
-	else:
-		draft_id = Blueprint.uuid()
-		draft_revision = 0
-		if draft_store != null:
-			var baseline_saved: Dictionary = draft_store.save_draft(draft_id, blueprint, draft_prompt, 0, creature_id)
-			if str(baseline_saved.get("error", "")).is_empty():
-				draft_revision = int(baseline_saved.revision)
+	# Each editing session starts a new draft at the selected canonical base.
+	# Reusing an earlier approved draft could silently inherit its old base.
+	draft_id = Blueprint.uuid()
+	draft_revision = 0
+	if draft_store != null:
+		var baseline_saved: Dictionary = draft_store.save_draft(draft_id, blueprint, draft_prompt, 0, creature_id, target_creature_revision)
+		if str(baseline_saved.get("error", "")).is_empty():
+			draft_revision = int(baseline_saved.revision)
 	undo_stack.clear()
 	redo_stack.clear()
 	_populate_controls()

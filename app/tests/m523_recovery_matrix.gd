@@ -75,7 +75,7 @@ func run_matrix() -> void:
 		setup.queue_free()
 		await process_frame
 	if phase == "kill":
-		var draft: Dictionary = drafts.save_draft(DRAFT_ID, candidate, "MIRA aquatic", 0)
+		var draft: Dictionary = drafts.save_draft(DRAFT_ID, candidate, "MIRA aquatic", 0, existing_id, expected_revision if not existing_id.is_empty() else -1)
 		if not draft.get("error", "").is_empty(): _fail("draft seed failed: " + str(draft.error), 3); return
 	var app: Main = load("res://scenes/main.tscn").instantiate() as Main
 	app.repo = repo
