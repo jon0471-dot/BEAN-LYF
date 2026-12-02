@@ -1591,15 +1591,22 @@
     "platform": "proposed standard public GitHub-hosted ubuntu-24.04, manual workflow only",
     "mechanism": "host exact-commit git archive SHA-256 delivered by local NoCloud base64 seed, guest manifest commit+digest checked on each boot, pinned Ubuntu/Godot and fresh qcow2 overlays",
     "process_boundary": "whole disposable guest OS, not host OS or physical power loss",
-    "result": "UNTESTED overall: private archive verified and Godot boot reached on hosted guest, but no complete nine-stage matrix. Run 46845932903 first-stage recovery failed (marker lost after QEMU termination); run 46849107202 first-stage recovery failed; run 46852680188 Godot import remained active at 30-minute preparation deadline. More tests pending.",
+    "result": "FAILED first-stage guest OS-crash recovery: hosted run 46874678402 rebooted after isolated QEMU termination and inspector reported truncated/invalid approval intent; nine-stage matrix NOT completed. Earlier 46864470918 first-stage repeated reconciliation failed. No independent cross-draft, claim/reclaimer or offline-ack guest-crash execution.",
     "artifact": "tools/m523_ci_guest_provision.py; tools/m523_vm_crash.py; .github/workflows/riishe-windows-verify.yml; docs/M5_2_3_4_CI_DURABILITY.md",
-    "source_handoff": "host exact commit archive verified in guest by run 46852680188; guest project import and nine-stage recovery remain unproven"
+    "source_handoff": "PASSED on hosted guest: exact private host archive delivered via seed, SHA-256 verified, official Godot installed and project import reached; guest-crash acceptance FAILED",
+    "acceptance": "BLOCKED: genuine first-stage OS crash found truncated approval intent; remaining checkpoints and guest-specific safeguards untested"
   },
   "m5235_physical_power_loss": {
     "platform": "no dedicated power-cut hardware",
     "mechanism": "none",
     "process_boundary": "actual physical power and retained device",
     "result": "BLOCKED/UNTESTED independently of guest OS failure",
+    "artifact": "docs/M5_2_3_4_CI_DURABILITY.md"
+  },
+  "m5235_isolated_storage_loss": {
+    "platform": "hosted ubuntu-24.04 runner",
+    "mechanism": "dm-flakey probe",
+    "result": "BLOCKED/UNTESTED: unavailable or permission denied; runner root disk not faulted",
     "artifact": "docs/M5_2_3_4_CI_DURABILITY.md"
   }
 }
