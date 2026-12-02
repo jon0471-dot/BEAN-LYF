@@ -16,7 +16,10 @@ import re
 import socket
 import subprocess
 import time
-from tools.m523_source_handoff import validate as validate_source
+try:
+    from m523_source_handoff import validate as validate_source  # direct CLI: tools/ on sys.path
+except ModuleNotFoundError:
+    from tools.m523_source_handoff import validate as validate_source  # unit-test import
 
 IMAGE_URL = 'https://cloud-images.ubuntu.com/releases/noble/release-20260801/ubuntu-24.04-server-cloudimg-amd64.img'
 IMAGE_SHA256 = '0533b0655c32e68b31d792ecd6ccfca95abdbc536c4446874fe0513bd4140ffe'
