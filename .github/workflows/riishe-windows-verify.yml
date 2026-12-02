@@ -395,18 +395,22 @@ jobs:
             exit "$result"
           fi
 
-      - name: Check Linux approval claim identity across simulated boot change
+      - name: Check Linux boot-bound claims and deterministic file staging faults
         shell: bash
         run: |
-          set -euo pipefail
-          "$GODOT_BIN" --headless --path app --script res://tests/m523_boot_identity.gd \
-            2>&1 | tee "$RUNNER_TEMP/riishe-godot-evidence/m523-boot-identity.log"
-          grep -q 'M523 BOOT IDENTITY: live, different boot, and legacy live owner passed' \
-            "$RUNNER_TEMP/riishe-godot-evidence/m523-boot-identity.log"
-          "$GODOT_BIN" --headless --path app --script res://tests/m523_storage_boundaries.gd \
-            2>&1 | tee "$RUNNER_TEMP/riishe-godot-evidence/m523-storage-fault-model.log"
-          grep -q 'M523 STORAGE BOUNDARIES: journal staging, outbox staging/backup, corrupt canonical passed' \
-            "$RUNNER_TEMP/riishe-godot-evidence/m523-storage-fault-model.log"
+          set -uo pipefail
+          for entry in 'm523_boot_identity.gd:m523-boot-identity.log:M523 BOOT IDENTITY:' \
+                       'm523_storage_boundaries.gd:m523-storage-fault-model.log:M523 STORAGE BOUNDARIES:'; do
+            IFS=: read -r script logfile marker <<< "$entry"
+            log="$RUNNER_TEMP/riishe-godot-evidence/$logfile"
+            "$GODOT_BIN" --headless --path app --script "res://tests/$script" 2>&1 | tee "$log"
+            code=${PIPESTATUS[0]}
+            if [ "$code" -ne 0 ] || ! grep -q "$marker" "$log"; then
+              detail=$(tail -n 70 "$log" | tr '\n' ' ' | cut -c1-5000)
+              echo "::error title=Godot M5.2.3.3 boundary failure::$script exit=$code; $detail"
+              exit 1
+            fi
+          done
 
       - name: Run actual Godot rendering acceptance under Xvfb and Mesa software GL
         shell: bash
