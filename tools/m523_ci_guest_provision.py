@@ -55,7 +55,7 @@ def guest_script(commit: str, source_sha256: str) -> str:
     return '''#!/bin/bash
 set -euo pipefail
 exec > >(tee -a /var/log/bean-durability-prepare.log) 2>&1
-trap 'touch /var/lib/bean-durability-failed' ERR
+trap 'echo M523_PREP_FAILED_LINE=$LINENO; touch /var/lib/bean-durability-failed' ERR
 export DEBIAN_FRONTEND=noninteractive
 mkdir -p /opt/bean
 # Local NoCloud seed only: no private-repository network access or Git metadata.
@@ -83,10 +83,16 @@ awk '{ name=$2; sub(/^\\*/, "", name); sub(/^\\.\\//, "", name); if (name == "__
 test "$(wc -l < godot-checksum.txt)" -eq 1
 sha512sum --check --strict godot-checksum.txt
 echo '__GODOT_SHA256__  __GODOT_FILE__' | sha256sum --check --strict
+echo M523_PREP_GODOT_ARCHIVE_VERIFIED
 unzip -q '__GODOT_FILE__'
+echo M523_PREP_GODOT_EXTRACTED
 install -m 755 Godot_v4.7.2-stable_linux.x86_64 /opt/bean/Godot_4.7.2
-/opt/bean/Godot_4.7.2 --version | grep '^4\\.7\\.2\\.stable\\.official'
+ldd /opt/bean/Godot_4.7.2 | grep 'not found' && { echo M523_GODOT_RUNTIME_DEPENDENCY_MISSING; exit 1; } || true
+godot_version=$(/opt/bean/Godot_4.7.2 --version 2>&1) || { code=$?; echo "M523_GODOT_STARTUP_EXIT=$code OUTPUT=$godot_version" | tail -c 700; exit 1; }
+echo "M523_PREP_GODOT_VERSION=$godot_version"
+[[ $godot_version == 4.7.2.stable.official* ]]
 /opt/bean/Godot_4.7.2 --headless --path /home/bean/BEAN-LYF/app --editor --import
+echo M523_PREP_GODOT_IMPORTED
 df -h /
 test "$(df --output=avail -B1 / | tail -1 | tr -d ' ')" -ge 1073741824
 python3 /home/bean/BEAN-LYF/tests/m523_vm_guest.py --help >/dev/null
@@ -134,7 +140,7 @@ def provision(directory: Path, commit: str, archive: Path, source_sha256: str) -
              'ssh_keys': {'ed25519_private': hostkey.read_text(),
                           'ed25519_public': (directory / 'guest_host_ed25519.pub').read_text().strip()},
              'package_update': True,
-             'packages': ['openssh-server', 'python3', 'python3-pip', 'curl', 'unzip', 'ca-certificates', 'libfontconfig1', 'libx11-6'],
+             'packages': ['openssh-server', 'python3', 'python3-pip', 'curl', 'unzip', 'ca-certificates', 'libfontconfig1', 'libx11-6', 'libxcursor1', 'libxinerama1', 'libxrandr2', 'libxi6', 'libgl1', 'libasound2t64', 'libudev1'],
              'write_files': [{'path': '/var/lib/bean-source.tar.gz', 'permissions': '0600', 'encoding': 'b64',
                               'content': base64.b64encode(archive.read_bytes()).decode('ascii')},
                              {'path': '/usr/local/bin/bean-prepare.sh', 'permissions': '0755',
@@ -152,7 +158,7 @@ def provision(directory: Path, commit: str, archive: Path, source_sha256: str) -
     with socket.socket() as listener:
         listener.bind(('127.0.0.1', 0))
         port = listener.getsockname()[1]
-    cmd = ['qemu-system-x86_64', '-accel', 'tcg', '-m', '2048', '-smp', '2',
+    cmd = ['qemu-system-x86_64', '-accel', 'tcg', '-cpu', 'max', '-m', '4096', '-smp', '2',
            '-nographic', '-no-reboot', '-drive', f'file={base},format=qcow2,if=virtio',
            '-drive', f'file={seed},format=raw,media=cdrom,readonly=on',
            '-nic', f'user,hostfwd=tcp:127.0.0.1:{port}-:22']
@@ -184,7 +190,13 @@ def provision(directory: Path, commit: str, archive: Path, source_sha256: str) -
                     raise RuntimeError('Guest preparation failed: ' + detail.stdout[-3500:])
                 time.sleep(5)
             else:
-                raise TimeoutError('Guest did not reach verified preparation marker within 30 minutes')
+                try:
+                    status = subprocess.run(ssh + ['tail -n 12 /var/log/bean-durability-prepare.log; ps -eo comm,stat | grep -E "Godot|cloud-init|unzip" | head -n 10'],
+                                            capture_output=True, text=True, timeout=25)
+                    detail = status.stdout[-1200:].replace('\n', ' | ')
+                except subprocess.TimeoutExpired:
+                    detail = 'SSH status probe timed out'
+                raise TimeoutError('Guest did not reach verified preparation marker within 30 minutes; status: ' + detail)
             manifest = json.loads(run(*ssh, 'cat /home/bean/BEAN-LYF/.m523-source-manifest.json', timeout=20).stdout)
             if manifest != {'commit': commit, 'source_sha256': source_sha256}:
                 raise RuntimeError('Guest source manifest differs from triggering commit or archive hash')
@@ -232,8 +244,11 @@ def main() -> int:
                    'qemu_log_tail': tail, 'cloud_source': IMAGE_URL,
                    'pinned_sha256': IMAGE_SHA256, 'commit': args.commit}
         (args.evidence.parent / 'guest-provision-failure.json').write_text(json.dumps(failure, indent=2) + '\n')
-        detail = (str(exc) + ' | QEMU log tail: ' + tail)[-7000:].replace('\n', ' | ').replace('%', '%25')
+        reason = str(exc)
+        detail = (reason[:320] + ' [end of reason] ' + reason[-560:]).replace('\n', ' | ').replace('%', '%25')
         print('::error title=Disposable guest provisioning failed::' + detail, flush=True)
+        if tail:
+            print('M523 QEMU diagnostic tail: ' + tail[-1500:].replace('\n', ' | '), flush=True)
         return 1
     args.evidence.write_text(json.dumps(result, indent=2) + '\n')
     print('M523 PREPARED GUEST: ' + json.dumps(result))
