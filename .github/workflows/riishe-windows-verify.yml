@@ -923,6 +923,7 @@ jobs:
             --ssh-key "$RUNNER_TEMP/m523-guest-test/id_ed25519" --ssh-user bean \
             --guest-repo /home/bean/BEAN-LYF --guest-godot /opt/bean/Godot_4.7.2 \
             --expected-commit "$GITHUB_SHA" --source-sha256 "$source_sha" --scratch "$RUNNER_TEMP" \
+            --ram-mb 4096 \
             --evidence "$RUNNER_TEMP/m523-evidence/guest-crash.json" \
             --ack-disposable-vm I_CONFIRM_DISPOSABLE_VM
       - name: Publish bounded evidence summary and clean disposable disks

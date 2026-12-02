@@ -86,7 +86,7 @@ def run_case(args: argparse.Namespace, stage: str, base_hash: str) -> dict:
             listener.bind(('127.0.0.1', 0))
             port = listener.getsockname()[1]
         vm_command = ['qemu-system-x86_64', '-m', str(args.ram_mb), '-smp', '2',
-                      '-accel', 'tcg', '-nographic', '-no-reboot',
+                      '-accel', 'tcg', '-cpu', 'max', '-nographic', '-no-reboot',
                       '-drive', 'file=' + str(overlay) + ',if=virtio,format=qcow2',
                       '-nic', f'user,hostfwd=tcp:127.0.0.1:{port}-:22']
         ssh = ['ssh', '-p', str(port), '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=4',

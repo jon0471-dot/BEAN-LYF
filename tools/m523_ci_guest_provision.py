@@ -88,7 +88,7 @@ unzip -q '__GODOT_FILE__'
 echo M523_PREP_GODOT_EXTRACTED
 install -m 755 Godot_v4.7.2-stable_linux.x86_64 /opt/bean/Godot_4.7.2
 ldd /opt/bean/Godot_4.7.2 | grep 'not found' && { echo M523_GODOT_RUNTIME_DEPENDENCY_MISSING; exit 1; } || true
-godot_version=$(/opt/bean/Godot_4.7.2 --version 2>&1) || { echo "M523_GODOT_STARTUP_FAILED=$godot_version" | tail -c 700; exit 1; }
+godot_version=$(/opt/bean/Godot_4.7.2 --version 2>&1) || { code=$?; echo "M523_GODOT_STARTUP_EXIT=$code OUTPUT=$godot_version" | tail -c 700; exit 1; }
 echo "M523_PREP_GODOT_VERSION=$godot_version"
 [[ $godot_version == 4.7.2.stable.official* ]]
 /opt/bean/Godot_4.7.2 --headless --path /home/bean/BEAN-LYF/app --editor --import
@@ -158,7 +158,7 @@ def provision(directory: Path, commit: str, archive: Path, source_sha256: str) -
     with socket.socket() as listener:
         listener.bind(('127.0.0.1', 0))
         port = listener.getsockname()[1]
-    cmd = ['qemu-system-x86_64', '-accel', 'tcg', '-m', '2048', '-smp', '2',
+    cmd = ['qemu-system-x86_64', '-accel', 'tcg', '-cpu', 'max', '-m', '4096', '-smp', '2',
            '-nographic', '-no-reboot', '-drive', f'file={base},format=qcow2,if=virtio',
            '-drive', f'file={seed},format=raw,media=cdrom,readonly=on',
            '-nic', f'user,hostfwd=tcp:127.0.0.1:{port}-:22']
