@@ -232,8 +232,10 @@ def main() -> int:
                    'qemu_log_tail': tail, 'cloud_source': IMAGE_URL,
                    'pinned_sha256': IMAGE_SHA256, 'commit': args.commit}
         (args.evidence.parent / 'guest-provision-failure.json').write_text(json.dumps(failure, indent=2) + '\n')
-        detail = (str(exc) + ' | QEMU log tail: ' + tail)[-7000:].replace('\n', ' | ').replace('%', '%25')
+        detail = str(exc)[:800].replace('\n', ' | ').replace('%', '%25')
         print('::error title=Disposable guest provisioning failed::' + detail, flush=True)
+        if tail:
+            print('M523 QEMU diagnostic tail: ' + tail[-1500:].replace('\n', ' | '), flush=True)
         return 1
     args.evidence.write_text(json.dumps(result, indent=2) + '\n')
     print('M523 PREPARED GUEST: ' + json.dumps(result))
