@@ -87,7 +87,10 @@ def run(phase: str, checkpoint: str, store: Path, godot: str) -> dict:
                     raise RuntimeError('Reconciliation changed ' + key)
             states.append(state)
         if states[0] != states[1] or states[0]['journal_state'] != 'COMPLETED':
-            raise RuntimeError('Repeated reconciliation was not idempotent')
+            changed = {key: [states[0].get(key), states[1].get(key)]
+                       for key in states[0].keys() | states[1].keys()
+                       if states[0].get(key) != states[1].get(key)}
+            raise RuntimeError('Repeated reconciliation was not idempotent: ' + json.dumps(changed)[:900])
         with sqlite3.connect(service_data / 'bean-ai.sqlite3') as db:
             integrity = db.execute('PRAGMA integrity_check').fetchone()[0]
             events = db.execute('SELECT creature_id,event_id,sequence FROM creature_events').fetchall()
