@@ -1525,9 +1525,9 @@
   "windows_pid_reuse": {
     "platform": "Windows Server 2025 hosted CI plus deterministic Godot simulation",
     "mechanism": "native System.Diagnostics.Process.StartTime UTC ticks via PowerShell; per-claim random ownership token; injected same-PID creation-time replacement",
-    "process_boundary": "native real child creation/termination/restart; deterministic Godot PID reuse and token rejection; Godot Windows owner forced-termination restart pending next CI",
-    "result": "PASSED native Pester 3/3 and Windows Godot deterministic simulation on run 46804708918; actual Windows Godot owner restart not yet run",
-    "artifact": "https://github.com/jon0471-dot/BEAN-LYF/actions/runs/46804708918; tests/windows/ApprovalOwner.Tests.ps1; app/tests/m523_windows_identity.gd"
+    "process_boundary": "real Windows Godot owner forced termination and two independent process restarts on same claim; native child creation/termination/restart; deterministic same-PID creation-time simulation and token rejection",
+    "result": "PASSED on hosted Windows CI run 46807123547: Pester 13/13 (3 new native tests), Godot deterministic PID-reuse/unknown-owner/token test, forced Godot owner termination and two idempotent restarts; natural PID reuse not observed",
+    "artifact": "https://github.com/jon0471-dot/BEAN-LYF/actions/runs/46807123547; Windows artifact riishe-windows-verification-46807123547/windows-godot-owner-restart.json"
   },
   "os_crash": {
     "platform": "current hosted sandbox / CI",

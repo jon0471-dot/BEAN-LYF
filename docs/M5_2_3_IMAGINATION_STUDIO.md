@@ -155,3 +155,10 @@ accessible disposable VM, `/dev/kvm`, `qemu-system-x86_64`, `virsh`,
 The OS-crash and genuine power-loss gates remain **BLOCKED/UNTESTED**. A separate
 retained-disk disposable VM and controlled storage-fault apparatus are needed
 before those gates can be accepted. M5.2.3 remains open; do not start M5.3.
+
+Windows owner gate update: official run `46807123547` passed the native process
+probe tests, deterministic Godot PID-reuse simulation, and a real marked Godot
+owner force-termination followed by two idempotent Godot process restarts on
+the same claim. The console launcher PID was not the marked child PID. This is
+a process termination test, **not** an OS crash or genuine power loss. The
+separate OS-crash and power-loss gates above remain blocked.

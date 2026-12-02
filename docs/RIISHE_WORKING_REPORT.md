@@ -593,3 +593,16 @@ Linux Godot import/runtime, paired restart and all historical SIGKILL,
 contention, cross-draft and offline-ack steps passed. A further real Windows
 Godot owner termination/restart case has been queued for the next revision;
 this run alone does not establish that case or either OS/power-loss gate.
+
+Final Windows process-identity follow-up: CI
+[46807123547](https://github.com/jon0471-dot/BEAN-LYF/actions/runs/46807123547)
+passed both jobs. Windows Pester 13/13 and the native Godot identity simulation
+passed. A real Godot child was force-terminated after a live-owner checkpoint;
+two fresh Godot processes recovered and repeated reconciliation with stable
+operation ID/digest, `COMPLETED`, zero pending and no claim. The Windows console
+launcher PID differs from the game child PID; the harness explicitly verifies
+and kills the marked child. Earlier runs 46805191183, 46805830919 and
+46806471365 failed the initial Windows harness, not the Linux regressions;
+they must not be counted as passing. Natural PID reuse, whole-OS shutdown and
+real power loss remain untested. Python local: 119 repository tests (4 skipped),
+12 app tests; Windows Pester 13/13. M5.2.3 remains in progress.
