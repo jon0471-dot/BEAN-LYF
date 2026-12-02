@@ -1346,6 +1346,11 @@ func _approve_studio_creature(raw_blueprint: Dictionary, requested_habitat_id: S
 		return {"error": "Draft revision changed or is already approved; reload before approval."}
 	if not existing_id.is_empty() and (int(current.snapshot.get("base_creature_revision", -1)) != expected_typed_revision or expected_typed_revision < 1):
 		return {"error": "Draft base creature revision is missing or differs from the selected revision; resolve explicitly with a new draft."}
+	if not existing_id.is_empty():
+		var current_typed: Dictionary = CreatureTypedCatalog.load_creature(existing_id)
+		if current_typed.get("error", "").is_empty() and int(current_typed.revision) != expected_typed_revision:
+			var conflict: Dictionary = approval_journal.record_revision_conflict(draft_id, draft_revision, existing_id, raw_blueprint, expected_typed_revision, int(current_typed.revision))
+			return {"error": "REPAIR_REQUIRED: Creature revision advanced; preserve the draft and explicitly create a new draft from the latest creature. " + str(conflict.get("error", ""))}
 	return _approve_imagination_creature(raw_blueprint, requested_habitat_id, existing_id, expected_typed_revision,
 		{"draft_id": draft_id, "draft_revision": draft_revision, "draft_prompt": str(studio.draft_prompt)})
 
@@ -1480,7 +1485,8 @@ func _approve_imagination_creature(raw_blueprint: Dictionary, requested_habitat_
 	if not draft_context.is_empty():
 		for pending in approval_journal.list_pending():
 			if pending.get("error", "").is_empty() and str(pending.creature_id) == str(candidate.id):
-				return {"error": "Another approval for this creature requires reconciliation: " + str(pending.operation_id)}
+				var conflict: Dictionary = approval_journal.record_revision_conflict(str(draft_context.draft_id), int(draft_context.draft_revision), str(candidate.id), candidate, typed_revision, typed_revision)
+				return {"error": "REPAIR_REQUIRED: Another approval for this creature requires reconciliation: " + str(pending.operation_id) + "; " + str(conflict.get("error", ""))}
 		var immutable_plan := {
 			"forge_blueprint": projection.blueprint.duplicate(true),
 			"profile": profile.duplicate(true),

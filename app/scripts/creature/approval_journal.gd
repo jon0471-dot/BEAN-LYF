@@ -277,6 +277,15 @@ func prepare(draft_id: String, draft_revision: int, creature_id: String, bluepri
 		return {"error": error}
 	return load_intent(draft_id, draft_revision)
 
+func record_revision_conflict(draft_id: String, draft_revision: int, creature_id: String, blueprint: Dictionary, expected_revision: int, actual_revision: int) -> Dictionary:
+	# A losing draft is retained unchanged; its immutable intent makes the
+	# resolution-required state discoverable on the next startup/retry.
+	var entry := prepare(draft_id, draft_revision, creature_id, blueprint,
+		{"conflict": "stale_creature_revision", "base_creature_revision": expected_revision, "observed_creature_revision": actual_revision})
+	if not entry.get("error", "").is_empty() or str(entry.get("state", "")) == "REPAIR_REQUIRED":
+		return entry
+	return mark(entry, "", "REPAIR_REQUIRED", "A different draft owns or advanced this creature revision; preserve both drafts and explicitly create a new draft from the latest approved creature.")
+
 func mark_delivery(entry: Dictionary, delivery: String) -> Dictionary:
 	var draft_id := str(entry.get("draft_id", ""))
 	var revision := int(entry.get("draft_revision", -1))

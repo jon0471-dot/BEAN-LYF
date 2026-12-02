@@ -29,6 +29,8 @@ func _step(entry: Dictionary, label: String) -> Dictionary:
 func resume(entry: Dictionary) -> Dictionary:
 	if not entry.get("error", "").is_empty():
 		return {"error": str(entry.error)}
+	if str(entry.get("state", "")) == "REPAIR_REQUIRED" and str(entry.get("plan", {}).get("conflict", "")) == "stale_creature_revision":
+		return {"error": "Approval revision conflict requires explicit owner resolution; preserved operation " + str(entry.operation_id), "state": "REPAIR_REQUIRED"}
 	var claim_error: String = journal.claim(str(entry.draft_id), int(entry.draft_revision))
 	if not claim_error.is_empty():
 		return {"error": "Approval is owned or requires repair: " + claim_error}
