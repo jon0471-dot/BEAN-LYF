@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import tarfile
@@ -31,7 +32,8 @@ class SourceHandoffTests(unittest.TestCase):
             archive = Path(temp) / 'source.tar.gz'
             sha = handoff.create(ROOT, head, archive)
             self.assertEqual(sha, handoff.sha256(archive))
-            self.assertEqual(archive.stat().st_mode & 0o777, 0o600)
+            if os.name != 'nt':  # Windows exposes ACLs, not POSIX mode bits.
+                self.assertEqual(archive.stat().st_mode & 0o777, 0o600)
             with tarfile.open(archive, 'r:gz') as tar:
                 paths = set(tar.getnames())
                 self.assertIn('BEAN-LYF/app/project.godot', paths)
