@@ -55,7 +55,7 @@ def guest_script(commit: str, source_sha256: str) -> str:
     return '''#!/bin/bash
 set -euo pipefail
 exec > >(tee -a /var/log/bean-durability-prepare.log) 2>&1
-trap 'touch /var/lib/bean-durability-failed' ERR
+trap 'echo M523_PREP_FAILED_LINE=$LINENO; touch /var/lib/bean-durability-failed' ERR
 export DEBIAN_FRONTEND=noninteractive
 mkdir -p /opt/bean
 # Local NoCloud seed only: no private-repository network access or Git metadata.
@@ -83,10 +83,15 @@ awk '{ name=$2; sub(/^\\*/, "", name); sub(/^\\.\\//, "", name); if (name == "__
 test "$(wc -l < godot-checksum.txt)" -eq 1
 sha512sum --check --strict godot-checksum.txt
 echo '__GODOT_SHA256__  __GODOT_FILE__' | sha256sum --check --strict
+echo M523_PREP_GODOT_ARCHIVE_VERIFIED
 unzip -q '__GODOT_FILE__'
+echo M523_PREP_GODOT_EXTRACTED
 install -m 755 Godot_v4.7.2-stable_linux.x86_64 /opt/bean/Godot_4.7.2
-[[ $(/opt/bean/Godot_4.7.2 --version) == 4.7.2.stable.official* ]]
+godot_version=$(/opt/bean/Godot_4.7.2 --version)
+echo "M523_PREP_GODOT_VERSION=$godot_version"
+[[ $godot_version == 4.7.2.stable.official* ]]
 /opt/bean/Godot_4.7.2 --headless --path /home/bean/BEAN-LYF/app --editor --import
+echo M523_PREP_GODOT_IMPORTED
 df -h /
 test "$(df --output=avail -B1 / | tail -1 | tr -d ' ')" -ge 1073741824
 python3 /home/bean/BEAN-LYF/tests/m523_vm_guest.py --help >/dev/null
