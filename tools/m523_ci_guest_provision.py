@@ -85,7 +85,7 @@ sha512sum --check --strict godot-checksum.txt
 echo '__GODOT_SHA256__  __GODOT_FILE__' | sha256sum --check --strict
 unzip -q '__GODOT_FILE__'
 install -m 755 Godot_v4.7.2-stable_linux.x86_64 /opt/bean/Godot_4.7.2
-/opt/bean/Godot_4.7.2 --version | grep '^4\\.7\\.2\\.stable\\.official'
+[[ $(/opt/bean/Godot_4.7.2 --version) == 4.7.2.stable.official* ]]
 /opt/bean/Godot_4.7.2 --headless --path /home/bean/BEAN-LYF/app --editor --import
 df -h /
 test "$(df --output=avail -B1 / | tail -1 | tr -d ' ')" -ge 1073741824
@@ -232,7 +232,8 @@ def main() -> int:
                    'qemu_log_tail': tail, 'cloud_source': IMAGE_URL,
                    'pinned_sha256': IMAGE_SHA256, 'commit': args.commit}
         (args.evidence.parent / 'guest-provision-failure.json').write_text(json.dumps(failure, indent=2) + '\n')
-        detail = str(exc)[:800].replace('\n', ' | ').replace('%', '%25')
+        reason = str(exc)
+        detail = (reason[:320] + ' [end of reason] ' + reason[-560:]).replace('\n', ' | ').replace('%', '%25')
         print('::error title=Disposable guest provisioning failed::' + detail, flush=True)
         if tail:
             print('M523 QEMU diagnostic tail: ' + tail[-1500:].replace('\n', ' | '), flush=True)
