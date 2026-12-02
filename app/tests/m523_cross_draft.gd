@@ -74,6 +74,13 @@ func run_test() -> void:
 		var creature_id := str(losing.snapshot.approved_creature_id)
 		var canonical: Dictionary = Catalog.load_creature(creature_id)
 		if canonical.get("error", "") != "" or int(canonical.revision) != 2: fail("winner is not r2 before explicit resolution"); return
+		var stale_studio = app.pages["imagination"]
+		stale_studio.draft_id = losing_id
+		stale_studio.draft_revision = int(losing.revision)
+		stale_studio.draft_prompt = "edit"
+		var stale: Dictionary = app._approve_studio_creature(losing.snapshot.blueprint, "", creature_id, int(losing.snapshot.base_creature_revision), stale_studio)
+		if not str(stale.get("error", "")).contains("conflict") or int(Catalog.load_creature(creature_id).revision) != 2:
+			fail("stale draft replay did not preserve the winning revision: " + str(stale)); return
 		var rebased: Dictionary = losing.snapshot.blueprint.duplicate(true)
 		rebased.id = creature_id
 		var saved: Dictionary = drafts.save_draft(RESOLVED, rebased, "explicit conflict resolution", 0, creature_id, 2)
