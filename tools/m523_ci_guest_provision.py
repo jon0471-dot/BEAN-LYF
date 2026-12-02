@@ -190,7 +190,13 @@ def provision(directory: Path, commit: str, archive: Path, source_sha256: str) -
                     raise RuntimeError('Guest preparation failed: ' + detail.stdout[-3500:])
                 time.sleep(5)
             else:
-                raise TimeoutError('Guest did not reach verified preparation marker within 30 minutes')
+                try:
+                    status = subprocess.run(ssh + ['tail -n 12 /var/log/bean-durability-prepare.log; ps -eo comm,stat | grep -E "Godot|cloud-init|unzip" | head -n 10'],
+                                            capture_output=True, text=True, timeout=25)
+                    detail = status.stdout[-1200:].replace('\n', ' | ')
+                except subprocess.TimeoutExpired:
+                    detail = 'SSH status probe timed out'
+                raise TimeoutError('Guest did not reach verified preparation marker within 30 minutes; status: ' + detail)
             manifest = json.loads(run(*ssh, 'cat /home/bean/BEAN-LYF/.m523-source-manifest.json', timeout=20).stdout)
             if manifest != {'commit': commit, 'source_sha256': source_sha256}:
                 raise RuntimeError('Guest source manifest differs from triggering commit or archive hash')
