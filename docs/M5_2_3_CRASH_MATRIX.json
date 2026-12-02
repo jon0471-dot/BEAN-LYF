@@ -1555,15 +1555,15 @@
     "platform": "Linux sandbox; official Godot Linux runner scheduled for test-only file staging checks",
     "mechanism": "SQLite pre-COMMIT rollback; test-only torn temporary journal/outbox bytes and backup-only outbox; neither is a block-device cache fault",
     "process_boundary": "local storage API staging/read; separate from prior Linux SIGKILL and Windows process termination",
-    "result": "SIMULATED PASS: SQLite rollback and actual Godot journal/outbox staged-file fault checks passed on run 46810052064; BLOCKED/UNTESTED for isolated volatile-cache loss and actual physical power loss",
-    "artifact": "https://github.com/jon0471-dot/BEAN-LYF/actions/runs/46810052064; tests/test_m523_storage_fault.py; app/tests/m523_storage_boundaries.gd; docs/M5_2_3_3_ISOLATED_DURABILITY.md",
+    "result": "SIMULATED PASS: SQLite rollback and actual Godot journal/outbox staged-file fault checks passed on run 46810539140; BLOCKED/UNTESTED for isolated volatile-cache loss and physical power loss",
+    "artifact": "https://github.com/jon0471-dot/BEAN-LYF/actions/runs/46810539140; tests/test_m523_storage_fault.py; app/tests/m523_storage_boundaries.gd; docs/M5_2_3_3_ISOLATED_DURABILITY.md",
     "missing_capabilities": "no dmsetup, /dev/mapper/control, privileged isolated device configuration or power cut control; /dev/loop-control exists but unprivileged user cannot access; only /dev/vda host root disk visible; never fault host root disk"
   },
   "m5233_linux_boot_identity": {
     "platform": "Linux official Godot 4.7.2 runner pending",
     "mechanism": "record /proc/sys/kernel/random/boot_id with procfs start ticks; simulate different boot ID at same PID/ticks; legacy live tick-only owners fail closed",
     "process_boundary": "claim ownership after host reboot (identity simulation only, no OS crash)",
-    "result": "SIMULATED PASS on Godot Linux run 46810052064: same PID/ticks with different boot UUID rejected, legacy live tick-only owner refused; additional provably dead legacy fixture pending final CI",
-    "artifact": "https://github.com/jon0471-dot/BEAN-LYF/actions/runs/46810052064; app/tests/m523_boot_identity.gd"
+    "result": "SIMULATED PASS on official Godot 4.7.2 run 46810539140: live boot-bound identity, same PID/ticks with different boot UUID rejected, legacy live tick-only owner refused, missing legacy PID reclaimed; no VM reboot executed",
+    "artifact": "https://github.com/jon0471-dot/BEAN-LYF/actions/runs/46810539140; app/tests/m523_boot_identity.gd"
   }
 }

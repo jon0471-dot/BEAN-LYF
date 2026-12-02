@@ -627,3 +627,10 @@ check; the latter exposed the child-only behavior of Godot's Unix
 `OS.is_process_running()`, which was fixed before 46810052064. A follow-up
 fixture adds proven-dead legacy PID verification; no real guest reboot or
 power loss has been run.
+
+Final M5.2.3.3 regression on
+[46810539140](https://github.com/jon0471-dot/BEAN-LYF/actions/runs/46810539140):
+both official jobs passed, including the live/different-boot/legacy-live-and-dead
+owner identity check and Godot staged-file fault model. Local Python suites:
+123 repository tests (4 skipped) and 12 app tests. VM and real cache-loss
+harnesses have not executed; these required gates remain BLOCKED/UNTESTED.
