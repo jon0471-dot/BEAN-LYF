@@ -133,10 +133,18 @@ def provision(directory: Path, commit: str) -> dict:
             while time.monotonic() < deadline:
                 if vm.poll() is not None:
                     raise RuntimeError('Guest exited before preparation completed: ' + (directory / 'provision-qemu.log').read_text(errors='replace')[-2000:])
-                probe = subprocess.run(ssh + ['test -f /var/lib/bean-durability-ready'], capture_output=True, timeout=12)
-                if probe.returncode == 0:
-                    break
-                failed = subprocess.run(ssh + ['test -f /var/lib/bean-durability-failed'], capture_output=True, timeout=12)
+                # Under TCG, cloud-init apt activity can delay even an SSH
+                # handshake beyond the per-attempt timeout. Keep waiting for
+                # the bounded whole-guest deadline instead of declaring a
+                # transiently slow SSH probe to be an OS crash failure.
+                try:
+                    probe = subprocess.run(ssh + ['test -f /var/lib/bean-durability-ready'], capture_output=True, timeout=20)
+                    if probe.returncode == 0:
+                        break
+                    failed = subprocess.run(ssh + ['test -f /var/lib/bean-durability-failed'], capture_output=True, timeout=20)
+                except subprocess.TimeoutExpired:
+                    time.sleep(5)
+                    continue
                 if failed.returncode == 0:
                     detail = subprocess.run(ssh + ['tail -n 60 /var/log/bean-durability-prepare.log'], capture_output=True, text=True, timeout=15)
                     raise RuntimeError('Guest preparation failed: ' + detail.stdout[-3500:])
