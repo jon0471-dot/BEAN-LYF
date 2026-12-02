@@ -585,3 +585,11 @@ fault-model test verifies uncommitted write loss across two database reopenings.
 This does not prove OS crash or physical power-loss durability. No disposable VM
 or supported fault hardware is accessible here. The M5.2.3 gates remain open;
 see `docs/M5_2_3_CRASH_MATRIX.json` and the durability audit above.
+
+CI run [46804708918](https://github.com/jon0471-dot/BEAN-LYF/actions/runs/46804708918)
+passed both jobs: Windows Pester 13/13 (including 3 native process-instance
+cases), Windows Godot deterministic identity simulation and Python suites;
+Linux Godot import/runtime, paired restart and all historical SIGKILL,
+contention, cross-draft and offline-ack steps passed. A further real Windows
+Godot owner termination/restart case has been queued for the next revision;
+this run alone does not establish that case or either OS/power-loss gate.

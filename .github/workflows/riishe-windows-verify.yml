@@ -238,6 +238,49 @@ jobs:
           & $godot --headless --path app --script res://tests/m523_windows_identity.gd
           if ($LASTEXITCODE -ne 0) { throw 'Windows Godot claim simulation failed' }
 
+      - name: Restart real Windows Godot owner after forced termination
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $folder = Join-Path $env:RUNNER_TEMP 'godot-win64'
+          $godot = (Get-ChildItem $folder -Filter '*console*.exe' -Recurse | Select-Object -First 1).FullName
+          if (-not $godot) { $godot = (Get-ChildItem $folder -Filter 'Godot*.exe' -Recurse | Select-Object -First 1).FullName }
+          $env:M523_CLAIM_CHECKPOINT = 'windows_native_owner'
+          $env:M523_CLAIM_MARKER = Join-Path $env:RUNNER_TEMP 'm523-windows-owner.json'
+          $args = @('--headless', '--path', 'app', '--script', 'res://tests/m523_claim_recovery.gd')
+          $env:M523_CLAIM_PHASE = 'seed'
+          & $godot @args
+          if ($LASTEXITCODE -ne 0) { throw 'Could not seed real Windows Godot approval claim' }
+          $env:M523_CLAIM_PHASE = 'hold'
+          $owner = Start-Process -FilePath $godot -ArgumentList $args -PassThru -WindowStyle Hidden
+          try {
+            for ($i = 0; $i -lt 300 -and -not (Test-Path $env:M523_CLAIM_MARKER); $i++) {
+              if ($owner.HasExited) { throw 'Godot claim owner exited before checkpoint' }
+              Start-Sleep -Milliseconds 100
+            }
+            if (-not (Test-Path $env:M523_CLAIM_MARKER)) { throw 'No live-owner checkpoint' }
+            $marker = Get-Content $env:M523_CLAIM_MARKER -Raw | ConvertFrom-Json
+            if ($marker.pid -ne $owner.Id) { throw 'Owner marker PID mismatch' }
+            Stop-Process -Id $owner.Id -Force
+            $owner.WaitForExit(10000) | Out-Null
+            if (-not $owner.HasExited) { throw 'Owner was not terminated' }
+            $env:M523_CLAIM_PHASE = 'inspect'
+            $first = (& $godot @args | Out-String)
+            if ($LASTEXITCODE -ne 0 -or $first -notmatch 'M523 CLAIM ROW: ') { throw "First Windows restart recovery failed: $first" }
+            $second = (& $godot @args | Out-String)
+            if ($LASTEXITCODE -ne 0 -or $second -notmatch 'M523 CLAIM ROW: ') { throw "Second Windows restart recovery failed: $second" }
+            $a = ($first -split 'M523 CLAIM ROW: ')[1].Split("`n")[0].Trim() | ConvertFrom-Json
+            $b = ($second -split 'M523 CLAIM ROW: ')[1].Split("`n")[0].Trim() | ConvertFrom-Json
+            if ($a.operation_id -ne $b.operation_id -or $a.blueprint_sha256 -ne $b.blueprint_sha256 -or
+                $a.state -ne 'COMPLETED' -or $a.pending_count -ne 0 -or $a.claim_present) {
+              throw 'Windows restarted reconciliation changed identity, digest, or claim state'
+            }
+            [ordered]@{ mechanism='Windows Stop-Process -Force'; owner_pid=$owner.Id; owner_exited=$owner.HasExited;
+              first=$a; second=$b } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $env:RIISHE_EVIDENCE 'windows-godot-owner-restart.json')
+          } finally {
+            if (-not $owner.HasExited) { Stop-Process -Id $owner.Id -Force }
+          }
+
       - name: Run Python repository and app suites
         shell: pwsh
         run: |
