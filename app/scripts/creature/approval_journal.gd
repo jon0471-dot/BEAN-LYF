@@ -103,7 +103,7 @@ func claim(draft_id: String, revision: int) -> String:
 	var owner := _owner_record(path)
 	if owner.is_empty() or int(owner.get("pid", 0)) <= 0:
 		return "Approval claim owner metadata is invalid; preserve for manual repair."
-	if int(owner.pid) == OS.get_process_id():
+	if int(owner.pid) == OS.get_process_id() and (not OS.has_feature("linux") or str(owner.get("process_start_ticks", "")) == _process_identity(OS.get_process_id())):
 		return ""
 	_claim_checkpoint("owner_validated", path)
 	if _owner_alive(owner):

@@ -1005,37 +1005,521 @@
     "one_logical_operation": true
   },
   "m5231_hardening": {
-    "status": "in_progress_not_accepted",
+    "status": "in_progress_review_required",
     "prior_evidence": "10/10 owner SIGKILL checkpoints and 3/3 second-crash scenarios are historical M5.2.3 evidence, not M5.2.3.1 hardening evidence",
     "cross_draft_same_creature": {
-      "test": "not_run",
-      "safe": null,
-      "observation": "Draft snapshots do not persist base creature revision; Studio keeps target_creature_revision only in memory. No per-creature claim serializes different draft IDs."
+      "test": "passed_independent_process_race_and_explicit_resolution",
+      "source_run": 46802260521,
+      "checkpoint": "two_drafts_same_creature_revision_1",
+      "evidence": {
+        "schema": 1,
+        "process_pids": [
+          5584,
+          5585
+        ],
+        "attempts": [
+          {
+            "draft_id": "d8c2c482-2684-45a3-ac24-72191f4a87a1",
+            "pid": 5584,
+            "result": {
+              "blueprint_revision": 2,
+              "creature_id": "fd7bde30-947a-465d-aa0d-b9e4cc8e02f1",
+              "error": "",
+              "habitat_id": "3aa0c09a-b473-4740-806a-1e678d649a31",
+              "life_revision": 2,
+              "operation_id": "13d018c6-0dce-4994-952f-075b58ba512b",
+              "pending_sync": true
+            }
+          },
+          {
+            "draft_id": "d8c2c482-2684-45a3-ac24-72191f4a87a2",
+            "pid": 5585,
+            "result": {
+              "error": "Creature revision is owned by another approval; preserve draft: Another process owns this approval; retry after it completes."
+            }
+          }
+        ],
+        "reconciled": {
+          "approved_temperament": "first draft",
+          "base_revisions": [
+            1,
+            1
+          ],
+          "creature_id": "fd7bde30-947a-465d-aa0d-b9e4cc8e02f1",
+          "draft_revisions": [
+            2,
+            1
+          ],
+          "forge_revision": 2,
+          "life_revision": 2,
+          "states": [
+            "COMPLETED",
+            "REPAIR_REQUIRED"
+          ],
+          "typed_revision": 2
+        },
+        "explicit_resolution": {
+          "creature_id": "fd7bde30-947a-465d-aa0d-b9e4cc8e02f1",
+          "forge_revision": 3,
+          "life_revision": 3,
+          "losing_draft_revision": 1,
+          "losing_operation_state": "REPAIR_REQUIRED",
+          "new_base_revision": 2,
+          "resolved_operation_state": "COMPLETED",
+          "revision": 3
+        },
+        "sqlite_integrity": "ok",
+        "events": [
+          [
+            "fd7bde30-947a-465d-aa0d-b9e4cc8e02f1",
+            "33739f27-6843-4058-8ee5-c9c7d6fff265"
+          ],
+          [
+            "fd7bde30-947a-465d-aa0d-b9e4cc8e02f1",
+            "b15ef2dc-a248-4c63-9213-b2a88adc4da5"
+          ],
+          [
+            "fd7bde30-947a-465d-aa0d-b9e4cc8e02f1",
+            "f105f5d9-0367-4150-85cf-eb6fefcda6ce"
+          ]
+        ],
+        "one_next_revision": true
+      },
+      "mechanism": "draft base revision persisted; per-creature atomic same-directory nonempty claim; Forge snapshot CAS; typed archive verified under creature claim; losing operation REPAIR_REQUIRED, explicit new draft from r2 commits r3",
+      "passed_on_tested_linux_process_model": true,
+      "globally_accepted": false
     },
     "claim_creation_metadata": {
-      "test": "not_run",
-      "safe": null,
-      "observation": "mkdir precedes owner.json flush: termination between them leaves a claim without owner metadata and claim() returns retry rather than a verified recovery."
+      "test": "passed_six_real_SIGKILL_boundaries_plus_validation_and_contention",
+      "source_run": 46802260521,
+      "mechanism": "owner metadata flushed in unique candidate directory before same-directory atomic rename into published claim; candidate remains non-blocking if killed; Linux owner identity uses PID and procfs start ticks",
+      "checkpoints": {
+        "claim_retired": {
+          "checkpoint": "claim_retired",
+          "owner_pid": 6746,
+          "owner_exit": -9,
+          "actually_killed": true,
+          "pre_recovery": {
+            "blueprint_sha256": "9be9ae861b6d15609eaddf737dfb66027c644b774cdea49c89543e025ddc2aad",
+            "checkpoint": "claim_retired",
+            "operation_id": "d154aca3-3534-4564-b527-01f6cd5458a3",
+            "path": "/tmp/bean-m523-claim-v5s4yrjx/claim_retired-data/BEAN LYF/m523_claim_claim_retired/8889560e-9749-4c81-b2bf-aa8192c829c5_00000000000000000001.claim.reclaim.released.992d1505-fcbe-4659-81df-c2de19d89126",
+            "pid": 6746
+          },
+          "post_restart": [
+            {
+              "blueprint_sha256": "9be9ae861b6d15609eaddf737dfb66027c644b774cdea49c89543e025ddc2aad",
+              "checkpoint": "claim_retired",
+              "claim_present": false,
+              "operation_id": "d154aca3-3534-4564-b527-01f6cd5458a3",
+              "pending_count": 0,
+              "state": "COMPLETED"
+            },
+            {
+              "blueprint_sha256": "9be9ae861b6d15609eaddf737dfb66027c644b774cdea49c89543e025ddc2aad",
+              "checkpoint": "claim_retired",
+              "claim_present": false,
+              "operation_id": "d154aca3-3534-4564-b527-01f6cd5458a3",
+              "pending_count": 0,
+              "state": "COMPLETED"
+            }
+          ],
+          "recovered": true,
+          "manual_repair_required": false
+        },
+        "takeover_published": {
+          "checkpoint": "takeover_published",
+          "owner_pid": 6622,
+          "owner_exit": -9,
+          "actually_killed": true,
+          "pre_recovery": {
+            "blueprint_sha256": "f407698008dd983b0ea9ceb2584a80f1b53e02b2a779c868ec045fb1a342b62b",
+            "checkpoint": "takeover_published",
+            "operation_id": "7317b587-9b89-4080-b228-cbcc6b09392d",
+            "path": "/tmp/bean-m523-claim-v5s4yrjx/takeover_published-data/BEAN LYF/m523_claim_takeover_published/8889560e-9749-4c81-b2bf-aa8192c829c5_00000000000000000001.claim",
+            "pid": 6622
+          },
+          "post_restart": [
+            {
+              "blueprint_sha256": "f407698008dd983b0ea9ceb2584a80f1b53e02b2a779c868ec045fb1a342b62b",
+              "checkpoint": "takeover_published",
+              "claim_present": false,
+              "operation_id": "7317b587-9b89-4080-b228-cbcc6b09392d",
+              "pending_count": 0,
+              "state": "COMPLETED"
+            },
+            {
+              "blueprint_sha256": "f407698008dd983b0ea9ceb2584a80f1b53e02b2a779c868ec045fb1a342b62b",
+              "checkpoint": "takeover_published",
+              "claim_present": false,
+              "operation_id": "7317b587-9b89-4080-b228-cbcc6b09392d",
+              "pending_count": 0,
+              "state": "COMPLETED"
+            }
+          ],
+          "recovered": true,
+          "manual_repair_required": false
+        },
+        "stale_claim_archived": {
+          "checkpoint": "stale_claim_archived",
+          "owner_pid": 6498,
+          "owner_exit": -9,
+          "actually_killed": true,
+          "pre_recovery": {
+            "blueprint_sha256": "5ffee4b5e3ff6aa7b4934c5f2a09cf5a953f52d350f3e59eced095abced2fe13",
+            "checkpoint": "stale_claim_archived",
+            "operation_id": "f23d3d34-cfbd-480d-a5b0-ef142013830b",
+            "path": "/tmp/bean-m523-claim-v5s4yrjx/stale_claim_archived-data/BEAN LYF/m523_claim_stale_claim_archived/8889560e-9749-4c81-b2bf-aa8192c829c5_00000000000000000001.claim.stale.393becfa-8f56-4196-bf51-56fb1d1cfcc1",
+            "pid": 6498
+          },
+          "post_restart": [
+            {
+              "blueprint_sha256": "5ffee4b5e3ff6aa7b4934c5f2a09cf5a953f52d350f3e59eced095abced2fe13",
+              "checkpoint": "stale_claim_archived",
+              "claim_present": false,
+              "operation_id": "f23d3d34-cfbd-480d-a5b0-ef142013830b",
+              "pending_count": 0,
+              "state": "COMPLETED"
+            },
+            {
+              "blueprint_sha256": "5ffee4b5e3ff6aa7b4934c5f2a09cf5a953f52d350f3e59eced095abced2fe13",
+              "checkpoint": "stale_claim_archived",
+              "claim_present": false,
+              "operation_id": "f23d3d34-cfbd-480d-a5b0-ef142013830b",
+              "pending_count": 0,
+              "state": "COMPLETED"
+            }
+          ],
+          "recovered": true,
+          "manual_repair_required": false
+        },
+        "reclaimer_validated": {
+          "checkpoint": "reclaimer_validated",
+          "owner_pid": 6372,
+          "owner_exit": -9,
+          "actually_killed": true,
+          "pre_recovery": {
+            "blueprint_sha256": "b3fda955f9ac34fa8fc284d0366f7ebca8bdad8e54c6d4e0bc252bc2dd6aa2c1",
+            "checkpoint": "reclaimer_validated",
+            "operation_id": "f592f7de-7847-437a-baf2-86eb62252650",
+            "path": "/tmp/bean-m523-claim-v5s4yrjx/reclaimer_validated-data/BEAN LYF/m523_claim_reclaimer_validated/8889560e-9749-4c81-b2bf-aa8192c829c5_00000000000000000001.claim.reclaim",
+            "pid": 6372
+          },
+          "post_restart": [
+            {
+              "blueprint_sha256": "b3fda955f9ac34fa8fc284d0366f7ebca8bdad8e54c6d4e0bc252bc2dd6aa2c1",
+              "checkpoint": "reclaimer_validated",
+              "claim_present": false,
+              "operation_id": "f592f7de-7847-437a-baf2-86eb62252650",
+              "pending_count": 0,
+              "state": "COMPLETED"
+            },
+            {
+              "blueprint_sha256": "b3fda955f9ac34fa8fc284d0366f7ebca8bdad8e54c6d4e0bc252bc2dd6aa2c1",
+              "checkpoint": "reclaimer_validated",
+              "claim_present": false,
+              "operation_id": "f592f7de-7847-437a-baf2-86eb62252650",
+              "pending_count": 0,
+              "state": "COMPLETED"
+            }
+          ],
+          "recovered": true,
+          "manual_repair_required": false
+        },
+        "reclaimer_acquired": {
+          "checkpoint": "reclaimer_acquired",
+          "owner_pid": 6248,
+          "owner_exit": -9,
+          "actually_killed": true,
+          "pre_recovery": {
+            "blueprint_sha256": "e5ea720b89017a1d5cf6c12a64f6208ccc608849cd5bb1ef6125e00cf23754a8",
+            "checkpoint": "reclaimer_acquired",
+            "operation_id": "73225ab0-6c28-410f-9284-cf333717fd21",
+            "path": "/tmp/bean-m523-claim-v5s4yrjx/reclaimer_acquired-data/BEAN LYF/m523_claim_reclaimer_acquired/8889560e-9749-4c81-b2bf-aa8192c829c5_00000000000000000001.claim.reclaim",
+            "pid": 6248
+          },
+          "post_restart": [
+            {
+              "blueprint_sha256": "e5ea720b89017a1d5cf6c12a64f6208ccc608849cd5bb1ef6125e00cf23754a8",
+              "checkpoint": "reclaimer_acquired",
+              "claim_present": false,
+              "operation_id": "73225ab0-6c28-410f-9284-cf333717fd21",
+              "pending_count": 0,
+              "state": "COMPLETED"
+            },
+            {
+              "blueprint_sha256": "e5ea720b89017a1d5cf6c12a64f6208ccc608849cd5bb1ef6125e00cf23754a8",
+              "checkpoint": "reclaimer_acquired",
+              "claim_present": false,
+              "operation_id": "73225ab0-6c28-410f-9284-cf333717fd21",
+              "pending_count": 0,
+              "state": "COMPLETED"
+            }
+          ],
+          "recovered": true,
+          "manual_repair_required": false
+        },
+        "owner_validated": {
+          "checkpoint": "owner_validated",
+          "owner_pid": 6124,
+          "owner_exit": -9,
+          "actually_killed": true,
+          "pre_recovery": {
+            "blueprint_sha256": "21ee280fe2f7fd7f640f1965deb2ed44d4f3a107ee2c46ede74b3fb6b4ad494a",
+            "checkpoint": "owner_validated",
+            "operation_id": "96c98d90-fa7c-4941-bc48-502b02ba27e3",
+            "path": "/tmp/bean-m523-claim-v5s4yrjx/owner_validated-data/BEAN LYF/m523_claim_owner_validated/8889560e-9749-4c81-b2bf-aa8192c829c5_00000000000000000001.claim",
+            "pid": 6124
+          },
+          "post_restart": [
+            {
+              "blueprint_sha256": "21ee280fe2f7fd7f640f1965deb2ed44d4f3a107ee2c46ede74b3fb6b4ad494a",
+              "checkpoint": "owner_validated",
+              "claim_present": false,
+              "operation_id": "96c98d90-fa7c-4941-bc48-502b02ba27e3",
+              "pending_count": 0,
+              "state": "COMPLETED"
+            },
+            {
+              "blueprint_sha256": "21ee280fe2f7fd7f640f1965deb2ed44d4f3a107ee2c46ede74b3fb6b4ad494a",
+              "checkpoint": "owner_validated",
+              "claim_present": false,
+              "operation_id": "96c98d90-fa7c-4941-bc48-502b02ba27e3",
+              "pending_count": 0,
+              "state": "COMPLETED"
+            }
+          ],
+          "recovered": true,
+          "manual_repair_required": false
+        },
+        "claim_published": {
+          "checkpoint": "claim_published",
+          "owner_pid": 5999,
+          "owner_exit": -9,
+          "actually_killed": true,
+          "pre_recovery": {
+            "blueprint_sha256": "",
+            "checkpoint": "claim_published",
+            "operation_id": "",
+            "path": "/tmp/bean-m523-claim-v5s4yrjx/claim_published-data/BEAN LYF/m523_claim_claim_published/8889560e-9749-4c81-b2bf-aa8192c829c5_00000000000000000001.claim",
+            "pid": 5999
+          },
+          "post_restart": [
+            {
+              "blueprint_sha256": "af750537b074ef0c3e09ae8f24e2c5701d8119c46bd6b077546c0099607d9501",
+              "checkpoint": "claim_published",
+              "claim_present": false,
+              "operation_id": "99e0890b-5d07-4c2b-a325-2ee35830aecb",
+              "pending_count": 0,
+              "state": "COMPLETED"
+            },
+            {
+              "blueprint_sha256": "af750537b074ef0c3e09ae8f24e2c5701d8119c46bd6b077546c0099607d9501",
+              "checkpoint": "claim_published",
+              "claim_present": false,
+              "operation_id": "99e0890b-5d07-4c2b-a325-2ee35830aecb",
+              "pending_count": 0,
+              "state": "COMPLETED"
+            }
+          ],
+          "recovered": true,
+          "manual_repair_required": false
+        },
+        "owner_metadata_committed": {
+          "checkpoint": "owner_metadata_committed",
+          "owner_pid": 5904,
+          "owner_exit": -9,
+          "actually_killed": true,
+          "pre_recovery": {
+            "blueprint_sha256": "",
+            "checkpoint": "owner_metadata_committed",
+            "operation_id": "",
+            "path": "/tmp/bean-m523-claim-v5s4yrjx/owner_metadata_committed-data/BEAN LYF/m523_claim_owner_metadata_committed/8889560e-9749-4c81-b2bf-aa8192c829c5_00000000000000000001.claim.candidate.3b80975e-af2b-4075-ab4b-906e4671a5c8",
+            "pid": 5904
+          },
+          "post_restart": [
+            {
+              "blueprint_sha256": "3b7f55dac0c602160049ecf58708e7b78cc889710a390df2c81d96ce2823ddcb",
+              "checkpoint": "owner_metadata_committed",
+              "claim_present": false,
+              "operation_id": "b6cbaa10-7254-4e51-b3ac-c5bbf8a00203",
+              "pending_count": 0,
+              "state": "COMPLETED"
+            },
+            {
+              "blueprint_sha256": "3b7f55dac0c602160049ecf58708e7b78cc889710a390df2c81d96ce2823ddcb",
+              "checkpoint": "owner_metadata_committed",
+              "claim_present": false,
+              "operation_id": "b6cbaa10-7254-4e51-b3ac-c5bbf8a00203",
+              "pending_count": 0,
+              "state": "COMPLETED"
+            }
+          ],
+          "recovered": true,
+          "manual_repair_required": false
+        }
+      },
+      "contention": {
+        "two_reclaimers": {
+          "scenario": "two_reclaimers",
+          "attempts": [
+            {
+              "error": "Another process owns this approval; retry after it completes.",
+              "pid": 6995
+            },
+            {
+              "error": "",
+              "pid": 6996
+            }
+          ],
+          "one_owner": true,
+          "recovered": {
+            "blueprint_sha256": "74f5bffa527144573394453840ca1662d5c5507e824c8c2c8a1bfeaa3105e190",
+            "checkpoint": "two_reclaimers",
+            "claim_present": false,
+            "operation_id": "00d0c644-932d-4942-b170-73b56b4d636c",
+            "pending_count": 0,
+            "state": "COMPLETED"
+          }
+        },
+        "live_owner": {
+          "scenario": "live_owner",
+          "owner_pid": 6870,
+          "owner_exit": -9,
+          "contender": {
+            "error": "Another process owns this approval; retry after it completes.",
+            "pid": 6901
+          },
+          "incorrect_takeover": false,
+          "recovered": {
+            "blueprint_sha256": "86c422a47204db9ec2aeb2147c61dc2c32dee45d452d654dee2bb54d31837e78",
+            "checkpoint": "live_owner",
+            "claim_present": false,
+            "operation_id": "d7300579-1bdd-4619-828c-45349473bc36",
+            "pending_count": 0,
+            "state": "COMPLETED"
+          }
+        }
+      },
+      "passed_on_tested_linux_process_model": true,
+      "globally_accepted": false
     },
     "claim_reclamation": {
-      "test": "not_run",
-      "safe": null,
-      "observation": "A terminated reclaimer leaves a .reclaim directory that blocks later claim(); PID-only liveness can conservatively block on PID reuse."
+      "test": "passed_eight_real_SIGKILL_boundaries_and_two_contention_cases",
+      "source_run": 46802260521,
+      "mechanism": "nonempty guarded reclaimer published with owner metadata, dead guard atomically archived; stale owner checked again before takeover; retired claim atomically renamed before cleanup",
+      "linux_only_pid_start_validation": true,
+      "limitations": [
+        "Windows unrelated-process PID reuse safety not independently stress-tested",
+        "legacy ownerless claim from pre-hardening version remains repair-required",
+        "directory fsync/power-loss recovery not proven",
+        "no independently persisted numeric fencing generation; cooperative ownership validation relies on PID/start ticks and atomic rename"
+      ],
+      "passed_on_tested_linux_process_model": true,
+      "globally_accepted": false
     },
     "offline_acknowledgement": {
-      "test": "not_run",
-      "safe": null,
-      "observation": "The journal has SYNC_PENDING and COMPLETED but does not durably distinguish attempted delivery from remote acknowledgement before local cleanup. No dedicated offline->reconnect actual-process test has run."
+      "test": "passed_offline_then_remote_ack_SIGKILL_and_replay",
+      "source_run": 46802260521,
+      "checkpoint": "remote_ack_before_outbox_cleanup",
+      "evidence": {
+        "schema": 1,
+        "rows": [
+          {
+            "sender_exit": 0,
+            "row": {
+              "creature_id": "74bdc333-cc6c-45e3-800d-c5c7c0da2028",
+              "delivery_state": "DELIVERY_PENDING",
+              "draft_revision": 2,
+              "event_id": "f4c678fb-b6d0-4619-b7ef-2825cedf31fb",
+              "forge_revision": 1,
+              "life_revision": 1,
+              "linked_id": "74bdc333-cc6c-45e3-800d-c5c7c0da2028",
+              "operation_id": "a2c4efb8-98ec-4623-92cf-791f1529669e",
+              "outbox_pending": 1,
+              "phase": "offline",
+              "state": "SYNC_PENDING",
+              "typed_revision": 1
+            }
+          },
+          {
+            "sender_exit": 0,
+            "row": {
+              "creature_id": "74bdc333-cc6c-45e3-800d-c5c7c0da2028",
+              "delivery_state": "ACKNOWLEDGED",
+              "draft_revision": 2,
+              "event_id": "f4c678fb-b6d0-4619-b7ef-2825cedf31fb",
+              "forge_revision": 1,
+              "life_revision": 1,
+              "linked_id": "74bdc333-cc6c-45e3-800d-c5c7c0da2028",
+              "operation_id": "a2c4efb8-98ec-4623-92cf-791f1529669e",
+              "outbox_pending": 0,
+              "phase": "reconnected",
+              "state": "COMPLETED",
+              "typed_revision": 1
+            }
+          },
+          {
+            "sender_exit": 0,
+            "row": {
+              "creature_id": "74bdc333-cc6c-45e3-800d-c5c7c0da2028",
+              "delivery_state": "ACKNOWLEDGED",
+              "draft_revision": 2,
+              "event_id": "f4c678fb-b6d0-4619-b7ef-2825cedf31fb",
+              "forge_revision": 1,
+              "life_revision": 1,
+              "linked_id": "74bdc333-cc6c-45e3-800d-c5c7c0da2028",
+              "operation_id": "a2c4efb8-98ec-4623-92cf-791f1529669e",
+              "outbox_pending": 0,
+              "phase": "repeat_reconciliation",
+              "state": "COMPLETED",
+              "typed_revision": 1
+            }
+          }
+        ],
+        "sqlite_integrity": "ok",
+        "events": [
+          [
+            "74bdc333-cc6c-45e3-800d-c5c7c0da2028",
+            "f4c678fb-b6d0-4619-b7ef-2825cedf31fb",
+            1
+          ]
+        ],
+        "recovered": true,
+        "sender_processes": 4,
+        "ack_checkpoint": {
+          "checkpoint": "remote_ack_before_outbox_cleanup",
+          "creature_id": "74bdc333-cc6c-45e3-800d-c5c7c0da2028",
+          "event_id": "f4c678fb-b6d0-4619-b7ef-2825cedf31fb",
+          "sequence": 1
+        },
+        "killed_sender_pid": 5779,
+        "killed_sender_exit": -9,
+        "actually_killed": true,
+        "receiver_restarted": true
+      },
+      "guarantee": "at-least-once delivery with stable event ID and receiver-side SQLite deduplication; no exactly-once network delivery or cross-store atomicity",
+      "passed_on_tested_linux_process_model": true,
+      "globally_accepted": false
     },
     "required_new_crash_tests": {
-      "claim_acquisition": "not_run",
-      "claim_metadata": "not_run",
-      "stale_reclaimer": "not_run",
-      "claim_takeover": "not_run",
-      "claim_release": "not_run",
-      "offline_reconnection": "not_run",
-      "remote_ack_before_local_mark": "not_run",
-      "different_drafts_same_creature": "not_run"
-    }
+      "claim_acquisition": "passed",
+      "claim_metadata": "passed",
+      "claim_validation": "passed",
+      "stale_reclaimer": "passed",
+      "claim_takeover": "passed",
+      "claim_release": "passed",
+      "live_owner_vs_stale": "passed",
+      "two_reclaimers": "passed",
+      "offline_reconnection": "passed",
+      "remote_ack_before_local_mark": "passed",
+      "different_drafts_same_creature": "passed",
+      "stale_draft_retry": "passed",
+      "explicit_rebase": "passed",
+      "cross_platform_windows_pid_reuse": "not_run",
+      "os_crash": "not_run",
+      "power_loss": "not_run"
+    },
+    "source_run": 46802260521
   }
 }
