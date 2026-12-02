@@ -617,3 +617,13 @@ boot-ID-bound claim owner fix and deterministic file staging fault checks await
 official Godot CI. SQLite rollback is simulated volatile-write loss only.
 The required whole-OS and power-loss gates remain BLOCKED/UNTESTED; see
 `docs/M5_2_3_3_ISOLATED_DURABILITY.md` and the crash matrix.
+
+Official [run 46810052064](https://github.com/jon0471-dot/BEAN-LYF/actions/runs/46810052064)
+passed both jobs: Windows native identity/owner restart and Python suites;
+Linux Godot import/runtime/graphical, historical SIGKILL and reconciliation,
+boot-ID simulation, and staged journal/outbox fault models. The diagnostic
+runs 46809147617, 46809439708 and 46809713559 failed a new boot-identity
+check; the latter exposed the child-only behavior of Godot's Unix
+`OS.is_process_running()`, which was fixed before 46810052064. A follow-up
+fixture adds proven-dead legacy PID verification; no real guest reboot or
+power loss has been run.

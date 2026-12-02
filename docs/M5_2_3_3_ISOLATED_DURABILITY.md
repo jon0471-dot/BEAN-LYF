@@ -55,7 +55,7 @@ future operator procedure, not a command executed in this sandbox.
   alongside a committed journal and outbox, restores a backup-only outbox,
   and checks corrupt canonical outbox fails closed. It exercises the actual
   Godot file paths and read/promotion behavior but **does not** remove OS or
-  device volatile cache writes. Await official Godot result before marking pass.
+  device volatile cache writes. Official Godot run `46810052064` passed this simulated file-fault check.
 - Previous SIGKILL tests terminate only an application process; they preserve
   the host OS and its write cache. They are not VM-crash tests.
 - SQLite WAL `synchronous=FULL` requests durable commits but does not prove a
@@ -65,6 +65,13 @@ future operator procedure, not a command executed in this sandbox.
   faultable device/VM storage layer and verified barriers; physical power-loss
   tests require dedicated hardware, an independently cuttable supply and a
   retained data disk. None exists here. No host power controls should be used.
+
+Official run `46810052064` also caught that Godot `OS.is_process_running()`
+on Unix checks child processes only, not arbitrary live owners; owner validation
+now uses `/proc/<pid>` existence to distinguish an inaccessible live PID
+from a missing PID. The early diagnostic runs `46809147617`, `46809439708`
+and `46809713559` failed the new boot-identity probe (the latter exposed
+the child-only liveness error). They are not passing evidence.
 
 Linux claim instance identity now includes `/proc/sys/kernel/random/boot_id`
 and start ticks. A simulated reboot changes the boot UUID even if PID and ticks

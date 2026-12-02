@@ -401,7 +401,7 @@ jobs:
           python - <<'PYFAULT'
           import os, pathlib, subprocess, sys
           for script, logname, marker in (
-              ('m523_boot_identity.gd', 'm523-boot-identity.log', 'M523 BOOT IDENTITY: live, different boot, and legacy live owner passed'),
+              ('m523_boot_identity.gd', 'm523-boot-identity.log', 'M523 BOOT IDENTITY: live, different boot, legacy live/dead owner passed'),
               ('m523_storage_boundaries.gd', 'm523-storage-fault-model.log', 'M523 STORAGE BOUNDARIES: journal staging, outbox staging/backup, corrupt canonical passed')):
               command = [os.environ['GODOT_BIN'], '--headless', '--path', 'app', '--script', 'res://tests/' + script]
               result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90)

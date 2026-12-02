@@ -23,7 +23,10 @@ func _initialize() -> void:
 	if journal._owner_status({"pid": pid, "process_start_ticks": parts[1]}) != "unknown":
 		_fail("old PID and ticks incorrectly trusted")
 		return
-	print("M523 BOOT IDENTITY: live, different boot, and legacy live owner passed")
+	if journal._owner_status({"pid": 2147483647, "process_start_ticks": parts[1]}) != "stale":
+		_fail("provably dead legacy owner cannot be reclaimed")
+		return
+	print("M523 BOOT IDENTITY: live, different boot, legacy live/dead owner passed")
 	quit(0)
 
 func _read_boot_id() -> String:
