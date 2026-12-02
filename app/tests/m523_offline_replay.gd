@@ -9,6 +9,18 @@ const Typed = preload("res://scripts/creature/creature_blueprint.gd")
 const Spec = preload("res://scripts/forge/creature_spec.gd")
 const DRAFT_ID := "9e5e5b17-3b47-4f5a-8db5-884bd1aa2c9d"
 
+class KillAfterRemoteAck extends Main:
+	func _record_approval_remote_ack(event: Dictionary, draft_id: String, draft_revision: int, stable_event_id: String) -> bool:
+		var persisted: bool = super._record_approval_remote_ack(event, draft_id, draft_revision, stable_event_id)
+		if persisted and str(event.get("event_id", "")) == stable_event_id:
+			var marker := FileAccess.open(OS.get_environment("M523_OFFLINE_MARKER"), FileAccess.WRITE)
+			if marker != null:
+				marker.store_string(JSON.stringify({"checkpoint": "remote_ack_before_outbox_cleanup", "creature_id": str(event.creature_id), "event_id": stable_event_id, "sequence": int(event.sequence)}))
+				marker.flush()
+				marker.close()
+			OS.delay_msec(30000) # independent controller must SIGKILL owner here
+		return persisted
+
 func _initialize() -> void:
 	await run_test()
 	quit(0)
@@ -24,12 +36,17 @@ func run_test() -> void:
 	if phase == "offline":
 		var seed: Dictionary = drafts.save_draft(DRAFT_ID, candidate, "MIRA aquatic", 0)
 		if seed.get("error", "") != "": push_error("OFFLINE ERROR: seed " + str(seed.error)); quit(2); return
-	var app: Main = load("res://scenes/main.tscn").instantiate() as Main
+	var app: Main = KillAfterRemoteAck.new() if phase == "ack_kill" else load("res://scenes/main.tscn").instantiate() as Main
 	app.repo = repo
 	app.imagination_draft_store = drafts
 	app.approval_journal = journal
 	root.add_child(app)
 	await process_frame
+	if phase == "ack_kill":
+		for i in range(600): await process_frame
+		push_error("OFFLINE ERROR: remote-ack checkpoint was not killed")
+		quit(7)
+		return
 	if phase == "offline":
 		var studio = app.pages["imagination"]
 		studio.draft_id = DRAFT_ID

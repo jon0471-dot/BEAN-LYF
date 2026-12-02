@@ -3,6 +3,7 @@
 from __future__ import annotations
 import json
 import os
+import signal
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -35,6 +36,7 @@ def main() -> int:
         service_command = [sys.executable, "-m", "bean_ai", "serve", "--data-dir", str(service_data),
                            "--model-dir", str(models), "--connection-file", str(connection)]
         service = None
+        owner = None
         rows = []
         try:
             def inspect(phase):
@@ -55,9 +57,38 @@ def main() -> int:
                 time.sleep(.02)
             if not connection.is_file() or service.poll() is not None:
                 raise RuntimeError("Python receiver failed to start")
+            marker = base / "remote-ack-marker.json"
+            owner = subprocess.Popen(command, cwd=ROOT,
+                                     env=dict(env, M523_OFFLINE_PHASE="ack_kill", M523_OFFLINE_MARKER=str(marker)),
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+            deadline = time.monotonic() + 35
+            while time.monotonic() < deadline and owner.poll() is None and not marker.exists():
+                time.sleep(.02)
+            if not marker.is_file() or owner.poll() is not None:
+                raise RuntimeError("Remote acknowledgement checkpoint was not reached by live Godot owner")
+            ack = json.loads(marker.read_text())
+            if ack["checkpoint"] != "remote_ack_before_outbox_cleanup" or ack["creature_id"] != before["creature_id"] or ack["event_id"] != before["event_id"]:
+                raise RuntimeError("Remote acknowledgement marker identity mismatch")
+            owner.kill()
+            code = owner.wait(timeout=10)
+            if code != -signal.SIGKILL:
+                raise RuntimeError("Owning process was not actually SIGKILLed")
+            service.terminate()
+            service.wait(timeout=10)
+            if service.returncode:
+                raise RuntimeError("Receiver failed clean stop before replay")
+            service = None
+            connection.unlink(missing_ok=True)
+            service = subprocess.Popen(service_command, cwd=ROOT, env=env,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline and service.poll() is None and not connection.exists():
+                time.sleep(.02)
+            if not connection.is_file() or service.poll() is not None:
+                raise RuntimeError("Receiver failed restart after sender SIGKILL")
             after = inspect("reconnected")
             again = inspect("repeat_reconciliation")
-            if any(row[key] != before[key] for row in [after, again] for key in ("creature_id", "operation_id", "event_id")) or after != again:
+            if any(row[key] != before[key] for row in [after, again] for key in ("creature_id", "operation_id", "event_id")) or {k:v for k,v in after.items() if k != "phase"} != {k:v for k,v in again.items() if k != "phase"}:
                 raise RuntimeError("Reconnect changed stable identity, revision or final journal state")
             service.terminate()
             service.wait(timeout=10)
@@ -70,7 +101,9 @@ def main() -> int:
             if integrity != "ok" or len(events) != 1 or events[0][:2] != (after["creature_id"], after["event_id"]):
                 raise RuntimeError(f"Receiver side effect duplicated or corrupt: {integrity}, {events}")
             report = {"schema": 1, "rows": rows, "sqlite_integrity": integrity,
-                      "events": events, "recovered": True, "sender_processes": 3}
+                      "events": events, "recovered": True, "sender_processes": 4,
+                      "ack_checkpoint": ack, "killed_sender_pid": owner.pid, "killed_sender_exit": code,
+                      "actually_killed": True, "receiver_restarted": True}
             (evidence / "offline-replay.json").write_text(json.dumps(report, indent=2) + "\n")
             print("M523 OFFLINE: pending event delivered once after separate sender/receiver restart")
             return 0
@@ -79,6 +112,9 @@ def main() -> int:
             print("M523 OFFLINE ERROR: " + str(exc), file=sys.stderr)
             return 1
         finally:
+            if owner is not None and owner.poll() is None:
+                owner.kill()
+                owner.wait(timeout=10)
             if service is not None and service.poll() is None:
                 service.terminate()
                 service.wait(timeout=10)
