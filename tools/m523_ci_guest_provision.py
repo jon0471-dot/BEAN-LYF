@@ -91,7 +91,7 @@ ldd /opt/bean/Godot_4.7.2 | grep 'not found' && { echo M523_GODOT_RUNTIME_DEPEND
 godot_version=$(/opt/bean/Godot_4.7.2 --version 2>&1) || { code=$?; echo "M523_GODOT_STARTUP_EXIT=$code OUTPUT=$godot_version" | tail -c 700; exit 1; }
 echo "M523_PREP_GODOT_VERSION=$godot_version"
 [[ $godot_version == 4.7.2.stable.official* ]]
-/opt/bean/Godot_4.7.2 --headless --path /home/bean/BEAN-LYF/app --editor --import
+GODOT_SILENCE_ROOT_WARNING=1 timeout 3600s /opt/bean/Godot_4.7.2 --headless --path /home/bean/BEAN-LYF/app --editor --import
 echo M523_PREP_GODOT_IMPORTED
 df -h /
 test "$(df --output=avail -B1 / | tail -1 | tr -d ' ')" -ge 1073741824
@@ -169,7 +169,7 @@ def provision(directory: Path, commit: str, archive: Path, source_sha256: str) -
     with (directory / 'provision-qemu.log').open('wb') as log:
         vm = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
         try:
-            deadline = time.monotonic() + 1800
+            deadline = time.monotonic() + 4200
             while time.monotonic() < deadline:
                 if vm.poll() is not None:
                     raise RuntimeError('Guest exited before preparation completed: ' + (directory / 'provision-qemu.log').read_text(errors='replace')[-2000:])
@@ -196,7 +196,7 @@ def provision(directory: Path, commit: str, archive: Path, source_sha256: str) -
                     detail = status.stdout[-1200:].replace('\n', ' | ')
                 except subprocess.TimeoutExpired:
                     detail = 'SSH status probe timed out'
-                raise TimeoutError('Guest did not reach verified preparation marker within 30 minutes; status: ' + detail)
+                raise TimeoutError('Guest did not reach verified preparation marker within 70 minutes; status: ' + detail)
             manifest = json.loads(run(*ssh, 'cat /home/bean/BEAN-LYF/.m523-source-manifest.json', timeout=20).stdout)
             if manifest != {'commit': commit, 'source_sha256': source_sha256}:
                 raise RuntimeError('Guest source manifest differs from triggering commit or archive hash')
