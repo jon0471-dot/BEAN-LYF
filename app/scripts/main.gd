@@ -1486,6 +1486,8 @@ func _approve_imagination_creature(raw_blueprint: Dictionary, requested_habitat_
 		for pending in approval_journal.list_pending():
 			if pending.get("error", "").is_empty() and str(pending.get("state", "")) == "REPAIR_REQUIRED" and str(pending.get("plan", {}).get("conflict", "")) == "stale_creature_revision":
 				continue # explicitly preserve the losing draft while a fresh base may proceed
+			if pending.get("error", "").is_empty() and str(pending.get("state", "")) == "REPAIR_REQUIRED" and str(pending.get("creature_id", "")) == str(candidate.id) and pending.get("steps", []).is_empty() and typed_revision > int(pending.get("plan", {}).get("typed_revision", typed_revision)) and forge_revision == typed_revision and old_typed.get("error", "") == "" and JSON.stringify(old_typed.blueprint) != JSON.stringify(pending.blueprint):
+				continue # losing operation never reached a marked write; canonical winner is different
 			if pending.get("error", "").is_empty() and str(pending.creature_id) == str(candidate.id):
 				var conflict: Dictionary = approval_journal.record_revision_conflict(str(draft_context.draft_id), int(draft_context.draft_revision), str(candidate.id), candidate, typed_revision, typed_revision)
 				return {"error": "REPAIR_REQUIRED: Another approval for this creature requires reconciliation: " + str(pending.operation_id) + " (state=" + str(pending.get("state", "")) + ", plan=" + str(pending.get("plan", {}).get("conflict", "")) + "); " + str(conflict.get("error", ""))}
