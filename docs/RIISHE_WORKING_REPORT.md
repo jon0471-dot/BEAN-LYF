@@ -671,3 +671,11 @@ NoCloud seed and revalidated on guest boot/reboot. See
 are not counted as guest OS-crash successes. Cross-draft, claim/reclaimer,
 offline acknowledgement, isolated storage loss and physical power loss gates
 remain untested until their own actual interruption evidence is available.
+
+Hosted private-archive handoff has now reached the disposable guest and passed
+its digest check, package install and verified Godot binary startup. Guest
+project import under TCG exceeded the original 30-minute preparation deadline
+in run `46852680188`; the bounded deadline is being extended separately from
+the 180-minute job limit. Earlier QEMU first-checkpoint interruption did not
+establish a completed nine-row recovery matrix. The whole-OS, independent
+guest safeguards, isolated storage and physical power-loss gates remain open.

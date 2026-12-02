@@ -115,17 +115,24 @@ def run_case(args: argparse.Namespace, stage: str, base_hash: str) -> dict:
                             owner = subprocess.Popen(ssh + [hold], stdout=subprocess.PIPE,
                                                      stderr=subprocess.PIPE, text=True)
                             try:
-                                deadline = time.monotonic() + 90
+                                deadline = time.monotonic() + 300
                                 marker = None
                                 while time.monotonic() < deadline and owner.poll() is None:
-                                    probe = subprocess.run(ssh + ['cat ' + shlex.quote(store + '/owner-checkpoint.json')],
-                                                           capture_output=True, text=True, timeout=12)
-                                    if probe.returncode == 0:
-                                        marker = json.loads(probe.stdout)
-                                        break
+                                    try:
+                                        probe = subprocess.run(ssh + ['cat ' + shlex.quote(store + '/owner-checkpoint.json')],
+                                                               capture_output=True, text=True, timeout=20)
+                                        if probe.returncode == 0:
+                                            marker = json.loads(probe.stdout)
+                                            break
+                                    except subprocess.TimeoutExpired:
+                                        pass
                                     time.sleep(.2)
                                 if marker is None or owner.poll() is not None or marker.get('checkpoint') != stage:
-                                    raise RuntimeError('Live guest owner checkpoint not established')
+                                    if owner.poll() is None:
+                                        owner.kill()
+                                    output, error = owner.communicate(timeout=15)
+                                    raise RuntimeError('Live guest owner checkpoint not established: ' +
+                                                       (output + error)[-1000:])
                                 # The diagnostic marker itself must survive the VM crash;
                                 # fsync ONLY its file and directory, not the app's data.
                                 # A global sync would change the actual crash boundary.

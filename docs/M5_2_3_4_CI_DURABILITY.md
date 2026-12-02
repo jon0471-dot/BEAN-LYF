@@ -149,3 +149,20 @@ probe), `46822379903` (guest root disk full) and `46824224576` (private clone)
 its dm-flakey access does not establish a successful isolated storage fault.
 None of these results close OS-crash, isolated storage-loss or physical power
 loss gates.
+
+Hosted continuation observations (all still **not an accepted matrix**):
+`46826427075` failed immediately in the direct CLI module import; fixed.
+`46830132872` and `46831567041` verified guest archive/Godot downloads,
+but the minimal VM's Godot startup failed; `-cpu max`, 4 GiB and Linux runtime
+libraries were added. `46845932903` successfully reached guest preparation and
+began an actual first-stage QEMU kill/reboot, but the diagnostic marker was
+missing after restart; the controller now fsyncs only its marker and directory
+before termination (not application files or the entire guest filesystem).
+`46849107202` provisioned the guest but the first-stage recovery again failed
+before producing a complete nine-row matrix. `46852680188` verified guest
+archive and Godot version; Godot's first project import was still running at
+the initial 30-minute guest preparation timeout under TCG. Import is now
+bounded by a separate 60-minute timer and guest preparation by 70 minutes,
+within the existing 180-minute job ceiling. None of these partial observations
+is evidence that all required guest scenarios, storage fault or physical
+power-loss tests passed.

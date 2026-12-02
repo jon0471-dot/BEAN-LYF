@@ -1591,9 +1591,9 @@
     "platform": "proposed standard public GitHub-hosted ubuntu-24.04, manual workflow only",
     "mechanism": "host exact-commit git archive SHA-256 delivered by local NoCloud base64 seed, guest manifest commit+digest checked on each boot, pinned Ubuntu/Godot and fresh qcow2 overlays",
     "process_boundary": "whole disposable guest OS, not host OS or physical power loss",
-    "result": "UNTESTED: preflight 46820278467 passed; guest provisioning failed in 46820381937, 46821483085, 46822379903, 46824224576 (last: private repo anonymous clone denied). Credential-free NoCloud source handoff implemented, pending actual guest run; no nine-checkpoint or guest-specific safeguard result established.",
+    "result": "UNTESTED overall: private archive verified and Godot boot reached on hosted guest, but no complete nine-stage matrix. Run 46845932903 first-stage recovery failed (marker lost after QEMU termination); run 46849107202 first-stage recovery failed; run 46852680188 Godot import remained active at 30-minute preparation deadline. More tests pending.",
     "artifact": "tools/m523_ci_guest_provision.py; tools/m523_vm_crash.py; .github/workflows/riishe-windows-verify.yml; docs/M5_2_3_4_CI_DURABILITY.md",
-    "source_handoff": "implemented; not yet proven on hosted guest"
+    "source_handoff": "host exact commit archive verified in guest by run 46852680188; guest project import and nine-stage recovery remain unproven"
   },
   "m5235_physical_power_loss": {
     "platform": "no dedicated power-cut hardware",
