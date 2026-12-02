@@ -52,9 +52,12 @@ def wait_ssh(ssh: list[str], vm: subprocess.Popen, timeout: int = 240) -> None:
     while time.monotonic() < deadline:
         if vm.poll() is not None:
             raise RuntimeError('Disposable VM exited before SSH became ready')
-        result = subprocess.run(ssh + ['true'], capture_output=True, timeout=12)
-        if result.returncode == 0:
-            return
+        try:
+            result = subprocess.run(ssh + ['true'], capture_output=True, timeout=18)
+            if result.returncode == 0:
+                return
+        except subprocess.TimeoutExpired:
+            pass  # TCG SSH handshake may be transiently slow; respect total deadline.
         time.sleep(2)
     raise TimeoutError('Guest SSH never became ready')
 

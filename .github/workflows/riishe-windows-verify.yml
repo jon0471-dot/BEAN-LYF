@@ -917,6 +917,7 @@ jobs:
             --source-sha256 "$source_sha" \
             --directory "$RUNNER_TEMP/m523-guest-test" --commit "$GITHUB_SHA" \
             --evidence "$RUNNER_TEMP/m523-evidence/guest-provision.json"
+          set +e
           python3 tools/m523_vm_crash.py vm-run \
             --base "$RUNNER_TEMP/m523-guest-test/guest-base.qcow2" \
             --known-hosts "$RUNNER_TEMP/m523-guest-test/known_hosts" \
@@ -925,7 +926,20 @@ jobs:
             --expected-commit "$GITHUB_SHA" --source-sha256 "$source_sha" --scratch "$RUNNER_TEMP" \
             --ram-mb 4096 \
             --evidence "$RUNNER_TEMP/m523-evidence/guest-crash.json" \
-            --ack-disposable-vm I_CONFIRM_DISPOSABLE_VM
+            --ack-disposable-vm I_CONFIRM_DISPOSABLE_VM \
+            > "$RUNNER_TEMP/m523-controller.log" 2>&1
+          result=$?
+          set -e
+          if [ "$result" -ne 0 ]; then
+            python3 - <<'PYERROR'
+          import os, pathlib
+          log=pathlib.Path(os.environ['RUNNER_TEMP'])/'m523-controller.log'
+          text=log.read_text(errors='replace')[-850:].replace('%','%25').replace('\r',' ').replace('\n',' | ')
+          print('::error title=Disposable guest crash controller failed::'+text)
+          PYERROR
+            exit "$result"
+          fi
+          tail -n 12 "$RUNNER_TEMP/m523-controller.log"
       - name: Publish bounded evidence summary and clean disposable disks
         if: always()
         shell: bash
