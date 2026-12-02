@@ -122,7 +122,8 @@ def run_case(args: argparse.Namespace, stage: str, base_hash: str) -> dict:
                                 if code != -9:
                                     raise RuntimeError('VM did not exit after SIGKILL')
                                 attempts.append({'boot': 0, 'mechanism': 'SIGKILL of isolated QEMU VM process',
-                                                 'vm_exit': code, 'checkpoint': marker})
+                                                 'vm_exit': code, 'qemu_pid': vm.pid, 'checkpoint': marker,
+                                                 'checkpoint_sha256': marker_sha256, 'overlay_path': str(overlay)})
                             finally:
                                 if owner.poll() is None:
                                     owner.kill()
@@ -148,7 +149,9 @@ def run_case(args: argparse.Namespace, stage: str, base_hash: str) -> dict:
             diagnostics = args.evidence.parent / (args.evidence.stem + '-' + stage)
             diagnostics.mkdir(parents=True, exist_ok=True)
             for log in Path(temporary).glob('qemu-*.log'):
-                shutil.copyfile(log, diagnostics / log.name)
+                with log.open('rb') as source:
+                    source.seek(max(0, log.stat().st_size - 65536))
+                    (diagnostics / log.name).write_bytes(source.read(65536))
             info = subprocess.run(['qemu-img', 'info', '--output=json', str(overlay)],
                                   capture_output=True, text=True, timeout=20)
             (diagnostics / 'overlay-info.json').write_text(info.stdout if info.returncode == 0 else
@@ -199,6 +202,7 @@ def main() -> int:
     rows = []
     for stage in args.stages:
         rows.append(run_case(args, stage, base_hash))
+        print('M523 VM ROW: ' + json.dumps(rows[-1]), flush=True)
         args.evidence.parent.mkdir(parents=True, exist_ok=True)
         args.evidence.write_text(json.dumps({'schema': 1, 'base_sha256': base_hash,
                                                'cases': rows, 'complete': len(rows) == len(args.stages)}, indent=2) + '\n')

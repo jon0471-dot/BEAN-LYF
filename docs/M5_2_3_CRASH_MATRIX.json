@@ -1586,5 +1586,19 @@
     "process_boundary": "physical host supply and retained disk",
     "result": "BLOCKED/UNTESTED; QEMU crash and dm-flakey never equivalent",
     "artifact": "docs/M5_2_3_4_CI_DURABILITY.md"
+  },
+  "m5235_self_provisioned_guest": {
+    "platform": "proposed standard public GitHub-hosted ubuntu-24.04, manual workflow only",
+    "mechanism": "pinned official Ubuntu cloud image+SHA256SUMS, pinned QEMU TCG, cloud-init generated guest-only keys, exact public checkout and verified Godot, per-case qcow2 overlay, QEMU child SIGKILL, same-overlay reboot",
+    "process_boundary": "whole disposable guest OS, not host OS or physical power loss",
+    "result": "UNTESTED pending manually dispatched hosted preflight and guest run; nine approval cases planned; cross-draft and claim/reclaimer guest-crash fixtures not yet established",
+    "artifact": "tools/m523_ci_guest_provision.py; tools/m523_vm_crash.py; .github/workflows/riishe-windows-verify.yml; docs/M5_2_3_4_CI_DURABILITY.md"
+  },
+  "m5235_physical_power_loss": {
+    "platform": "no dedicated power-cut hardware",
+    "mechanism": "none",
+    "process_boundary": "actual physical power and retained device",
+    "result": "BLOCKED/UNTESTED independently of guest OS failure",
+    "artifact": "docs/M5_2_3_4_CI_DURABILITY.md"
   }
 }

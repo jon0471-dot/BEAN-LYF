@@ -19,7 +19,9 @@ class CheckpointJournal extends Journal:
 		if marker == null: return
 		marker.store_string(JSON.stringify({"checkpoint": step, "operation_id": str(entry.operation_id),
 			"creature_id": str(entry.creature_id), "event_id": str(entry.outbox_event_id),
-			"draft_revision": int(entry.draft_revision), "journal_state": str(entry.state)}))
+			"draft_revision": int(entry.draft_revision), "journal_state": str(entry.state),
+			"pid": OS.get_process_id(), "blueprint_sha256": str(entry.blueprint_sha256),
+			"delivery_state": str(entry.get("delivery_state", ""))}))
 		marker.flush()
 		marker.close()
 		OS.delay_msec(30000) # only the independent controller can continue the test

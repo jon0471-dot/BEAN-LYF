@@ -645,3 +645,17 @@ An externally prepared, pinned disposable guest artifact is still needed.
 QEMU TCG guest crashes, dm-flakey application write-loss, flush-aware volatile
 cache loss and actual power loss remain BLOCKED/UNTESTED. See
 `docs/M5_2_3_4_CI_DURABILITY.md`; M5.2.3 stays in progress.
+
+### M5.2.3.5 self-provisioned QEMU guest experiment (pending official result)
+
+The existing verification workflow now has a gated manual-only standard
+Ubuntu 24.04 TCG job with preflight and self-provisioned guest modes. The
+cloud image and Godot archive are checked against official sums and pinned
+digests before guest execution. No external guest artifact, paid runner or
+model is required; disks and keys remain temporary. The exact triggering
+checkout is cloned publicly inside the guest. This is implementation, **not**
+evidence of a completed guest OS crash; the first hosted capability run and
+all guest tests remain to be recorded. The older process-SIGKILL evidence,
+storage simulations and historical pre-journal failure are unchanged. M5.2.3
+remains in progress, including physical power-loss and any unexecuted guest
+fixtures.

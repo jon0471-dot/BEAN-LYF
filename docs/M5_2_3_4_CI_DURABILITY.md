@@ -95,3 +95,37 @@ loss additionally requires dedicated power-cut hardware and a retained disk.
 
 Preserve the historical pre-journal orphan failure in
 `docs/M5_2_3_CRASH_MATRIX.json`. Do not mark M5.2.3 accepted or start M5.3.
+
+## M5.2.3.5 self-provisioned manual workflow (pending execution)
+
+The existing `riishe-windows-verify.yml` now offers a separate manual-only
+`m523-disposable-guest` job on the exact Arena branch and actor. Existing
+push/PR jobs remain independent, and manual `regression` mode retains the
+previous regression jobs. The new mode requires `I_CONFIRM_DISPOSABLE_VM`.
+It uses the standard Ubuntu 24.04 runner, QEMU TCG, and a bounded 180-minute
+job. No larger runner or paid service is used. GitHub reports the repository
+as **public**, but billing API access still returns 403; hosted-runner compute
+and artifact storage are distinct. No guest disks, overlays or SSH keys are
+uploaded as artifacts. The manual test reports concise JSON to job logs and a
+step summary, then removes its own temporary guest disks/keys.
+
+`tools/m523_ci_guest_provision.py` verifies the pinned official Ubuntu 24.04
+cloud image against its official SHA256SUMS file before `qemu-img` conversion.
+Cloud-init creates throwaway SSH keys and a guest-only account, downloads the
+**public** checkout at the exact triggering SHA, installs the Python service,
+verifies Godot 4.7.2 against both official SHA512-SUMS.txt and the existing
+pinned SHA-256, imports the app, and cleanly shuts down the prepared disk.
+No GitHub token, personal secret, model or external pre-built guest is used.
+The standalone prepared qcow2 is then used only as a read-only base; the
+existing crash controller makes one fresh overlay per case and reboots that
+same overlay after killing its own QEMU process. The guest bundle is **not**
+uploaded. Guest boot on the hosted runner and cloud-image availability still
+need measured evidence; no success is inferred from local unit tests.
+
+First dispatch `m523_mode=preflight` to inspect actual TCG/loop/dm behavior
+before attempting `m523_mode=guest`. In guest mode the nine existing approval
+checkpoints are selected. A passing subset alone cannot close the OS-crash
+gate: cross-draft and claim/reclaimer guest-crash fixtures still require
+implementation and execution. Physical power loss remains separate. Until
+actual CI results exist, all new guest-crash and cache-loss claims are
+BLOCKED/UNTESTED. GitHub-hosted nested VMs remain experimental and unsupported.
