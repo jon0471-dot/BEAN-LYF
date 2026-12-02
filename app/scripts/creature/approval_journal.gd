@@ -28,7 +28,9 @@ func _process_identity(pid: int) -> String:
 	var file := FileAccess.open("/proc/%d/stat" % pid, FileAccess.READ)
 	if file == null:
 		return ""
-	var stat := file.get_as_text()
+	# procfs reports a zero st_size even though stat contains a line; reading
+	# by file length (get_as_text) would store an empty identity and block replay.
+	var stat := file.get_line()
 	var end := stat.rfind(") ")
 	if end < 0:
 		return ""
