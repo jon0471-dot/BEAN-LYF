@@ -82,6 +82,7 @@ func run_test() -> void:
 		studio.draft_id = RESOLVED
 		studio.draft_revision = int(saved.revision)
 		studio.draft_prompt = "explicit conflict resolution"
+		print("CROSS DRAFT PRE-RESOLUTION: " + JSON.stringify(journal.list_pending().map(func(row: Dictionary) -> Dictionary: return {"operation_id": row.get("operation_id", ""), "state": row.get("state", ""), "conflict": row.get("plan", {}).get("conflict", "")})))
 		var approved: Dictionary = app._approve_studio_creature(rebased, "", creature_id, 2, studio)
 		if approved.get("error", "") != "": fail("explicit resolution failed: " + str(approved.error)); return
 		for i in range(600):

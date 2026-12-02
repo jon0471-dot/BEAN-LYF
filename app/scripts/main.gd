@@ -1488,7 +1488,7 @@ func _approve_imagination_creature(raw_blueprint: Dictionary, requested_habitat_
 				continue # explicitly preserve the losing draft while a fresh base may proceed
 			if pending.get("error", "").is_empty() and str(pending.creature_id) == str(candidate.id):
 				var conflict: Dictionary = approval_journal.record_revision_conflict(str(draft_context.draft_id), int(draft_context.draft_revision), str(candidate.id), candidate, typed_revision, typed_revision)
-				return {"error": "REPAIR_REQUIRED: Another approval for this creature requires reconciliation: " + str(pending.operation_id) + "; " + str(conflict.get("error", ""))}
+				return {"error": "REPAIR_REQUIRED: Another approval for this creature requires reconciliation: " + str(pending.operation_id) + " (state=" + str(pending.get("state", "")) + ", plan=" + str(pending.get("plan", {}).get("conflict", "")) + "); " + str(conflict.get("error", ""))}
 		var immutable_plan := {
 			"forge_blueprint": projection.blueprint.duplicate(true),
 			"profile": profile.duplicate(true),
