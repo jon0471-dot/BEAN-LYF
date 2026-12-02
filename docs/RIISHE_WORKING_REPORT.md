@@ -569,3 +569,68 @@ The claim is scoped to **one draft revision** and protects the operation through
 ### M5.2.3.1 audit: final hardening gate remains open
 
 Audit of the unchanged production approval journal identifies unpersisted draft base-creature revisions, no shared lock across different drafts editing one creature, uncertain ownership if killed between atomic claim-directory creation and owner-metadata flush, an interrupted reclaimer directory that blocks takeover, PID reuse ambiguity, and no explicit journal states or process-restart test for offline/remote-ack-before-local-mark delivery. These are **open risks**, not passed tests or observed data losses. The original 10/10 SIGKILL and 3/3 second-crash records remain intact in the machine-readable matrix; its new `m5231_hardening` section lists the requested new tests as not run. Existing cross-store transactions remain non-atomic. M5.2.3 remains **in progress**, not accepted.
+
+### M5.2.3.1 actual implementation, isolated race and post-ack SIGKILL
+
+Run [46802260521](https://github.com/jon0471-dot/BEAN-LYF/actions/runs/46802260521) passed the original 10 approval kills and three recovery kills plus eight new claim/reclaimer real kills, independent live-owner/two-reclaimer contention, a two-process cross-draft race with one revision-2 winner, durable `REPAIR_REQUIRED` loser, explicit revision-3 rebase preserving both original drafts, and offline event delivery interrupted by independent SIGKILL **after** Python's remote acknowledgement and before local outbox cleanup. Restarted sender/receiver converged at one SQLite event with `PRAGMA integrity_check=ok` and stable ID; repeated reconciliation did not append revisions. The matrix keeps each structured checkpoint and PID. Draft base revision is persisted, a same-creature claim spans the approval, and the receiver's SQLite event receipt deduplicates repeated deliveries. Claim metadata and guarded reclaimer metadata are committed before their atomic directory publication; Linux PID/start ticks distinguish live owners and PID reuse. This is process-kill evidence on Linux, **not** proof of power-loss durability, Windows PID-reuse safety or a distributed transaction. The current acceptance decision remains in progress pending whether those untested conditions are required; no M5.3 work began.
+
+### M5.2.3.2 Windows identity and durability follow-up (pending Windows CI)
+
+Windows claim ownership now probes process creation time and uses a random
+per-claim token; unverified PID-only ownership fails closed. Native child-process
+and deterministic PID-reuse tests were added to the Windows CI workflow, but
+results must be taken from the completed run, not inferred from Linux tests.
+SQLite WAL now explicitly requests FULL synchronous commits; a local rollback
+fault-model test verifies uncommitted write loss across two database reopenings.
+This does not prove OS crash or physical power-loss durability. No disposable VM
+or supported fault hardware is accessible here. The M5.2.3 gates remain open;
+see `docs/M5_2_3_CRASH_MATRIX.json` and the durability audit above.
+
+CI run [46804708918](https://github.com/jon0471-dot/BEAN-LYF/actions/runs/46804708918)
+passed both jobs: Windows Pester 13/13 (including 3 native process-instance
+cases), Windows Godot deterministic identity simulation and Python suites;
+Linux Godot import/runtime, paired restart and all historical SIGKILL,
+contention, cross-draft and offline-ack steps passed. A further real Windows
+Godot owner termination/restart case has been queued for the next revision;
+this run alone does not establish that case or either OS/power-loss gate.
+
+Final Windows process-identity follow-up: CI
+[46807123547](https://github.com/jon0471-dot/BEAN-LYF/actions/runs/46807123547)
+passed both jobs. Windows Pester 13/13 and the native Godot identity simulation
+passed. A real Godot child was force-terminated after a live-owner checkpoint;
+two fresh Godot processes recovered and repeated reconciliation with stable
+operation ID/digest, `COMPLETED`, zero pending and no claim. The Windows console
+launcher PID differs from the game child PID; the harness explicitly verifies
+and kills the marked child. Earlier runs 46805191183, 46805830919 and
+46806471365 failed the initial Windows harness, not the Linux regressions;
+they must not be counted as passing. Natural PID reuse, whole-OS shutdown and
+real power loss remain untested. Python local: 119 repository tests (4 skipped),
+12 app tests; Windows Pester 13/13. M5.2.3 remains in progress.
+
+### M5.2.3.3 isolated crash/storage discovery
+
+The read-only preflight found no QEMU emulator/image utility, disposable guest
+image or accessible isolated block fault target. An opt-in disposable qcow2
+VM controller and in-guest Godot/Python checkpoint/replay harness were added
+but **not run**; they require separately provisioned resources. A Linux
+boot-ID-bound claim owner fix and deterministic file staging fault checks await
+official Godot CI. SQLite rollback is simulated volatile-write loss only.
+The required whole-OS and power-loss gates remain BLOCKED/UNTESTED; see
+`docs/M5_2_3_3_ISOLATED_DURABILITY.md` and the crash matrix.
+
+Official [run 46810052064](https://github.com/jon0471-dot/BEAN-LYF/actions/runs/46810052064)
+passed both jobs: Windows native identity/owner restart and Python suites;
+Linux Godot import/runtime/graphical, historical SIGKILL and reconciliation,
+boot-ID simulation, and staged journal/outbox fault models. The diagnostic
+runs 46809147617, 46809439708 and 46809713559 failed a new boot-identity
+check; the latter exposed the child-only behavior of Godot's Unix
+`OS.is_process_running()`, which was fixed before 46810052064. A follow-up
+fixture adds proven-dead legacy PID verification; no real guest reboot or
+power loss has been run.
+
+Final M5.2.3.3 regression on
+[46810539140](https://github.com/jon0471-dot/BEAN-LYF/actions/runs/46810539140):
+both official jobs passed, including the live/different-boot/legacy-live-and-dead
+owner identity check and Godot staged-file fault model. Local Python suites:
+123 repository tests (4 skipped) and 12 app tests. VM and real cache-loss
+harnesses have not executed; these required gates remain BLOCKED/UNTESTED.

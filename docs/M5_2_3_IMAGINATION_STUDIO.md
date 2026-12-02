@@ -107,3 +107,58 @@ Journal intent and markers use bounded JSON, write/flush/atomic rename and readb
 ### M5.2.3.1 hardening audit — open, no new acceptance (2026-11-29)
 
 The published 10/10 approval SIGKILL matrix and 3/3 recovery-crash scenarios are retained. They do **not** prove the three newly requested cases. Source audit finds: draft snapshots currently omit a persistent base *creature* revision (`imagination_draft_store.gd`), while Studio's `target_creature_revision` is only in memory and `_load_draft_selected` does not restore it. The existing atomic claim is keyed by draft/revision, not creature ID, so independent drafts for one creature have no shared serialization claim. A claim is created with `mkdir` before `owner.json` is written; killing in that gap leaves uncertain ownership, and a kill after `.reclaim` creation can leave a permanent blocking directory. PID-only liveness does not distinguish a reused PID. Finally, the outbox has durable events and Python receipt idempotence, but the approval journal only has `SYNC_PENDING`/`COMPLETED`; it has no independently persisted delivery-attempt/remote-acknowledgement states or dedicated offline-to-reconnect process test. These observations are not evidence of lost approved data, but they prevent a safety claim for the requested new scenarios. The `m5231_hardening` entry in `M5_2_3_CRASH_MATRIX.json` marks each case **not run**. Do not accept M5.2.3 until a reviewed correction and real-process tests establish them; do not treat the historical green matrix as a substitute.
+
+### M5.2.3.1 implementation evidence — approved process-kill paths, remaining limits
+
+[Official Godot/Windows run 46802260521](https://github.com/jon0471-dot/BEAN-LYF/actions/runs/46802260521) passed the original nine new-boundary + Forge 10/10 abrupt-owner SIGKILL checkpoints, 3/3 second-reconciliation kills, genuine graphical and paired-restart regressions, and the following *new* isolated cases (structured annotations embedded in `M5_2_3_CRASH_MATRIX.json`):
+
+- **Cross-draft race:** two independent Godot processes submitted distinct drafts at creature revision 1. One alone created canonical/Forge/Life revision 2; the other remained at draft revision 1 and its operation became `REPAIR_REQUIRED`. Explicitly loading the latest approved creature and creating a **new** draft with base revision 2 then committed revision 3, while the original losing draft and conflict operation remained intact. Python SQLite held one initial event plus one event per approved revision (three unique event IDs). Draft snapshots persist `base_creature_revision`; approval verifies it before staging an edit. A same-filesystem per-creature claim coordinates different drafts through reconciliation/acknowledgement, and the Forge revision store performs an atomic snapshot compare-and-save under its per-ID lock. The typed archive is still a separate file projection, not part of a distributed transaction.
+- **Claim takeover:** owner metadata is flushed in a uniquely named candidate directory *before* its nonempty directory is atomically renamed into the published claim. The reclaimer uses the same rule; dead reclaimer guards are archived rather than blocking a fresh claimant. Released claims are atomically renamed before optional cleanup. Linux uses PID plus `/proc/<pid>/stat` start ticks to avoid mistaking a recycled PID for the old owner. An independent controller sent real SIGKILL at eight durable boundaries (owner metadata, published claim, owner validation, guard acquisition/validation, stale archive, takeover publication, retirement); two new Godot processes checked the original operation ID and SHA-256 after each. Separate tests showed a live owner was not reclaimed and two simultaneous reclaimers produced exactly one owner.
+- **Offline receipt:** a Godot approval queued its stable event ID while Python was offline (`SYNC_PENDING`, one durable outbox event). A fresh Godot owner later received a real Python SQLite acknowledgement. The independent controller SIGKILLed it **after** journal receipt states `REMOTE_ACK_RECEIVED`/`ACK_PERSIST_PENDING` were saved but **before** outbox cleanup. Python restarted; two fresh Godot processes safely redelivered/acknowledged the event and reached `COMPLETED` with an empty outbox and exactly one SQLite event/side effect. The journal now distinguishes event committed, in-flight, delivery attempted/pending, remote receipt, ack persistence pending and acknowledged; it does not make the Godot file outbox and Python database one transaction. Delivery can be repeated; **logical processing** is idempotent by stable event ID, not exactly-once network delivery.
+
+Remaining limits: candidate/claim publication and takeovers were tested on CI's Linux local filesystem, **not** across a Windows PID-reuse race, OS crash or power loss. Legacy ownerless claims from the older implementation remain visible for manual repair rather than being blindly seized. There is no independent numeric fencing generation or directory fsync proof; Linux process-start identity plus guarded rename are cooperative ownership protection, not a distributed transaction. Keep M5.2.3 **in progress** if those untested conditions are mandatory for final acceptance. The earlier pre-journal orphan remains separate historical failed evidence.
+
+## M5.2.3.2 durability audit (in progress)
+
+The claim now requires a nonempty process-instance identity and a random in-process
+ownership token to acquire/validate/release. On Windows, PowerShell queries the
+native process creation timestamp; errors and legacy PID-only records are UNKNOWN,
+not automatically stale. A killed process with no PID is stale; a live different
+creation timestamp at the same PID is stale, but the reused PID cannot release the
+old claim. A token is local to the owning process, so a second journal object in
+that process can only release a claim it actually acquired. The native Pester child
+process/termination/restart and Windows Godot simulation run on CI; **do not
+interpret them as passed until the workflow completes**. The simulation forces
+PID reuse; it does not wait for naturally occurring PID reuse.
+
+Persistence inventory: journal intent, draft, Forge snapshot, catalog and typed
+catalog files flush before same-directory promotion, but Godot `FileAccess.flush`
+and `DirAccess.rename_absolute` do not explicitly synchronize parent-directory
+metadata here. On Windows replacement of an existing destination by rename is
+not uniformly portable; the outbox uses a `.bak` intermediate, while the journal,
+draft and catalog may fail promotion and report failure. Outbox flush formerly
+did not inspect `get_error()`; backup deletion/rename is not atomic across both
+names, and no directory fsync is issued. Readers validate JSON/digests where
+present; not all catalog/habitat/outbox paths have the same integrity checks.
+SQLite receiver uses WAL and now explicitly requests `synchronous=FULL`, with
+`BEGIN IMMEDIATE` / `COMMIT` and event-ID/sequence uniqueness. This asks SQLite
+to sync a commit; device/controller/filesystem honesty is not established. An API
+success or a flushed file does not prove survival of a power cut. Journal claims
+and separate Forge/catalog/habitat/outbox writes are not one atomic transaction.
+
+`tests/test_m523_storage_fault.py` rolls back a staged SQLite revision and reopens
+its isolated database twice: one committed revision survives, uncommitted data
+is absent, integrity is `ok`. This is a **simulated volatile-write-loss model**,
+not a torn-write, process-kill, VM-shutdown or physical-power-loss test. No
+accessible disposable VM, `/dev/kvm`, `qemu-system-x86_64`, `virsh`,
+`VBoxManage` or `vagrant` was found in this sandbox; no machine was shut down.
+The OS-crash and genuine power-loss gates remain **BLOCKED/UNTESTED**. A separate
+retained-disk disposable VM and controlled storage-fault apparatus are needed
+before those gates can be accepted. M5.2.3 remains open; do not start M5.3.
+
+Windows owner gate update: official run `46807123547` passed the native process
+probe tests, deterministic Godot PID-reuse simulation, and a real marked Godot
+owner force-termination followed by two idempotent Godot process restarts on
+the same claim. The console launcher PID was not the marked child PID. This is
+a process termination test, **not** an OS crash or genuine power loss. The
+separate OS-crash and power-loss gates above remain blocked.

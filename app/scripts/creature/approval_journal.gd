@@ -6,6 +6,7 @@ const TypedBlueprint = preload("res://scripts/creature/creature_blueprint.gd")
 const SCHEMA := 1
 const MAX_BYTES := 1048576
 var directory: String
+static var _held_tokens: Dictionary = {}
 
 func _init(path: String = "user://approval_operations") -> void:
 	directory = path
@@ -35,18 +36,78 @@ func _process_identity(pid: int) -> String:
 	if end < 0:
 		return ""
 	var fields := stat.substr(end + 2).split(" ", false)
-	return fields[19] if fields.size() > 19 else ""
+	if fields.size() <= 19 or not fields[19].is_valid_int():
+		return ""
+	# A restarted OS may allocate the same PID and procfs start ticks again.
+	# Bind the instance to this boot, not merely this process counter.
+	var boot := FileAccess.open("/proc/sys/kernel/random/boot_id", FileAccess.READ)
+	if boot == null:
+		return ""
+	var boot_id := boot.get_line().strip_edges()
+	if not Blueprint.valid_id(boot_id):
+		return ""
+	return boot_id + ":" + fields[19]
 
-func _owner_alive(metadata: Dictionary) -> bool:
+func _windows_probe(pid: int) -> Dictionary:
+	# PowerShell reads the native Windows process creation timestamp. Any probe
+	# error is UNKNOWN, not proof that the PID is dead. Never use PID-only liveness.
+	var script := ProjectSettings.globalize_path("res://../tools/windows/approval/Probe-ApprovalOwner.ps1")
+	var output: Array = []
+	var code := OS.execute("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, str(pid)], output, true)
+	if code != 0 or output.size() != 1:
+		return {"status": "unknown", "identity": ""}
+	var line := str(output[0]).strip_edges()
+	if line == "dead":
+		return {"status": "dead", "identity": ""}
+	if line.begins_with("alive|windows-start:") and line.split("\n").size() == 1:
+		return {"status": "alive", "identity": line.trim_prefix("alive|")}
+	return {"status": "unknown", "identity": ""}
+
+func _current_identity() -> String:
+	if OS.has_feature("windows"):
+		var probe := _windows_probe(OS.get_process_id())
+		return str(probe.identity) if probe.status == "alive" else ""
+	return _process_identity(OS.get_process_id())
+
+func _owner_status(metadata: Dictionary) -> String:
 	var pid := int(metadata.get("pid", 0))
 	if pid <= 0:
-		return false
+		return "unknown"
+	var recorded := str(metadata.get("process_start_ticks", ""))
+	if recorded.is_empty():
+		return "unknown"
+	if OS.has_feature("windows"):
+		var probe := _windows_probe(pid)
+		if probe.status == "unknown":
+			return "unknown"
+		if probe.status == "dead":
+			return "stale"
+		return "live" if probe.identity == recorded else "stale"
 	if OS.has_feature("linux"):
-		var recorded := str(metadata.get("process_start_ticks", ""))
+		# Godot OS.is_process_running() on Unix only tracks CHILD processes;
+		# it reports false for this process and other live claim owners. Never
+		# interpret that false result as proof that a PID is dead.
+		if DirAccess.open("/proc") == null:
+			return "unknown"
+		var present := DirAccess.dir_exists_absolute("/proc/%d" % pid)
+		# Old start-tick-only records cannot prove same-boot ownership.
+		if not recorded.contains(":"):
+			return "unknown" if present else "stale"
 		var actual := _process_identity(pid)
-		# An unknown identity is never sufficient grounds for takeover.
-		return recorded.is_empty() or (not actual.is_empty() and actual == recorded)
-	return OS.is_process_running(pid)
+		if actual == recorded:
+			return "live"
+		if actual.is_empty() and present:
+			return "unknown"
+		return "stale"
+	return "unknown"
+
+func _is_mine(path: String, owner: Dictionary) -> bool:
+	var token := str(owner.get("ownership_token", ""))
+	return not token.is_empty() and str(_held_tokens.get(path, "")) == token and int(owner.get("pid", 0)) == OS.get_process_id() and _owner_status(owner) == "live"
+
+func _owner_alive(metadata: Dictionary) -> bool:
+	# Unknown is never permission to reclaim.
+	return _owner_status(metadata) != "stale"
 
 func _claim_checkpoint(_stage: String, _path: String) -> void:
 	pass # overridable test-only post-write pause; production performs no action
@@ -67,12 +128,14 @@ func _publish_owner(path: String) -> String:
 	var pending := path + ".candidate." + Blueprint.uuid()
 	if DirAccess.make_dir_absolute(pending) != OK:
 		return "Claim candidate directory cannot be created."
-	var error := _record_owner(pending)
+	var token := Blueprint.uuid()
+	var error := _record_owner(pending, token)
 	if not error.is_empty():
 		return error # preserve candidate for inspection
 	_claim_checkpoint("owner_metadata_committed", pending)
 	if DirAccess.rename_absolute(pending, path) != OK:
 		return "Another process owns this approval; retry after it completes."
+	_held_tokens[path] = token
 	_claim_checkpoint("claim_published", path)
 	return ""
 
@@ -82,6 +145,8 @@ func _recover_reclaimer(guard: String) -> String:
 	var owner := _owner_record(guard)
 	if owner.is_empty():
 		return "Approval reclaimer metadata is invalid; preserve for manual repair."
+	if _owner_status(owner) == "unknown":
+		return "Approval reclaimer identity cannot be verified; preserve for manual repair."
 	if _owner_alive(owner):
 		return "Another process is reclaiming this approval; retry."
 	if DirAccess.rename_absolute(guard, guard + ".stale." + Blueprint.uuid()) != OK:
@@ -103,9 +168,11 @@ func claim(draft_id: String, revision: int) -> String:
 	var owner := _owner_record(path)
 	if owner.is_empty() or int(owner.get("pid", 0)) <= 0:
 		return "Approval claim owner metadata is invalid; preserve for manual repair."
-	if int(owner.pid) == OS.get_process_id():
+	if _is_mine(path, owner):
 		return ""
 	_claim_checkpoint("owner_validated", path)
+	if _owner_status(owner) == "unknown":
+		return "Approval owner identity cannot be verified; preserve for manual repair."
 	if _owner_alive(owner):
 		return "Another process owns this approval; retry after it completes."
 	# A reclaimer is itself published with complete owner evidence. A crash at
@@ -132,21 +199,27 @@ func claim(draft_id: String, revision: int) -> String:
 	return released if not released.is_empty() else ""
 
 func _release_owner_dir(path: String) -> String:
+	if not _is_mine(path, _owner_record(path)):
+		return "Claim retirement denied: owner identity or token changed."
 	# Retirement is one atomic rename; cleanup of the old directory cannot
 	# leave an ownerless published claim that blocks recovery.
 	var archived := path + ".released." + Blueprint.uuid()
 	if DirAccess.rename_absolute(path, archived) != OK:
 		return "Claim retirement could not be promoted; preserve for repair."
+	_held_tokens.erase(path)
 	_claim_checkpoint("claim_retired", archived)
 	if DirAccess.remove_absolute(archived.path_join("owner.json")) != OK or DirAccess.remove_absolute(archived) != OK:
 		return "Retired claim cleanup pending; published claim is no longer held."
 	return ""
 
-func _record_owner(path: String) -> String:
+func _record_owner(path: String, token: String) -> String:
+	var identity := _current_identity()
+	if identity.is_empty():
+		return "Approval owner process identity unavailable; refuse PID-only claim."
 	var owner := FileAccess.open(path.path_join("owner.json"), FileAccess.WRITE)
 	if owner == null:
 		return "Approval claim owner cannot be recorded; preserve claim for repair."
-	owner.store_string(JSON.stringify({"pid": OS.get_process_id(), "process_start_ticks": _process_identity(OS.get_process_id()), "at_unix": int(Time.get_unix_time_from_system())}))
+	owner.store_string(JSON.stringify({"pid": OS.get_process_id(), "process_start_ticks": identity, "ownership_token": token, "at_unix": int(Time.get_unix_time_from_system())}))
 	owner.flush()
 	var status := owner.get_error()
 	owner.close()
@@ -162,7 +235,7 @@ func release_creature_claim(creature_id: String) -> String:
 func _release_claim(draft_id: String, revision: int) -> String:
 	var path := ProjectSettings.globalize_path(directory.path_join(_key(draft_id, revision) + ".claim"))
 	var owner := _owner_record(path)
-	if owner.is_empty() or int(owner.get("pid", 0)) != OS.get_process_id() or (OS.has_feature("linux") and str(owner.get("process_start_ticks", "")) != _process_identity(OS.get_process_id())):
+	if not _is_mine(path, owner):
 		return "Completed approval claim belongs to another process or is unreadable."
 	return _release_owner_dir(path)
 

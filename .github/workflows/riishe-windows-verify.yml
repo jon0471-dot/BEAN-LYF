@@ -187,7 +187,7 @@ jobs:
             $version = (Get-Module Pester).Version.ToString()
             Write-Host "PESTER_VERSION=$version"
             if ($version -ne '5.6.1') { throw "Expected Pester 5.6.1, found $version" }
-            $result = Invoke-Pester -Path '.\tests\windows\Run-Riishe.NativeArgs.Tests.ps1' -Output Detailed -PassThru
+            $result = Invoke-Pester -Path @('.\tests\windows\Run-Riishe.NativeArgs.Tests.ps1', '.\tests\windows\ApprovalOwner.Tests.ps1') -Output Detailed -PassThru
             Write-Host 'PESTER_INVOKE_RETURNED'
             Write-Host "PESTER_TOTAL=$($result.TotalCount) PESTER_PASSED=$($result.PassedCount) PESTER_FAILED=$($result.FailedCount) PESTER_SKIPPED=$($result.SkippedCount)"
             Write-Host "::notice title=Pester evidence::version=$version; total=$($result.TotalCount); passed=$($result.PassedCount); failed=$($result.FailedCount); skipped=$($result.SkippedCount)"
@@ -221,6 +221,78 @@ jobs:
             throw
           } finally {
             Stop-Transcript | Out-Null
+          }
+
+      - name: Run Windows-native Godot approval identity simulation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP 'godot-win64.zip'
+          Invoke-WebRequest -Uri 'https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip' -OutFile $zip
+          $folder = Join-Path $env:RUNNER_TEMP 'godot-win64'
+          Expand-Archive -LiteralPath $zip -DestinationPath $folder
+          $godot = (Get-ChildItem $folder -Filter '*console*.exe' -Recurse | Select-Object -First 1).FullName
+          if (-not $godot) { $godot = (Get-ChildItem $folder -Filter 'Godot*.exe' -Recurse | Select-Object -First 1).FullName }
+          & $godot --headless --path app --editor --import
+          if ($LASTEXITCODE -ne 0) { throw 'Windows Godot import failed' }
+          & $godot --headless --path app --script res://tests/m523_windows_identity.gd
+          if ($LASTEXITCODE -ne 0) { throw 'Windows Godot claim simulation failed' }
+
+      - name: Restart real Windows Godot owner after forced termination
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $folder = Join-Path $env:RUNNER_TEMP 'godot-win64'
+          $godot = (Get-ChildItem $folder -Filter '*console*.exe' -Recurse | Select-Object -First 1).FullName
+          if (-not $godot) { $godot = (Get-ChildItem $folder -Filter 'Godot*.exe' -Recurse | Select-Object -First 1).FullName }
+          $env:M523_CLAIM_CHECKPOINT = 'windows_native_owner'
+          $env:M523_CLAIM_MARKER = Join-Path $env:RUNNER_TEMP 'm523-windows-owner.json'
+          $args = @('--headless', '--path', 'app', '--script', 'res://tests/m523_claim_recovery.gd')
+          $env:M523_CLAIM_PHASE = 'seed'
+          $seedOutput = (& $godot @args 2>&1 | Out-String)
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host ('::error title=Windows Godot seed failure::' + ($seedOutput -replace '[\r\n]+', ' | '))
+            throw "Could not seed real Windows Godot approval claim: $seedOutput"
+          }
+          $env:M523_CLAIM_PHASE = 'hold'
+          Write-Host "Windows Godot owner probe: $godot; seed: $seedOutput"
+          $ownerStdout = Join-Path $env:RIISHE_EVIDENCE 'godot-windows-owner.stdout.log'
+          $ownerStderr = Join-Path $env:RIISHE_EVIDENCE 'godot-windows-owner.stderr.log'
+          $owner = Start-Process -FilePath $godot -ArgumentList $args -PassThru -WindowStyle Hidden -RedirectStandardOutput $ownerStdout -RedirectStandardError $ownerStderr
+          try {
+            for ($i = 0; $i -lt 300 -and -not (Test-Path $env:M523_CLAIM_MARKER); $i++) {
+              Start-Sleep -Milliseconds 100
+            }
+            if (-not (Test-Path $env:M523_CLAIM_MARKER)) { throw 'No live-owner checkpoint' }
+            $marker = Get-Content $env:M523_CLAIM_MARKER -Raw | ConvertFrom-Json
+            # The official Windows console executable may spawn the actual Godot
+            # child; the durable marker records that child, not its launcher PID.
+            $realOwner = Get-Process -Id $marker.pid -ErrorAction Stop
+            $probe = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tools/windows/approval/Probe-ApprovalOwner.ps1 $marker.pid
+            if ($LASTEXITCODE -ne 0 -or $probe -notmatch '^alive\|windows-start:[0-9]+$') { throw 'Marked Godot owner creation identity not verified' }
+            Stop-Process -Id $marker.pid -Force
+            $realOwner.WaitForExit(10000) | Out-Null
+            if (-not $realOwner.HasExited) { throw 'Owner was not terminated' }
+            $env:M523_CLAIM_PHASE = 'inspect'
+            $first = (& $godot @args | Out-String)
+            if ($LASTEXITCODE -ne 0 -or $first -notmatch 'M523 CLAIM ROW: ') { throw "First Windows restart recovery failed: $first" }
+            $second = (& $godot @args | Out-String)
+            if ($LASTEXITCODE -ne 0 -or $second -notmatch 'M523 CLAIM ROW: ') { throw "Second Windows restart recovery failed: $second" }
+            $a = ($first -split 'M523 CLAIM ROW: ')[1].Split("`n")[0].Trim() | ConvertFrom-Json
+            $b = ($second -split 'M523 CLAIM ROW: ')[1].Split("`n")[0].Trim() | ConvertFrom-Json
+            if ($a.operation_id -ne $b.operation_id -or $a.blueprint_sha256 -ne $b.blueprint_sha256 -or
+                $a.state -ne 'COMPLETED' -or $a.pending_count -ne 0 -or $a.claim_present) {
+              throw 'Windows restarted reconciliation changed identity, digest, or claim state'
+            }
+            [ordered]@{ mechanism='Windows Stop-Process -Force'; owner_pid=$marker.pid; owner_exited=$realOwner.HasExited;
+              first=$a; second=$b } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $env:RIISHE_EVIDENCE 'windows-godot-owner-restart.json')
+          } catch {
+            $detail = $_.Exception.Message + ' | stdout: ' + (Get-Content $ownerStdout -Raw -ErrorAction SilentlyContinue) +
+              ' | stderr: ' + (Get-Content $ownerStderr -Raw -ErrorAction SilentlyContinue)
+            Write-Host ('::error title=Windows Godot owner restart::' + ($detail -replace '[\r\n]+', ' | '))
+            throw
+          } finally {
+            if (-not $owner.HasExited) { Stop-Process -Id $owner.Id -Force }
           }
 
       - name: Run Python repository and app suites
@@ -322,6 +394,24 @@ jobs:
             echo "::error title=Official Godot check failure::$detail"
             exit "$result"
           fi
+
+      - name: Check Linux boot-bound claims and deterministic file staging faults
+        shell: bash
+        run: |
+          python - <<'PYFAULT'
+          import os, pathlib, subprocess, sys
+          for script, logname, marker in (
+              ('m523_boot_identity.gd', 'm523-boot-identity.log', 'M523 BOOT IDENTITY: live, different boot, legacy live/dead owner passed'),
+              ('m523_storage_boundaries.gd', 'm523-storage-fault-model.log', 'M523 STORAGE BOUNDARIES: journal staging, outbox staging/backup, corrupt canonical passed')):
+              command = [os.environ['GODOT_BIN'], '--headless', '--path', 'app', '--script', 'res://tests/' + script]
+              result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90)
+              pathlib.Path(os.environ['RUNNER_TEMP'], 'riishe-godot-evidence', logname).write_text(result.stdout)
+              print(result.stdout, flush=True)
+              if result.returncode or marker not in result.stdout:
+                  detail = result.stdout[-7000:].replace('\n', ' | ').replace('%', '%25')
+                  print(f'::error title=Godot M5.2.3.3 boundary failure::{script} exit={result.returncode}; {detail}', flush=True)
+                  sys.exit(1)
+          PYFAULT
 
       - name: Run actual Godot rendering acceptance under Xvfb and Mesa software GL
         shell: bash

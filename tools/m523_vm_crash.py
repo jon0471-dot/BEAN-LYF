@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""Opt-in disposable QEMU whole-guest crash controller; never powers off host.
+
+Requires a PREPROVISIONED qcow2 Linux guest with SSH, the checkout and Godot.
+The base image is read-only to this harness: each case gets a new qcow2 overlay.
+No VM or suitable image was present in the development sandbox; this controller
+must not be reported as executed until a complete evidence JSON is produced.
+"""
+from __future__ import annotations
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+STAGES = ('intent_persisted', 'typed_archive', 'catalog_index', 'target_habitat',
+          'life_profile', 'old_habitat_detached', 'outbox_enqueued',
+          'outbox_acknowledged', 'studio_draft_link')
+
+
+def preflight() -> dict:
+    devices = ('/dev/kvm', '/dev/mapper/control', '/dev/loop-control')
+    commands = ('qemu-system-x86_64', 'qemu-img', 'ssh', 'dmsetup', 'losetup')
+    found = {name: shutil.which(name) for name in commands}
+    access = {path: {'exists': Path(path).exists(), 'user_read_write': os.access(path, os.R_OK | os.W_OK)}
+              for path in devices}
+    return {'commands': found, 'devices': access,
+            'vm_capable': bool(found['qemu-system-x86_64'] and found['qemu-img'] and found['ssh']),
+            'vm_guest_image_provided': False,
+            'storage_fault_capable': bool(found['dmsetup'] and access['/dev/mapper/control']['user_read_write']),
+            'physical_power_loss_control_provided': False,
+            'note': 'No host shutdown; VM and storage fault testing require separate disposable provisioning.'}
+
+
+def fingerprint(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open('rb') as source:
+        for block in iter(lambda: source.read(1 << 20), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def wait_ssh(ssh: list[str], vm: subprocess.Popen, timeout: int = 240) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if vm.poll() is not None:
+            raise RuntimeError('Disposable VM exited before SSH became ready')
+        result = subprocess.run(ssh + ['true'], capture_output=True, timeout=12)
+        if result.returncode == 0:
+            return
+        time.sleep(2)
+    raise TimeoutError('Guest SSH never became ready')
+
+
+def guest_command(repo: str, phase: str, stage: str, store: str, godot: str) -> str:
+    args = ['python3', 'tests/m523_vm_guest.py', phase, '--checkpoint', stage,
+            '--store', store, '--godot', godot]
+    return 'cd ' + shlex.quote(repo) + ' && ' + shlex.join(args)
+
+
+def run_case(args: argparse.Namespace, stage: str, base_hash: str) -> dict:
+    # Keep overlays outside the checkout and never modify the supplied base.
+    scratch = Path(args.scratch).resolve()
+    scratch.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='m523-disposable-vm-', dir=scratch) as temporary:
+        overlay = Path(temporary) / 'guest-overlay.qcow2'
+        subprocess.run(['qemu-img', 'create', '-f', 'qcow2', '-F', 'qcow2',
+                        '-b', str(args.base.resolve()), str(overlay)], check=True,
+                       capture_output=True, text=True)
+        with socket.socket() as listener:
+            listener.bind(('127.0.0.1', 0))
+            port = listener.getsockname()[1]
+        vm_command = ['qemu-system-x86_64', '-m', str(args.ram_mb), '-smp', '2',
+                      '-accel', 'tcg', '-nographic', '-no-reboot',
+                      '-drive', 'file=' + str(overlay) + ',if=virtio,format=qcow2',
+                      '-nic', f'user,hostfwd=tcp:127.0.0.1:{port}-:22']
+        ssh = ['ssh', '-p', str(port), '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=4',
+               '-o', 'StrictHostKeyChecking=yes', '-o', 'HostKeyAlias=bean-m523-disposable',
+               '-o', 'UserKnownHostsFile=' + str(args.known_hosts),
+               args.ssh_user + '@127.0.0.1']
+        store = '/var/tmp/m523_vm_' + stage  # must be on guest persistent overlay
+        hold = guest_command(args.guest_repo, 'hold', stage, store, args.guest_godot)
+        recovery = guest_command(args.guest_repo, 'recover', stage, store, args.guest_godot)
+        attempts = []
+        for boot in range(2):
+            with (Path(temporary) / ('qemu-' + str(boot) + '.log')).open('wb') as log:
+                vm = subprocess.Popen(vm_command, stdout=log, stderr=subprocess.STDOUT)
+                try:
+                    wait_ssh(ssh, vm)
+                    if boot == 0:
+                        owner = subprocess.Popen(ssh + [hold], stdout=subprocess.PIPE,
+                                                 stderr=subprocess.PIPE, text=True)
+                        try:
+                            deadline = time.monotonic() + 90
+                            marker = None
+                            while time.monotonic() < deadline and owner.poll() is None:
+                                probe = subprocess.run(ssh + ['cat ' + shlex.quote(store + '/owner-checkpoint.json')],
+                                                       capture_output=True, text=True, timeout=12)
+                                if probe.returncode == 0:
+                                    marker = json.loads(probe.stdout)
+                                    break
+                                time.sleep(.2)
+                            if marker is None or owner.poll() is not None or marker.get('checkpoint') != stage:
+                                raise RuntimeError('Live guest owner checkpoint not established')
+                            # Only the QEMU child launched above is killed; never the host.
+                            vm.kill()
+                            code = vm.wait(timeout=30)
+                            if code != -9:
+                                raise RuntimeError('VM did not exit after SIGKILL')
+                            attempts.append({'boot': 0, 'mechanism': 'SIGKILL of isolated QEMU VM process',
+                                             'vm_exit': code, 'checkpoint': marker})
+                        finally:
+                            if owner.poll() is None:
+                                owner.kill()
+                            owner.communicate(timeout=10)
+                    else:
+                        result = subprocess.run(ssh + [recovery], capture_output=True, text=True, timeout=360)
+                        if result.returncode or 'M523 VM RECOVERED: ' not in result.stdout:
+                            raise RuntimeError('Guest recovery failed: ' + result.stdout[-1600:] + result.stderr[-1600:])
+                        row = json.loads(result.stdout.split('M523 VM RECOVERED: ', 1)[1].splitlines()[0])
+                        if row['pre_crash'] != attempts[0]['checkpoint'] or len(row['restarts']) != 2:
+                            raise RuntimeError('Recovered operation/marker mismatch')
+                        attempts.append({'boot': 1, 'recovery': row})
+                finally:
+                    if vm.poll() is None:
+                        vm.terminate()  # disposable VM only, never the host OS
+                        try:
+                            vm.wait(timeout=15)
+                        except subprocess.TimeoutExpired:
+                            vm.kill()
+                            vm.wait(timeout=15)
+        return {'stage': stage, 'vm': {'base_sha256': base_hash, 'overlay': 'fresh per case; discarded',
+                'ram_mb': args.ram_mb, 'cpus': 2, 'acceleration': 'TCG', 'network': 'loopback SSH'},
+                'attempts': attempts, 'model': 'whole_disposable_VM_crash_not_physical_power_loss',
+                'result': 'passed'}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('action', choices=('preflight', 'vm-run'))
+    parser.add_argument('--base', type=Path, help='Preprovisioned disposable qcow2 guest; read only')
+    parser.add_argument('--known-hosts', type=Path, help='Pinned SSH host key for preprovisioned guest')
+    parser.add_argument('--ssh-user', default='')
+    parser.add_argument('--guest-repo', default='')
+    parser.add_argument('--guest-godot', default='')
+    parser.add_argument('--scratch', default=tempfile.gettempdir(), help='Overlay creation outside checkout')
+    parser.add_argument('--evidence', type=Path)
+    parser.add_argument('--ram-mb', type=int, default=2048)
+    parser.add_argument('--stages', nargs='+', choices=STAGES, default=list(STAGES))
+    parser.add_argument('--ack-disposable-vm', default='', help='Must be I_CONFIRM_DISPOSABLE_VM')
+    args = parser.parse_args()
+    if args.action == 'preflight':
+        print(json.dumps(preflight(), indent=2))
+        return 0
+    if args.ack_disposable_vm != 'I_CONFIRM_DISPOSABLE_VM':
+        parser.error('Explicit disposable VM acknowledgement is required')
+    if not preflight()['vm_capable']:
+        parser.error('QEMU system emulator, qemu-img and SSH are required')
+    if not args.base or not args.base.is_file() or not args.known_hosts or not args.known_hosts.is_file():
+        parser.error('Existing qcow2 base image and pinned guest known-hosts file required')
+    if not args.evidence or not args.ssh_user or not args.guest_repo.startswith('/') or not args.guest_godot.startswith('/'):
+        parser.error('Evidence path, SSH user and absolute guest repo/Godot paths required')
+    if args.ram_mb < 1024 or args.ram_mb > 8192 or args.base.resolve() == args.evidence.resolve():
+        parser.error('Unsafe VM memory budget or evidence path')
+    image = subprocess.run(['qemu-img', 'info', '--output=json', str(args.base)],
+                           check=True, capture_output=True, text=True)
+    if json.loads(image.stdout).get('format') != 'qcow2':
+        parser.error('Only qcow2 guest base images are supported')
+    base_hash = fingerprint(args.base)
+    rows = []
+    for stage in args.stages:
+        rows.append(run_case(args, stage, base_hash))
+        args.evidence.parent.mkdir(parents=True, exist_ok=True)
+        args.evidence.write_text(json.dumps({'schema': 1, 'base_sha256': base_hash,
+                                               'cases': rows, 'complete': len(rows) == len(args.stages)}, indent=2) + '\n')
+    print('M523 VM: ' + str(len(rows)) + ' disposable whole-guest transitions passed')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
