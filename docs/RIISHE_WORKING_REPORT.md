@@ -634,3 +634,14 @@ both official jobs passed, including the live/different-boot/legacy-live-and-dea
 owner identity check and Godot staged-file fault model. Local Python suites:
 123 repository tests (4 skipped) and 12 app tests. VM and real cache-loss
 harnesses have not executed; these required gates remain BLOCKED/UNTESTED.
+
+### M5.2.3.4 hosted-disposable investigation
+
+A non-enabled, opt-in Ubuntu Actions template and read-only/isolated-loop
+capability probe were prepared. Actions permissions, variables and billing
+API calls returned HTTP 403; a visible run count is not an available budget.
+No extra hosted runner was dispatched and no budget-gated workflow was enabled.
+An externally prepared, pinned disposable guest artifact is still needed.
+QEMU TCG guest crashes, dm-flakey application write-loss, flush-aware volatile
+cache loss and actual power loss remain BLOCKED/UNTESTED. See
+`docs/M5_2_3_4_CI_DURABILITY.md`; M5.2.3 stays in progress.

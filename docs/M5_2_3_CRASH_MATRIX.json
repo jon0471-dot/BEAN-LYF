@@ -1565,5 +1565,26 @@
     "process_boundary": "claim ownership after host reboot (identity simulation only, no OS crash)",
     "result": "SIMULATED PASS on official Godot 4.7.2 run 46810539140: live boot-bound identity, same PID/ticks with different boot UUID rejected, legacy live tick-only owner refused, missing legacy PID reclaimed; no VM reboot executed",
     "artifact": "https://github.com/jon0471-dot/BEAN-LYF/actions/runs/46810539140; app/tests/m523_boot_identity.gd"
+  },
+  "m5234_ci_hosted_guest": {
+    "platform": "Ubuntu 24.04 hosted Actions runner proposed; not dispatched",
+    "mechanism": "manually enabled budget-gated template; pinned QEMU TCG; disposable standalone guest qcow2 plus per-case overlay; QEMU child SIGKILL and same-overlay reboot",
+    "process_boundary": "whole isolated guest OS if provisioned; not host and not physical power loss",
+    "result": "BLOCKED/UNTESTED: Actions usage/billing and variables APIs returned HTTP 403; no approved budget or prepared hashed bootable guest artifact; nested hosted VMs experimental/unsupported",
+    "artifact": "tools/ci_templates/m523-disposable-durability.yml (outside .github/workflows); tools/m523_vm_crash.py; docs/M5_2_3_4_CI_DURABILITY.md"
+  },
+  "m5234_ci_storage_fault": {
+    "platform": "proposed Ubuntu hosted Actions runner; no new hosted probe executed",
+    "mechanism": "test-only sparse image in RUNNER_TEMP -> verified loop -> dm-flakey drop_writes -> remove/detach; activation preflight only, no application write-loss trial",
+    "process_boundary": "isolated test mapping; no runner root device",
+    "result": "BLOCKED/UNTESTED: billing approval unavailable; loop/dm target host capability not established; no isolated application write-loss/readback test or validated volatile-cache model",
+    "artifact": "tools/m523_ci_capabilities.py; tools/ci_templates/m523-disposable-durability.yml; docs/M5_2_3_4_CI_DURABILITY.md"
+  },
+  "m5234_physical_power_loss": {
+    "platform": "no dedicated hardware",
+    "mechanism": "none",
+    "process_boundary": "physical host supply and retained disk",
+    "result": "BLOCKED/UNTESTED; QEMU crash and dm-flakey never equivalent",
+    "artifact": "docs/M5_2_3_4_CI_DURABILITY.md"
   }
 }
