@@ -573,3 +573,15 @@ Audit of the unchanged production approval journal identifies unpersisted draft 
 ### M5.2.3.1 actual implementation, isolated race and post-ack SIGKILL
 
 Run [46802260521](https://github.com/jon0471-dot/BEAN-LYF/actions/runs/46802260521) passed the original 10 approval kills and three recovery kills plus eight new claim/reclaimer real kills, independent live-owner/two-reclaimer contention, a two-process cross-draft race with one revision-2 winner, durable `REPAIR_REQUIRED` loser, explicit revision-3 rebase preserving both original drafts, and offline event delivery interrupted by independent SIGKILL **after** Python's remote acknowledgement and before local outbox cleanup. Restarted sender/receiver converged at one SQLite event with `PRAGMA integrity_check=ok` and stable ID; repeated reconciliation did not append revisions. The matrix keeps each structured checkpoint and PID. Draft base revision is persisted, a same-creature claim spans the approval, and the receiver's SQLite event receipt deduplicates repeated deliveries. Claim metadata and guarded reclaimer metadata are committed before their atomic directory publication; Linux PID/start ticks distinguish live owners and PID reuse. This is process-kill evidence on Linux, **not** proof of power-loss durability, Windows PID-reuse safety or a distributed transaction. The current acceptance decision remains in progress pending whether those untested conditions are required; no M5.3 work began.
+
+### M5.2.3.2 Windows identity and durability follow-up (pending Windows CI)
+
+Windows claim ownership now probes process creation time and uses a random
+per-claim token; unverified PID-only ownership fails closed. Native child-process
+and deterministic PID-reuse tests were added to the Windows CI workflow, but
+results must be taken from the completed run, not inferred from Linux tests.
+SQLite WAL now explicitly requests FULL synchronous commits; a local rollback
+fault-model test verifies uncommitted write loss across two database reopenings.
+This does not prove OS crash or physical power-loss durability. No disposable VM
+or supported fault hardware is accessible here. The M5.2.3 gates remain open;
+see `docs/M5_2_3_CRASH_MATRIX.json` and the durability audit above.

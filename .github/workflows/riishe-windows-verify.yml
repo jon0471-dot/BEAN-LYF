@@ -187,7 +187,7 @@ jobs:
             $version = (Get-Module Pester).Version.ToString()
             Write-Host "PESTER_VERSION=$version"
             if ($version -ne '5.6.1') { throw "Expected Pester 5.6.1, found $version" }
-            $result = Invoke-Pester -Path '.\tests\windows\Run-Riishe.NativeArgs.Tests.ps1' -Output Detailed -PassThru
+            $result = Invoke-Pester -Path @('.\tests\windows\Run-Riishe.NativeArgs.Tests.ps1', '.\tests\windows\ApprovalOwner.Tests.ps1') -Output Detailed -PassThru
             Write-Host 'PESTER_INVOKE_RETURNED'
             Write-Host "PESTER_TOTAL=$($result.TotalCount) PESTER_PASSED=$($result.PassedCount) PESTER_FAILED=$($result.FailedCount) PESTER_SKIPPED=$($result.SkippedCount)"
             Write-Host "::notice title=Pester evidence::version=$version; total=$($result.TotalCount); passed=$($result.PassedCount); failed=$($result.FailedCount); skipped=$($result.SkippedCount)"
@@ -222,6 +222,21 @@ jobs:
           } finally {
             Stop-Transcript | Out-Null
           }
+
+      - name: Run Windows-native Godot approval identity simulation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP 'godot-win64.zip'
+          Invoke-WebRequest -Uri 'https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip' -OutFile $zip
+          $folder = Join-Path $env:RUNNER_TEMP 'godot-win64'
+          Expand-Archive -LiteralPath $zip -DestinationPath $folder
+          $godot = (Get-ChildItem $folder -Filter '*console*.exe' -Recurse | Select-Object -First 1).FullName
+          if (-not $godot) { $godot = (Get-ChildItem $folder -Filter 'Godot*.exe' -Recurse | Select-Object -First 1).FullName }
+          & $godot --headless --path app --editor --import
+          if ($LASTEXITCODE -ne 0) { throw 'Windows Godot import failed' }
+          & $godot --headless --path app --script res://tests/m523_windows_identity.gd
+          if ($LASTEXITCODE -ne 0) { throw 'Windows Godot claim simulation failed' }
 
       - name: Run Python repository and app suites
         shell: pwsh

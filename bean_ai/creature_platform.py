@@ -80,6 +80,9 @@ class CreaturePlatform:
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA foreign_keys=ON")
         self._db.execute("PRAGMA journal_mode=WAL")
+        # WAL commits report success only after SQLite requests an fsync of the
+        # WAL (subject to filesystem/device honoring that request).
+        self._db.execute("PRAGMA synchronous=FULL")
         self._db.executescript("""
             CREATE TABLE IF NOT EXISTS creature_service_meta (
                 key TEXT PRIMARY KEY, value TEXT NOT NULL

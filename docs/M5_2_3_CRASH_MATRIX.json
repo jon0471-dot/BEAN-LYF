@@ -1521,5 +1521,26 @@
       "power_loss": "not_run"
     },
     "source_run": 46802260521
+  },
+  "windows_pid_reuse": {
+    "platform": "Windows hosted runner (scheduled CI); Linux local deterministic model only until CI succeeds",
+    "mechanism": "native System.Diagnostics.Process.StartTime UTC ticks via PowerShell; per-claim random ownership token; injected same-PID creation-time replacement",
+    "process_boundary": "owner creation, validation, stale reclaim, guarded takeover, release; native real child termination/restart tested only if CI succeeds",
+    "result": "UNTESTED on Windows; implementation and tests added; native CI result pending",
+    "artifact": "tests/windows/ApprovalOwner.Tests.ps1; app/tests/m523_windows_identity.gd; tools/windows/approval/ApprovalOwner.psm1"
+  },
+  "os_crash": {
+    "platform": "current hosted sandbox / CI",
+    "mechanism": "controlled abrupt shutdown and restart of disposable VM with retained disk",
+    "process_boundary": "whole OS, not process termination",
+    "result": "BLOCKED: no disposable VM or accessible /dev/kvm/VM manager identified; no shutdown attempted",
+    "artifact": "docs/M5_2_3_IMAGINATION_STUDIO.md#M5.2.3.2-durability-audit"
+  },
+  "power_loss_storage_fault": {
+    "platform": "Linux sandbox, isolated temporary SQLite database; physical power cut unavailable",
+    "mechanism": "explicit SQLite rollback before COMMIT simulates loss of uncommitted volatile writes; no device power failure",
+    "process_boundary": "SQLite transaction; Python service reopened twice; not Godot or OS restart",
+    "result": "SIMULATED_PASS (1 test) for uncommitted write loss and committed revision persistence; genuine power-loss gate BLOCKED/UNTESTED",
+    "artifact": "tests/test_m523_storage_fault.py"
   }
 }
