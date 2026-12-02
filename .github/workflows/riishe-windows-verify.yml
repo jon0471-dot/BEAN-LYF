@@ -249,9 +249,13 @@ jobs:
           $env:M523_CLAIM_MARKER = Join-Path $env:RUNNER_TEMP 'm523-windows-owner.json'
           $args = @('--headless', '--path', 'app', '--script', 'res://tests/m523_claim_recovery.gd')
           $env:M523_CLAIM_PHASE = 'seed'
-          & $godot @args
-          if ($LASTEXITCODE -ne 0) { throw 'Could not seed real Windows Godot approval claim' }
+          $seedOutput = (& $godot @args 2>&1 | Out-String)
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host ('::error title=Windows Godot seed failure::' + ($seedOutput -replace '[\r\n]+', ' | '))
+            throw "Could not seed real Windows Godot approval claim: $seedOutput"
+          }
           $env:M523_CLAIM_PHASE = 'hold'
+          Write-Host "Windows Godot owner probe: $godot; seed: $seedOutput"
           $owner = Start-Process -FilePath $godot -ArgumentList $args -PassThru -WindowStyle Hidden
           try {
             for ($i = 0; $i -lt 300 -and -not (Test-Path $env:M523_CLAIM_MARKER); $i++) {
