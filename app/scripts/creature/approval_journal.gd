@@ -20,61 +20,133 @@ func _path(key: String) -> String:
 ## holds the operation through acknowledgement; a killed owner leaves evidence
 ## which a fresh process may re-claim only after verifying its PID is dead.
 ## This is NOT a power-loss transaction or a distributed store lock.
+func _process_identity(pid: int) -> String:
+	# Linux procfs start ticks distinguish a still-live unrelated process from
+	# a recycled PID. PID liveness alone is not ownership evidence.
+	if not OS.has_feature("linux"):
+		return ""
+	var file := FileAccess.open("/proc/%d/stat" % pid, FileAccess.READ)
+	if file == null:
+		return ""
+	# procfs reports a zero st_size even though stat contains a line; reading
+	# by file length (get_as_text) would store an empty identity and block replay.
+	var stat := file.get_line()
+	var end := stat.rfind(") ")
+	if end < 0:
+		return ""
+	var fields := stat.substr(end + 2).split(" ", false)
+	return fields[19] if fields.size() > 19 else ""
+
+func _owner_alive(metadata: Dictionary) -> bool:
+	var pid := int(metadata.get("pid", 0))
+	if pid <= 0:
+		return false
+	if OS.has_feature("linux"):
+		var recorded := str(metadata.get("process_start_ticks", ""))
+		var actual := _process_identity(pid)
+		# An unknown identity is never sufficient grounds for takeover.
+		return recorded.is_empty() or (not actual.is_empty() and actual == recorded)
+	return OS.is_process_running(pid)
+
+func _claim_checkpoint(_stage: String, _path: String) -> void:
+	pass # overridable test-only post-write pause; production performs no action
+
+func _owner_record(path: String) -> Dictionary:
+	var file := FileAccess.open(path.path_join("owner.json"), FileAccess.READ)
+	if file == null:
+		return {}
+	var parser := JSON.new()
+	if parser.parse(file.get_as_text()) != OK or typeof(parser.data) != TYPE_DICTIONARY:
+		return {}
+	return parser.data
+
+func _publish_owner(path: String) -> String:
+	# Build and flush owner evidence BEFORE making the canonical claim visible.
+	# Atomic same-directory rename of a non-empty directory cannot replace a
+	# competing non-empty published claim on the tested local filesystems.
+	var pending := path + ".candidate." + Blueprint.uuid()
+	if DirAccess.make_dir_absolute(pending) != OK:
+		return "Claim candidate directory cannot be created."
+	var error := _record_owner(pending)
+	if not error.is_empty():
+		return error # preserve candidate for inspection
+	_claim_checkpoint("owner_metadata_committed", pending)
+	if DirAccess.rename_absolute(pending, path) != OK:
+		return "Another process owns this approval; retry after it completes."
+	_claim_checkpoint("claim_published", path)
+	return ""
+
+func _recover_reclaimer(guard: String) -> String:
+	if DirAccess.open(guard) == null:
+		return ""
+	var owner := _owner_record(guard)
+	if owner.is_empty():
+		return "Approval reclaimer metadata is invalid; preserve for manual repair."
+	if _owner_alive(owner):
+		return "Another process is reclaiming this approval; retry."
+	if DirAccess.rename_absolute(guard, guard + ".stale." + Blueprint.uuid()) != OK:
+		return "Approval reclaimer ownership changed; retry."
+	return ""
+
 func claim(draft_id: String, revision: int) -> String:
 	if not Blueprint.valid_id(draft_id) or revision < 0:
 		return "Approval claim identity is invalid."
 	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(directory)) != OK:
 		return "Approval journal directory is unavailable."
 	var path := ProjectSettings.globalize_path(directory.path_join(_key(draft_id, revision) + ".claim"))
-	var reclaim := path + ".reclaim"
-	if DirAccess.open(reclaim) != null:
-		return "Approval claim reclaimer is active or interrupted; preserve for repair."
-	var status := DirAccess.make_dir_absolute(path)
-	if status == OK:
-		return _record_owner(path)
-	if status != ERR_ALREADY_EXISTS:
-		return "Approval claim could not be created (%d)." % status
-	var owner_file := FileAccess.open(path.path_join("owner.json"), FileAccess.READ)
-	if owner_file == null:
-		return "Approval claim owner metadata is not ready; retry."
-	var owner_parser := JSON.new()
-	if owner_parser.parse(owner_file.get_as_text()) != OK or typeof(owner_parser.data) != TYPE_DICTIONARY:
-		return "Approval claim owner metadata is not ready; retry."
-	var metadata: Dictionary = owner_parser.data
-	if int(metadata.get("pid", 0)) <= 0:
-		return "Approval claim owner metadata is not ready; retry."
-	var pid := int(metadata.pid)
-	if pid == OS.get_process_id():
+	var guard := path + ".reclaim"
+	var guard_error := _recover_reclaimer(guard)
+	if not guard_error.is_empty():
+		return guard_error
+	if DirAccess.open(path) == null:
+		return _publish_owner(path)
+	var owner := _owner_record(path)
+	if owner.is_empty() or int(owner.get("pid", 0)) <= 0:
+		return "Approval claim owner metadata is invalid; preserve for manual repair."
+	if int(owner.pid) == OS.get_process_id():
 		return ""
-	if OS.is_process_running(pid):
+	_claim_checkpoint("owner_validated", path)
+	if _owner_alive(owner):
 		return "Another process owns this approval; retry after it completes."
-	# Only one contender can rename the old claim. Retain it as diagnostic
-	# evidence; an unrelated live process must never be robbed of a claim.
-	if DirAccess.make_dir_absolute(reclaim) != OK:
-		return "Another process is reclaiming this approval; retry."
-	# Re-read after acquiring the reclaimer so a concurrent successor cannot
-	# be displaced. No other contender may create a claim until it is released.
-	var current_file := FileAccess.open(path.path_join("owner.json"), FileAccess.READ)
-	var current: Variant = JSON.parse_string(current_file.get_as_text()) if current_file != null else null
-	if typeof(current) != TYPE_DICTIONARY or int(current.get("pid", -1)) != pid or OS.is_process_running(pid):
-		DirAccess.remove_absolute(reclaim)
-		return "Approval claim owner changed; retry."
+	# A reclaimer is itself published with complete owner evidence. A crash at
+	# any takeover boundary leaves a recoverable guard and the old intent.
+	guard_error = _publish_owner(guard)
+	if not guard_error.is_empty():
+		return guard_error
+	_claim_checkpoint("reclaimer_acquired", guard)
+	var current := _owner_record(path)
+	_claim_checkpoint("reclaimer_validated", guard)
+	if current.is_empty() or current != owner or _owner_alive(current):
+		_release_owner_dir(guard)
+		return "Approval claim owner changed during reclamation; retry."
 	var stale := path + ".stale." + Blueprint.uuid()
 	if DirAccess.rename_absolute(path, stale) != OK:
-		DirAccess.remove_absolute(reclaim)
+		_release_owner_dir(guard)
 		return "Approval claim changed during recovery; retry."
-	if DirAccess.make_dir_absolute(path) != OK:
-		return "Approval claim could not be recreated; preserve stale claim for repair."
-	var result := _record_owner(path)
-	if DirAccess.remove_absolute(reclaim) != OK:
-		return "Approval reclaimer could not be released; preserve for repair."
-	return result
+	_claim_checkpoint("stale_claim_archived", stale)
+	var result := _publish_owner(path)
+	if not result.is_empty():
+		return result # guard retained for a later verified reclaimer
+	_claim_checkpoint("takeover_published", path)
+	var released := _release_owner_dir(guard)
+	return released if not released.is_empty() else ""
+
+func _release_owner_dir(path: String) -> String:
+	# Retirement is one atomic rename; cleanup of the old directory cannot
+	# leave an ownerless published claim that blocks recovery.
+	var archived := path + ".released." + Blueprint.uuid()
+	if DirAccess.rename_absolute(path, archived) != OK:
+		return "Claim retirement could not be promoted; preserve for repair."
+	_claim_checkpoint("claim_retired", archived)
+	if DirAccess.remove_absolute(archived.path_join("owner.json")) != OK or DirAccess.remove_absolute(archived) != OK:
+		return "Retired claim cleanup pending; published claim is no longer held."
+	return ""
 
 func _record_owner(path: String) -> String:
 	var owner := FileAccess.open(path.path_join("owner.json"), FileAccess.WRITE)
 	if owner == null:
 		return "Approval claim owner cannot be recorded; preserve claim for repair."
-	owner.store_string(JSON.stringify({"pid": OS.get_process_id(), "at_unix": int(Time.get_unix_time_from_system())}))
+	owner.store_string(JSON.stringify({"pid": OS.get_process_id(), "process_start_ticks": _process_identity(OS.get_process_id()), "at_unix": int(Time.get_unix_time_from_system())}))
 	owner.flush()
 	var status := owner.get_error()
 	owner.close()
@@ -82,17 +154,17 @@ func _record_owner(path: String) -> String:
 		return "Approval claim owner cannot be flushed; preserve claim for repair."
 	return ""
 
+func release_creature_claim(creature_id: String) -> String:
+	if not Blueprint.valid_id(creature_id):
+		return "Invalid creature claim identity."
+	return _release_claim(creature_id, 0)
+
 func _release_claim(draft_id: String, revision: int) -> String:
 	var path := ProjectSettings.globalize_path(directory.path_join(_key(draft_id, revision) + ".claim"))
-	var owner_file := FileAccess.open(path.path_join("owner.json"), FileAccess.READ)
-	if owner_file == null:
-		return "Completed approval claim owner is missing; preserve for repair."
-	var metadata: Variant = JSON.parse_string(owner_file.get_as_text())
-	if typeof(metadata) != TYPE_DICTIONARY or int(metadata.get("pid", 0)) != OS.get_process_id():
-		return "Completed approval claim belongs to another process."
-	if DirAccess.remove_absolute(path.path_join("owner.json")) != OK or DirAccess.remove_absolute(path) != OK:
-		return "Completed approval claim could not be released; preserve for repair."
-	return ""
+	var owner := _owner_record(path)
+	if owner.is_empty() or int(owner.get("pid", 0)) != OS.get_process_id() or (OS.has_feature("linux") and str(owner.get("process_start_ticks", "")) != _process_identity(OS.get_process_id())):
+		return "Completed approval claim belongs to another process or is unreadable."
+	return _release_owner_dir(path)
 
 func _write(key: String, value: Dictionary) -> String:
 	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(directory)) != OK:
@@ -179,6 +251,8 @@ func load_intent(draft_id: String, draft_revision: int) -> Dictionary:
 		return {"error": "Approval state is invalid."}
 	if not Blueprint.valid_id(str(value.get("outbox_event_id", ""))):
 		return {"error": "Approval event identity is invalid."}
+	if str(value.get("delivery_state", "DELIVERY_PENDING")) not in ["EVENT_COMMITTED", "DELIVERY_PENDING", "DELIVERY_IN_FLIGHT", "DELIVERY_ATTEMPTED", "REMOTE_ACK_RECEIVED", "ACK_PERSIST_PENDING", "ACKNOWLEDGED", "RECONCILIATION_REQUIRED"]:
+		return {"error": "Approval delivery state is invalid."}
 	value["blueprint"] = candidate
 	value["error"] = ""
 	return value
@@ -236,11 +310,37 @@ func prepare(draft_id: String, draft_revision: int, creature_id: String, bluepri
 		"blueprint_sha256": serialized.sha256_text(), "plan": plan,
 		"plan_json": plan_json, "plan_sha256": plan_json.sha256_text(),
 		"state": "PREPARED", "steps": [], "created_unix": timestamp,
-		"updated_unix": timestamp, "diagnostic": "", "outbox_event_id": Blueprint.uuid()}
+		"updated_unix": timestamp, "diagnostic": "", "outbox_event_id": Blueprint.uuid(), "delivery_state": "DELIVERY_PENDING"}
 	var error := _write(_key(draft_id, draft_revision), entry)
 	if not error.is_empty():
 		return {"error": error}
 	return load_intent(draft_id, draft_revision)
+
+func record_revision_conflict(draft_id: String, draft_revision: int, creature_id: String, blueprint: Dictionary, expected_revision: int, actual_revision: int) -> Dictionary:
+	# A losing draft is retained unchanged; its immutable intent makes the
+	# resolution-required state discoverable on the next startup/retry.
+	var entry := prepare(draft_id, draft_revision, creature_id, blueprint,
+		{"conflict": "stale_creature_revision", "base_creature_revision": expected_revision, "observed_creature_revision": actual_revision})
+	if not entry.get("error", "").is_empty() or str(entry.get("state", "")) == "REPAIR_REQUIRED":
+		return entry
+	return mark(entry, "", "REPAIR_REQUIRED", "A different draft owns or advanced this creature revision; preserve both drafts and explicitly create a new draft from the latest approved creature.")
+
+func mark_delivery(entry: Dictionary, delivery: String) -> Dictionary:
+	var draft_id := str(entry.get("draft_id", ""))
+	var revision := int(entry.get("draft_revision", -1))
+	var current := load_intent(draft_id, revision)
+	if not current.get("error", "").is_empty() or str(current.get("operation_id", "")) != str(entry.get("operation_id", "")):
+		return {"error": "Approval delivery operation changed or is unreadable."}
+	if not claim(draft_id, revision).is_empty():
+		return {"error": "Another approval owner holds the delivery claim."}
+	if delivery not in ["EVENT_COMMITTED", "DELIVERY_PENDING", "DELIVERY_IN_FLIGHT", "DELIVERY_ATTEMPTED", "REMOTE_ACK_RECEIVED", "ACK_PERSIST_PENDING", "ACKNOWLEDGED", "RECONCILIATION_REQUIRED"]:
+		return {"error": "Unsupported approval delivery state."}
+	current.erase("blueprint")
+	current.erase("error")
+	current.delivery_state = delivery
+	current.updated_unix = int(Time.get_unix_time_from_system())
+	var error := _write(_key(draft_id, revision), current)
+	return {"error": error} if not error.is_empty() else load_intent(draft_id, revision)
 
 func mark(entry: Dictionary, step: String, state: String = "APPLYING", diagnostic: String = "") -> Dictionary:
 	var draft_id := str(entry.get("draft_id", ""))

@@ -68,6 +68,10 @@ func _read_snapshot(path: String) -> Dictionary:
 		return {"error": "Draft blueprint failed validation: " + problem}
 	if typeof(parsed.prompt) != TYPE_STRING or str(parsed.prompt).length() > 4000:
 		return {"error": "Draft prompt is invalid."}
+	var base_value: Variant = parsed.get("base_creature_revision", -1)
+	if typeof(base_value) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(float(base_value)) or floorf(float(base_value)) != float(base_value) or int(base_value) < -1:
+		return {"error": "Draft base creature revision is invalid."}
+	parsed["base_creature_revision"] = int(base_value)
 	if typeof(parsed.history) != TYPE_ARRAY or parsed.history.size() > MAX_REVISIONS:
 		return {"error": "Draft history is invalid or exceeds its bound."}
 	parsed.blueprint = blueprint
@@ -126,10 +130,10 @@ func load_latest(draft_id: String) -> Dictionary:
 	return loaded
 
 
-func save_draft(draft_id: String, blueprint: Dictionary, prompt: String, expected_revision: int, approved_creature_id: String = "") -> Dictionary:
+func save_draft(draft_id: String, blueprint: Dictionary, prompt: String, expected_revision: int, approved_creature_id: String = "", base_creature_revision: int = -1) -> Dictionary:
 	if not _valid_draft_id(draft_id):
 		return {"error": "Draft ID is invalid."}
-	if prompt.length() > 4000 or expected_revision < 0 or expected_revision >= 9223372036854775806:
+	if prompt.length() > 4000 or expected_revision < 0 or expected_revision >= 9223372036854775806 or base_creature_revision < -1:
 		return {"error": "Draft prompt or revision is outside its safe range."}
 	var candidate := TypedBlueprint.migrate(blueprint)
 	_normalize_blueprint_numbers(candidate)
@@ -147,6 +151,11 @@ func save_draft(draft_id: String, blueprint: Dictionary, prompt: String, expecte
 		if int(current.snapshot.revision) != expected_revision:
 			return {"error": "Draft changed elsewhere; reload before saving."}
 		next_revision = expected_revision + 1
+		var recorded_base := int(current.snapshot.get("base_creature_revision", -1))
+		if recorded_base >= 0 and base_creature_revision >= 0 and base_creature_revision != recorded_base:
+			return {"error": "Draft base creature revision is immutable; create a new draft to resolve a conflict."}
+		if recorded_base >= 0:
+			base_creature_revision = recorded_base
 		history = current.snapshot.history.duplicate(true)
 		history.append({
 			"revision": int(current.snapshot.revision),
@@ -170,6 +179,7 @@ func save_draft(draft_id: String, blueprint: Dictionary, prompt: String, expecte
 		"blueprint": candidate,
 		"history": history,
 		"approved_creature_id": approved_creature_id,
+		"base_creature_revision": base_creature_revision,
 	}
 	var serialized := JSON.stringify(snapshot, "\t")
 	if serialized.to_utf8_buffer().size() > MAX_SNAPSHOT_BYTES:

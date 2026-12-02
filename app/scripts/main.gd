@@ -1289,17 +1289,43 @@ func _reconcile_approval_operations() -> void:
 			approval_recovery_error += str(result.error) + "; "
 
 
+func _record_approval_remote_ack(event: Dictionary, draft_id: String, draft_revision: int, stable_event_id: String) -> bool:
+	if str(event.get("event_id", "")) != stable_event_id:
+		return true # unrelated earlier events retain their own outbox receipts
+	var entry: Dictionary = approval_journal.load_intent(draft_id, draft_revision)
+	if not entry.get("error", "").is_empty():
+		return false
+	var received: Dictionary = approval_journal.mark_delivery(entry, "REMOTE_ACK_RECEIVED")
+	if not received.get("error", "").is_empty():
+		return false
+	return approval_journal.mark_delivery(received, "ACK_PERSIST_PENDING").get("error", "").is_empty()
+
+
 func _flush_approval_outbox(draft_id: String, draft_revision: int) -> void:
 	var entry: Dictionary = approval_journal.load_intent(draft_id, draft_revision)
 	if not entry.get("error", "").is_empty() or str(entry.get("state", "")) == "COMPLETED":
 		return
 	if not approval_journal.claim(draft_id, draft_revision).is_empty():
 		return # another owner is still responsible for acknowledgement
-	var result: Dictionary = await creature_brain_client.flush(str(entry.creature_id))
-	if result.get("status") != "success":
-		return # durable outbox and intent remain available for a later retry
+	entry = approval_journal.mark_delivery(entry, "DELIVERY_IN_FLIGHT")
+	if not entry.get("error", "").is_empty():
+		return
+	var result: Dictionary = await creature_brain_client.flush(str(entry.creature_id), Callable(self, "_record_approval_remote_ack").bind(draft_id, draft_revision, str(entry.outbox_event_id)))
 	entry = approval_journal.load_intent(draft_id, draft_revision)
+	if not entry.get("error", "").is_empty():
+		return
+	if result.get("status") != "success":
+		approval_journal.mark_delivery(entry, "DELIVERY_PENDING" if result.get("status") == "offline" else "DELIVERY_ATTEMPTED")
+		return # durable outbox and intent remain available for a later retry
+	entry = approval_journal.mark_delivery(entry, "ACKNOWLEDGED")
+	if not entry.get("error", "").is_empty():
+		return
 	if entry.get("error", "").is_empty() and entry.steps.has("studio_draft_link"):
+		if int(entry.plan.get("typed_revision", 0)) > 0:
+			var release_error: String = approval_journal.release_creature_claim(str(entry.creature_id))
+			if not release_error.is_empty():
+				approval_recovery_error += "Creature claim release requires review: " + release_error + "; "
+				return
 		approval_journal.mark(entry, "outbox_acknowledged", "COMPLETED")
 
 
@@ -1316,8 +1342,15 @@ func _approve_studio_creature(raw_blueprint: Dictionary, requested_habitat_id: S
 		if str(entry.get("state", "")) == "COMPLETED":
 			return {"error": "", "creature_id": str(entry.creature_id), "operation_id": str(entry.operation_id), "blueprint_revision": int(entry.plan.typed_revision) + 1, "pending_sync": false}
 		return ApprovalRecovery.new(self, approval_journal).resume(entry)
-	if not current.get("error", "").is_empty() or int(current.revision) != draft_revision or str(current.snapshot.get("approved_creature_id", "")) != "":
+	if not current.get("error", "").is_empty() or int(current.revision) != draft_revision or str(current.snapshot.get("approved_creature_id", "")) not in ["", existing_id]:
 		return {"error": "Draft revision changed or is already approved; reload before approval."}
+	if not existing_id.is_empty() and (int(current.snapshot.get("base_creature_revision", -1)) != expected_typed_revision or expected_typed_revision < 1):
+		return {"error": "Draft base creature revision is missing or differs from the selected revision; resolve explicitly with a new draft."}
+	if not existing_id.is_empty():
+		var current_typed: Dictionary = CreatureTypedCatalog.load_creature(existing_id)
+		if current_typed.get("error", "").is_empty() and int(current_typed.revision) != expected_typed_revision:
+			var conflict: Dictionary = approval_journal.record_revision_conflict(draft_id, draft_revision, existing_id, raw_blueprint, expected_typed_revision, int(current_typed.revision))
+			return {"error": "REPAIR_REQUIRED: Creature revision advanced; preserve the draft and explicitly create a new draft from the latest creature. " + str(conflict.get("error", ""))}
 	return _approve_imagination_creature(raw_blueprint, requested_habitat_id, existing_id, expected_typed_revision,
 		{"draft_id": draft_id, "draft_revision": draft_revision, "draft_prompt": str(studio.draft_prompt)})
 
@@ -1451,8 +1484,13 @@ func _approve_imagination_creature(raw_blueprint: Dictionary, requested_habitat_
 	profile.simulation.position = {"x": x, "y": y}
 	if not draft_context.is_empty():
 		for pending in approval_journal.list_pending():
+			if pending.get("error", "").is_empty() and str(pending.get("state", "")) == "REPAIR_REQUIRED" and str(pending.get("plan", {}).get("conflict", "")) == "stale_creature_revision":
+				continue # explicitly preserve the losing draft while a fresh base may proceed
+			if pending.get("error", "").is_empty() and str(pending.get("state", "")) == "REPAIR_REQUIRED" and str(pending.get("creature_id", "")) == str(candidate.id) and pending.get("steps", []).is_empty() and typed_revision > int(pending.get("plan", {}).get("typed_revision", typed_revision)) and forge_revision == typed_revision and old_typed.get("error", "") == "" and JSON.stringify(old_typed.blueprint) != JSON.stringify(pending.blueprint):
+				continue # losing operation never reached a marked write; canonical winner is different
 			if pending.get("error", "").is_empty() and str(pending.creature_id) == str(candidate.id):
-				return {"error": "Another approval for this creature requires reconciliation: " + str(pending.operation_id)}
+				var conflict: Dictionary = approval_journal.record_revision_conflict(str(draft_context.draft_id), int(draft_context.draft_revision), str(candidate.id), candidate, typed_revision, typed_revision)
+				return {"error": "REPAIR_REQUIRED: Another approval for this creature requires reconciliation: " + str(pending.operation_id) + " (state=" + str(pending.get("state", "")) + ", plan=" + str(pending.get("plan", {}).get("conflict", "")) + "); " + str(conflict.get("error", ""))}
 		var immutable_plan := {
 			"forge_blueprint": projection.blueprint.duplicate(true),
 			"profile": profile.duplicate(true),

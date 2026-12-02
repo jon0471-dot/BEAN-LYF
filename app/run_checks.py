@@ -141,6 +141,8 @@ def main():
                 'res://tests/m523_paired_process_restart.gd',
                 'res://tests/m523_crash_probe.gd', 'res://tests/m523_recovery_probe.gd',
                 'res://tests/m523_recovery_matrix.gd', 'res://tests/m523_concurrent_approval.gd',
+                'res://tests/m523_cross_draft.gd', 'res://tests/m523_offline_replay.gd',
+                'res://tests/m523_claim_recovery.gd',
                 'res://tests/forge_checks.gd', 'res://tests/m2_checks.gd',
                 'res://tests/foundation2_checks.gd', 'res://tests/forge_restart.gd',
                 'res://tests/creature_studio_checks.gd', 'res://tests/life_core_checks.gd',

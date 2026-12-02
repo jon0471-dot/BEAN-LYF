@@ -59,7 +59,7 @@ func record_event(creature_id: String, kind: String, payload: Dictionary) -> Dic
 		return {"status": "error", "error": "Creature identity is not a canonical UUID."}
 	return _enqueue(creature_id, kind, payload)
 
-func flush(creature_id: String) -> Dictionary:
+func flush(creature_id: String, on_remote_ack: Callable = Callable()) -> Dictionary:
 	if not _valid_uuid(creature_id):
 		return {"status": "error", "error": "Creature identity is invalid."}
 	if _busy.get(creature_id, false):
@@ -84,6 +84,9 @@ func flush(creature_id: String) -> Dictionary:
 			var message := str(response.get("error", "The authenticated service did not acknowledge the creature event."))
 			sync_status.emit(creature_id, "RETRY PENDING · " + message)
 			return {"status": "queued", "message": message}
+		if on_remote_ack.is_valid() and not bool(on_remote_ack.call(event)):
+			_busy.erase(creature_id)
+			return {"status": "queued", "message": "Remote receipt succeeded but approval acknowledgement was not durably recorded; retained for replay."}
 		outbox.events.pop_front()
 		if not _write_outbox(path, outbox):
 			_busy.erase(creature_id)
