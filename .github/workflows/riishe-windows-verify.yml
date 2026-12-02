@@ -553,7 +553,16 @@ jobs:
           xvfb-run --auto-servernum --server-args='-screen 0 1600x1200x24 +extension GLX +render -noreset' \
             env LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe GODOT_BIN="$GODOT_BIN" \
               M523_CROSS_EVIDENCE_DIR="$evidence" \
-              python tests/m523_cross_draft.py
+              python tests/m523_cross_draft.py || { python - "$evidence/cross-draft-error.json" <<'PYERROR'
+          import json, sys
+          try:
+              row = json.load(open(sys.argv[1], encoding='utf-8'))
+              print('::error title=Cross-draft failure diagnostic::' + json.dumps(row, separators=(',', ':'))[-3500:])
+          except (OSError, ValueError) as exc:
+              print('::error title=Cross-draft failure diagnostic::Evidence missing: ' + str(exc))
+          PYERROR
+            exit 1
+          }
           python - "$evidence/cross-draft.json" <<'PY'
           import json
           import sys
