@@ -57,6 +57,8 @@ git clone --depth 1 --branch arena/7fd2f066-bean-lyf https://github.com/jon0471-
 git -C /home/bean/BEAN-LYF checkout --detach __COMMIT__
 test "$(git -C /home/bean/BEAN-LYF rev-parse HEAD)" = __COMMIT__
 python3 -m pip install --break-system-packages /home/bean/BEAN-LYF
+df -h /
+test "$(df --output=avail -B1 / | tail -1 | tr -d ' ')" -ge 1073741824
 cd /opt/bean
 curl --fail --location --retry 3 --max-time 300 -o "__GODOT_FILE__" '__GODOT_URL____GODOT_FILE__'
 curl --fail --location --retry 3 --max-time 120 -o SHA512-SUMS.txt '__GODOT_URL__SHA512-SUMS.txt'
@@ -92,6 +94,12 @@ def provision(directory: Path, commit: str) -> dict:
         raise ValueError('Unexpected cloud image format/backing chain')
     base = directory / 'guest-base.qcow2'
     run('qemu-img', 'convert', '-f', source_info['format'], '-O', 'qcow2', str(image), str(base), timeout=900)
+    # The published cloud image is small. Guest apt + verified Godot extraction
+    # exhausted its original root filesystem on hosted TCG run 46822379903.
+    # Enlarge ONLY this newly converted disposable qcow2 before first boot;
+    # cloud-init growpart/resizefs expands the guest root partition on boot.
+    if json.loads(run('qemu-img', 'info', '--output=json', str(base)).stdout)['virtual-size'] < 12 * 1024**3:
+        run('qemu-img', 'resize', str(base), '12G')
     key = directory / 'id_ed25519'
     hostkey = directory / 'guest_host_ed25519'
     run('ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(key))
