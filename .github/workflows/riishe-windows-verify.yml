@@ -261,15 +261,18 @@ jobs:
           $owner = Start-Process -FilePath $godot -ArgumentList $args -PassThru -WindowStyle Hidden -RedirectStandardOutput $ownerStdout -RedirectStandardError $ownerStderr
           try {
             for ($i = 0; $i -lt 300 -and -not (Test-Path $env:M523_CLAIM_MARKER); $i++) {
-              if ($owner.HasExited) { throw 'Godot claim owner exited before checkpoint' }
               Start-Sleep -Milliseconds 100
             }
             if (-not (Test-Path $env:M523_CLAIM_MARKER)) { throw 'No live-owner checkpoint' }
             $marker = Get-Content $env:M523_CLAIM_MARKER -Raw | ConvertFrom-Json
-            if ($marker.pid -ne $owner.Id) { throw 'Owner marker PID mismatch' }
-            Stop-Process -Id $owner.Id -Force
-            $owner.WaitForExit(10000) | Out-Null
-            if (-not $owner.HasExited) { throw 'Owner was not terminated' }
+            # The official Windows console executable may spawn the actual Godot
+            # child; the durable marker records that child, not its launcher PID.
+            $realOwner = Get-Process -Id $marker.pid -ErrorAction Stop
+            $probe = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tools/windows/approval/Probe-ApprovalOwner.ps1 $marker.pid
+            if ($LASTEXITCODE -ne 0 -or $probe -notmatch '^alive\|windows-start:[0-9]+$') { throw 'Marked Godot owner creation identity not verified' }
+            Stop-Process -Id $marker.pid -Force
+            $realOwner.WaitForExit(10000) | Out-Null
+            if (-not $realOwner.HasExited) { throw 'Owner was not terminated' }
             $env:M523_CLAIM_PHASE = 'inspect'
             $first = (& $godot @args | Out-String)
             if ($LASTEXITCODE -ne 0 -or $first -notmatch 'M523 CLAIM ROW: ') { throw "First Windows restart recovery failed: $first" }
@@ -281,7 +284,7 @@ jobs:
                 $a.state -ne 'COMPLETED' -or $a.pending_count -ne 0 -or $a.claim_present) {
               throw 'Windows restarted reconciliation changed identity, digest, or claim state'
             }
-            [ordered]@{ mechanism='Windows Stop-Process -Force'; owner_pid=$owner.Id; owner_exited=$owner.HasExited;
+            [ordered]@{ mechanism='Windows Stop-Process -Force'; owner_pid=$marker.pid; owner_exited=$realOwner.HasExited;
               first=$a; second=$b } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $env:RIISHE_EVIDENCE 'windows-godot-owner-restart.json')
           } catch {
             $detail = $_.Exception.Message + ' | stdout: ' + (Get-Content $ownerStdout -Raw -ErrorAction SilentlyContinue) +
