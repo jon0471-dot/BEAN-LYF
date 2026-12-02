@@ -79,7 +79,7 @@ def main() -> int:
             if len(attempts) != 2 or len({attempt["draft_id"] for attempt in attempts}) != 2:
                 raise RuntimeError("Two distinct drafts were not submitted")
             if state["states"].count("COMPLETED") != 1 or state["states"].count("REPAIR_REQUIRED") != 1:
-                raise RuntimeError("Expected one approved operation and one repair-required conflict")
+                raise RuntimeError("Expected one approved operation and one repair-required conflict: " + json.dumps({"attempts": attempts, "state": state}))
             service.terminate()
             service.wait(timeout=10)
             if service.returncode:
