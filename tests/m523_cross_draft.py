@@ -80,6 +80,13 @@ def main() -> int:
                 raise RuntimeError("Two distinct drafts were not submitted")
             if state["states"].count("COMPLETED") != 1 or state["states"].count("REPAIR_REQUIRED") != 1:
                 raise RuntimeError("Expected one approved operation and one repair-required conflict: " + json.dumps({"attempts": attempts, "state": state}))
+            resolution = subprocess.run(command, cwd=ROOT, env=dict(env, M523_CROSS_PHASE="resolve"),
+                                        capture_output=True, text=True, timeout=90)
+            if resolution.returncode or "CROSS DRAFT RESOLVED: " not in resolution.stdout:
+                raise RuntimeError("Explicit resolution failed: " + resolution.stdout[-2500:])
+            resolved = json.loads(resolution.stdout.split("CROSS DRAFT RESOLVED: ", 1)[1].splitlines()[0])
+            if resolved["revision"] != 3 or resolved["creature_id"] != state["creature_id"]:
+                raise RuntimeError("Resolved draft lost canonical identity or next revision")
             service.terminate()
             service.wait(timeout=10)
             if service.returncode:
@@ -88,10 +95,10 @@ def main() -> int:
             with sqlite3.connect(service_data / "bean-ai.sqlite3") as db:
                 integrity = db.execute("PRAGMA integrity_check").fetchone()[0]
                 events = db.execute("SELECT creature_id,event_id FROM creature_events").fetchall()
-            if integrity != "ok" or len(events) != 2 or {event[0] for event in events} != {state["creature_id"]}:
+            if integrity != "ok" or len(events) != 3 or {event[0] for event in events} != {state["creature_id"]} or len({event[1] for event in events}) != 3:
                 raise RuntimeError(f"Expected original and one approved update event: {integrity}, {events}")
             trace = {"schema": 1, "process_pids": [x["pid"] for x in attempts], "attempts": attempts,
-                     "reconciled": state, "sqlite_integrity": integrity, "events": events,
+                     "reconciled": state, "explicit_resolution": resolved, "sqlite_integrity": integrity, "events": events,
                      "one_next_revision": True}
             if len(set(trace["process_pids"])) != 2:
                 raise RuntimeError("Contenders were not independent processes")

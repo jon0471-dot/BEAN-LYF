@@ -9,6 +9,7 @@ const Typed = preload("res://scripts/creature/creature_blueprint.gd")
 const Spec = preload("res://scripts/forge/creature_spec.gd")
 const A := "d8c2c482-2684-45a3-ac24-72191f4a87a1"
 const B := "d8c2c482-2684-45a3-ac24-72191f4a87a2"
+const RESOLVED := "d8c2c482-2684-45a3-ac24-72191f4a87a3"
 
 func _initialize() -> void:
 	await run_test()
@@ -64,6 +65,39 @@ func run_test() -> void:
 		var result: Dictionary = app._approve_studio_creature(draft.snapshot.blueprint, "", existing_id, int(draft.snapshot.base_creature_revision), studio)
 		print("CROSS DRAFT ATTEMPT: " + JSON.stringify({"draft_id": draft_id, "pid": OS.get_process_id(), "result": result}))
 		for i in range(240): await process_frame
+		return
+	if phase == "resolve":
+		var a_intent: Dictionary = journal.load_intent(A, 1)
+		var losing_id := A if str(a_intent.get("state", "")) == "REPAIR_REQUIRED" else B
+		var losing: Dictionary = drafts.load_latest(losing_id)
+		var original_revision := int(losing.revision)
+		var creature_id := str(losing.snapshot.approved_creature_id)
+		var canonical: Dictionary = Catalog.load_creature(creature_id)
+		if canonical.get("error", "") != "" or int(canonical.revision) != 2: fail("winner is not r2 before explicit resolution"); return
+		var rebased: Dictionary = losing.snapshot.blueprint.duplicate(true)
+		rebased.id = creature_id
+		var saved: Dictionary = drafts.save_draft(RESOLVED, rebased, "explicit conflict resolution", 0, creature_id, 2)
+		if saved.get("error", "") != "": fail("resolved draft cannot be saved: " + str(saved.error)); return
+		var studio = app.pages["imagination"]
+		studio.draft_id = RESOLVED
+		studio.draft_revision = int(saved.revision)
+		studio.draft_prompt = "explicit conflict resolution"
+		var approved: Dictionary = app._approve_studio_creature(rebased, "", creature_id, 2, studio)
+		if approved.get("error", "") != "": fail("explicit resolution failed: " + str(approved.error)); return
+		for i in range(600):
+			await process_frame
+			if journal.load_intent(RESOLVED, 1).get("state", "") == "COMPLETED": break
+		var final: Dictionary = Catalog.load_creature(creature_id)
+		var row := {"creature_id": creature_id, "revision": int(final.get("revision", -1)),
+			"forge_revision": int(repo.load_creature(creature_id).get("revision", -1)),
+			"life_revision": int(repo.get_life_profile(creature_id).get("revision", -1)),
+			"losing_draft_revision": int(drafts.load_latest(losing_id).revision),
+			"losing_operation_state": str(journal.load_intent(losing_id, 1).get("state", "")),
+			"resolved_operation_state": str(journal.load_intent(RESOLVED, 1).get("state", "")),
+			"new_base_revision": int(drafts.load_latest(RESOLVED).snapshot.base_creature_revision)}
+		print("CROSS DRAFT RESOLVED: " + JSON.stringify(row))
+		if row.revision != 3 or row.forge_revision != 3 or row.life_revision != 3 or row.losing_draft_revision != original_revision or row.losing_operation_state != "REPAIR_REQUIRED" or row.resolved_operation_state != "COMPLETED" or row.new_base_revision != 2:
+			fail("explicitly rebased draft did not preserve losing draft and append one revision")
 		return
 	if phase == "inspect":
 		for i in range(600): await process_frame
