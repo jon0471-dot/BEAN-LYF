@@ -395,6 +395,19 @@ jobs:
             exit "$result"
           fi
 
+      - name: Check Linux approval claim identity across simulated boot change
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$GODOT_BIN" --headless --path app --script res://tests/m523_boot_identity.gd \
+            2>&1 | tee "$RUNNER_TEMP/riishe-godot-evidence/m523-boot-identity.log"
+          grep -q 'M523 BOOT IDENTITY: live, different boot, and legacy live owner passed' \
+            "$RUNNER_TEMP/riishe-godot-evidence/m523-boot-identity.log"
+          "$GODOT_BIN" --headless --path app --script res://tests/m523_storage_boundaries.gd \
+            2>&1 | tee "$RUNNER_TEMP/riishe-godot-evidence/m523-storage-fault-model.log"
+          grep -q 'M523 STORAGE BOUNDARIES: journal staging, outbox staging/backup, corrupt canonical passed' \
+            "$RUNNER_TEMP/riishe-godot-evidence/m523-storage-fault-model.log"
+
       - name: Run actual Godot rendering acceptance under Xvfb and Mesa software GL
         shell: bash
         run: |

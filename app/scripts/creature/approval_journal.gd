@@ -36,7 +36,17 @@ func _process_identity(pid: int) -> String:
 	if end < 0:
 		return ""
 	var fields := stat.substr(end + 2).split(" ", false)
-	return fields[19] if fields.size() > 19 else ""
+	if fields.size() <= 19 or not fields[19].is_valid_int():
+		return ""
+	# A restarted OS may allocate the same PID and procfs start ticks again.
+	# Bind the instance to this boot, not merely this process counter.
+	var boot := FileAccess.open("/proc/sys/kernel/random/boot_id", FileAccess.READ)
+	if boot == null:
+		return ""
+	var boot_id := boot.get_line().strip_edges()
+	if not Blueprint.valid_id(boot_id):
+		return ""
+	return boot_id + ":" + fields[19]
 
 func _windows_probe(pid: int) -> Dictionary:
 	# PowerShell reads the native Windows process creation timestamp. Any probe
@@ -74,6 +84,10 @@ func _owner_status(metadata: Dictionary) -> String:
 			return "stale"
 		return "live" if probe.identity == recorded else "stale"
 	if OS.has_feature("linux"):
+		# Old start-tick-only claims have no boot identity; even if the PID
+		# exists we cannot establish whether it is the same process.
+		if not recorded.contains(":"):
+			return "unknown" if OS.is_process_running(pid) else "stale"
 		var actual := _process_identity(pid)
 		if actual == recorded:
 			return "live"

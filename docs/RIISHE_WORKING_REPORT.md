@@ -606,3 +606,14 @@ and kills the marked child. Earlier runs 46805191183, 46805830919 and
 they must not be counted as passing. Natural PID reuse, whole-OS shutdown and
 real power loss remain untested. Python local: 119 repository tests (4 skipped),
 12 app tests; Windows Pester 13/13. M5.2.3 remains in progress.
+
+### M5.2.3.3 isolated crash/storage discovery
+
+The read-only preflight found no QEMU emulator/image utility, disposable guest
+image or accessible isolated block fault target. An opt-in disposable qcow2
+VM controller and in-guest Godot/Python checkpoint/replay harness were added
+but **not run**; they require separately provisioned resources. A Linux
+boot-ID-bound claim owner fix and deterministic file staging fault checks await
+official Godot CI. SQLite rollback is simulated volatile-write loss only.
+The required whole-OS and power-loss gates remain BLOCKED/UNTESTED; see
+`docs/M5_2_3_3_ISOLATED_DURABILITY.md` and the crash matrix.
