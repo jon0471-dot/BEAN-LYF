@@ -47,6 +47,28 @@ func run_check() -> void:
 			var entry: Dictionary = journal.load_intent(DRAFT_ID, 1)
 			journal.mark(entry, "test_reconciled", "COMPLETED")
 		fail("reclaim boundary not killed"); return
+	if phase == "hold":
+		var held: String = journal.claim(DRAFT_ID, 1)
+		if not held.is_empty(): fail("live owner could not claim: " + held); return
+		var hold_marker := FileAccess.open(OS.get_environment("M523_CLAIM_MARKER"), FileAccess.WRITE)
+		hold_marker.store_string(JSON.stringify({"pid": OS.get_process_id(), "checkpoint": "live_owner"}))
+		hold_marker.flush()
+		hold_marker.close()
+		OS.delay_msec(30000)
+		return
+	if phase in ["contend", "race"]:
+		if phase == "race":
+			var ready := FileAccess.open(OS.get_environment("M523_CLAIM_READY"), FileAccess.WRITE)
+			ready.store_string(str(OS.get_process_id()))
+			ready.flush()
+			ready.close()
+			for i in range(2000):
+				if FileAccess.file_exists(OS.get_environment("M523_CLAIM_BARRIER")): break
+				OS.delay_msec(5)
+		var claimed: String = journal.claim(DRAFT_ID, 1)
+		print("M523 CLAIM CONTENDER: " + JSON.stringify({"pid": OS.get_process_id(), "error": claimed}))
+		if claimed.is_empty(): OS.delay_msec(2000)
+		return
 	if phase == "inspect":
 		var entry: Dictionary = journal.load_intent(DRAFT_ID, 1)
 		if entry.get("error", "") == "Approval intent not found.":

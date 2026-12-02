@@ -619,7 +619,7 @@ jobs:
           import json
           import sys
           report = json.load(open(sys.argv[1], encoding='utf-8'))
-          assert report['complete'] and len(report['checkpoints']) == 6
+          assert report['complete'] and len(report['checkpoints']) == 8
           for row in report['checkpoints']:
               print('::notice title=M5.2.3.1 claim SIGKILL ' + row['checkpoint'] + '::' + json.dumps(row, separators=(',', ':')))
           PY

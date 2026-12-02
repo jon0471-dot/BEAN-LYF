@@ -11,8 +11,9 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-STAGES = ('owner_metadata_committed', 'claim_published', 'reclaimer_acquired',
-          'stale_claim_archived', 'takeover_published', 'claim_retired')
+STAGES = ('owner_metadata_committed', 'claim_published', 'owner_validated',
+          'reclaimer_acquired', 'reclaimer_validated', 'stale_claim_archived',
+          'takeover_published', 'claim_retired')
 
 
 def main() -> int:
@@ -74,7 +75,80 @@ def main() -> int:
                 rows.append(row)
                 (evidence / 'claim-recovery.json').write_text(json.dumps({'schema': 1, 'checkpoints': rows,
                     'complete': len(rows) == len(STAGES)}, indent=2) + '\n')
-        print('M523 CLAIM: six genuine claim/reclaimer SIGKILL boundaries recovered')
+            contention = []
+            for scenario in ('live_owner', 'two_reclaimers'):
+                data = root / (scenario + '-data')
+                data.mkdir()
+                env = dict(os.environ, HOME=str(root), XDG_DATA_HOME=str(data), XDG_CONFIG_HOME=str(data),
+                           XDG_CACHE_HOME=str(data), GODOT_SILENCE_ROOT_WARNING='1', M523_CLAIM_CHECKPOINT=scenario)
+                marker = root / (scenario + '-marker.json')
+                env['M523_CLAIM_MARKER'] = str(marker)
+                seed = subprocess.run(command, cwd=ROOT, env=dict(env, M523_CLAIM_PHASE='seed'),
+                                      capture_output=True, text=True, timeout=60)
+                if seed.returncode:
+                    raise RuntimeError(f'{scenario} seed failed: {seed.stderr[-1200:]}')
+                if scenario == 'live_owner':
+                    owner = subprocess.Popen(command, cwd=ROOT, env=dict(env, M523_CLAIM_PHASE='hold'),
+                                             stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+                    deadline = time.monotonic() + 20
+                    while time.monotonic() < deadline and owner.poll() is None and not marker.exists():
+                        time.sleep(.02)
+                    if owner.poll() is not None or not marker.exists():
+                        raise RuntimeError('Live owner never acquired stale claim')
+                    contender = subprocess.run(command, cwd=ROOT, env=dict(env, M523_CLAIM_PHASE='contend'),
+                                               capture_output=True, text=True, timeout=60)
+                    if contender.returncode or 'M523 CLAIM CONTENDER: ' not in contender.stdout:
+                        raise RuntimeError('Live-owner contender failed: ' + contender.stderr[-1000:])
+                    attempt = json.loads(contender.stdout.split('M523 CLAIM CONTENDER: ', 1)[1].splitlines()[0])
+                    if not attempt['error'] or attempt['pid'] == owner.pid:
+                        raise RuntimeError('Live owner was incorrectly reclaimed by unrelated process')
+                    owner.kill()
+                    code = owner.wait(timeout=10)
+                    if code != -signal.SIGKILL:
+                        raise RuntimeError('Live owner was not externally SIGKILLed')
+                    contention.append({'scenario': scenario, 'owner_pid': owner.pid, 'owner_exit': code,
+                                       'contender': attempt, 'incorrect_takeover': False})
+                    owner = None
+                else:
+                    barrier = root / 'claim-race-go'
+                    processes = []
+                    try:
+                        for i in range(2):
+                            ready = root / f'claim-ready-{i}'
+                            proc = subprocess.Popen(command, cwd=ROOT, env=dict(env, M523_CLAIM_PHASE='race',
+                                M523_CLAIM_READY=str(ready), M523_CLAIM_BARRIER=str(barrier)),
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                            processes.append(proc)
+                        deadline = time.monotonic() + 20
+                        while time.monotonic() < deadline and not all((root / f'claim-ready-{i}').exists() for i in range(2)):
+                            if any(proc.poll() is not None for proc in processes):
+                                raise RuntimeError('Race contender exited before barrier')
+                            time.sleep(.02)
+                        if not all((root / f'claim-ready-{i}').exists() for i in range(2)):
+                            raise RuntimeError('Race contender readiness timeout')
+                        barrier.write_text('go')
+                        attempts = []
+                        for proc in processes:
+                            stdout, _ = proc.communicate(timeout=60)
+                            if proc.returncode or 'M523 CLAIM CONTENDER: ' not in stdout:
+                                raise RuntimeError('Race contender failed: ' + stdout[-1400:])
+                            attempts.append(json.loads(stdout.split('M523 CLAIM CONTENDER: ', 1)[1].splitlines()[0]))
+                        if sum(not item['error'] for item in attempts) != 1 or len({item['pid'] for item in attempts}) != 2:
+                            raise RuntimeError('Two reclaimers both acquired or neither acquired: ' + str(attempts))
+                        contention.append({'scenario': scenario, 'attempts': attempts, 'one_owner': True})
+                    finally:
+                        for proc in processes:
+                            if proc.poll() is None:
+                                proc.kill()
+                                proc.wait(timeout=10)
+                inspected = subprocess.run(command, cwd=ROOT, env=dict(env, M523_CLAIM_PHASE='inspect'),
+                                           capture_output=True, text=True, timeout=60)
+                if inspected.returncode or 'M523 CLAIM ROW: ' not in inspected.stdout:
+                    raise RuntimeError(f'{scenario} restart failed: {inspected.stdout[-1000:]} {inspected.stderr[-1000:]}')
+                contention[-1]['recovered'] = json.loads(inspected.stdout.split('M523 CLAIM ROW: ', 1)[1].splitlines()[0])
+            (evidence / 'claim-recovery.json').write_text(json.dumps({'schema': 1, 'checkpoints': rows,
+                'contention': contention, 'complete': len(rows) == len(STAGES) and len(contention) == 2}, indent=2) + '\n')
+        print('M523 CLAIM: eight real SIGKILL boundaries and two contention scenarios recovered')
         return 0
     except Exception as exc:
         (evidence / 'claim-error.json').write_text(json.dumps({'error': str(exc), 'completed': rows}, indent=2) + '\n')

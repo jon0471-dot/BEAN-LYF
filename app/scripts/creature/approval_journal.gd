@@ -105,6 +105,7 @@ func claim(draft_id: String, revision: int) -> String:
 		return "Approval claim owner metadata is invalid; preserve for manual repair."
 	if int(owner.pid) == OS.get_process_id():
 		return ""
+	_claim_checkpoint("owner_validated", path)
 	if _owner_alive(owner):
 		return "Another process owns this approval; retry after it completes."
 	# A reclaimer is itself published with complete owner evidence. A crash at
@@ -114,6 +115,7 @@ func claim(draft_id: String, revision: int) -> String:
 		return guard_error
 	_claim_checkpoint("reclaimer_acquired", guard)
 	var current := _owner_record(path)
+	_claim_checkpoint("reclaimer_validated", guard)
 	if current.is_empty() or current != owner or _owner_alive(current):
 		_release_owner_dir(guard)
 		return "Approval claim owner changed during reclamation; retry."
