@@ -126,6 +126,16 @@ def run_case(args: argparse.Namespace, stage: str, base_hash: str) -> dict:
                                     time.sleep(.2)
                                 if marker is None or owner.poll() is not None or marker.get('checkpoint') != stage:
                                     raise RuntimeError('Live guest owner checkpoint not established')
+                                # The diagnostic marker itself must survive the VM crash;
+                                # fsync ONLY its file and directory, not the app's data.
+                                # A global sync would change the actual crash boundary.
+                                persist = subprocess.run(ssh + ["python3 -c " + shlex.quote(
+                                    "import os; p=" + repr(store + '/owner-checkpoint.json') +
+                                    "; f=os.open(p,os.O_RDONLY); os.fsync(f); os.close(f); " +
+                                    "d=os.open(os.path.dirname(p),os.O_RDONLY); os.fsync(d); os.close(d)")],
+                                    capture_output=True, text=True, timeout=30)
+                                if persist.returncode or owner.poll() is not None:
+                                    raise RuntimeError('Checkpoint marker could not be fsynced while owner was live')
                                 marker_sha256 = hashlib.sha256(json.dumps(marker, sort_keys=True).encode()).hexdigest()
                                 # Only the QEMU child launched above is killed; never the host.
                                 vm.kill()
