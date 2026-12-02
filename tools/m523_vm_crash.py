@@ -84,58 +84,75 @@ def run_case(args: argparse.Namespace, stage: str, base_hash: str) -> dict:
         ssh = ['ssh', '-p', str(port), '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=4',
                '-o', 'StrictHostKeyChecking=yes', '-o', 'HostKeyAlias=bean-m523-disposable',
                '-o', 'UserKnownHostsFile=' + str(args.known_hosts),
+               *(['-i', str(args.ssh_key)] if args.ssh_key else []),
                args.ssh_user + '@127.0.0.1']
         store = '/var/tmp/m523_vm_' + stage  # must be on guest persistent overlay
         hold = guest_command(args.guest_repo, 'hold', stage, store, args.guest_godot)
         recovery = guest_command(args.guest_repo, 'recover', stage, store, args.guest_godot)
         attempts = []
-        for boot in range(2):
-            with (Path(temporary) / ('qemu-' + str(boot) + '.log')).open('wb') as log:
-                vm = subprocess.Popen(vm_command, stdout=log, stderr=subprocess.STDOUT)
-                try:
-                    wait_ssh(ssh, vm)
-                    if boot == 0:
-                        owner = subprocess.Popen(ssh + [hold], stdout=subprocess.PIPE,
-                                                 stderr=subprocess.PIPE, text=True)
-                        try:
-                            deadline = time.monotonic() + 90
-                            marker = None
-                            while time.monotonic() < deadline and owner.poll() is None:
-                                probe = subprocess.run(ssh + ['cat ' + shlex.quote(store + '/owner-checkpoint.json')],
-                                                       capture_output=True, text=True, timeout=12)
-                                if probe.returncode == 0:
-                                    marker = json.loads(probe.stdout)
-                                    break
-                                time.sleep(.2)
-                            if marker is None or owner.poll() is not None or marker.get('checkpoint') != stage:
-                                raise RuntimeError('Live guest owner checkpoint not established')
-                            # Only the QEMU child launched above is killed; never the host.
-                            vm.kill()
-                            code = vm.wait(timeout=30)
-                            if code != -9:
-                                raise RuntimeError('VM did not exit after SIGKILL')
-                            attempts.append({'boot': 0, 'mechanism': 'SIGKILL of isolated QEMU VM process',
-                                             'vm_exit': code, 'checkpoint': marker})
-                        finally:
-                            if owner.poll() is None:
-                                owner.kill()
-                            owner.communicate(timeout=10)
-                    else:
-                        result = subprocess.run(ssh + [recovery], capture_output=True, text=True, timeout=360)
-                        if result.returncode or 'M523 VM RECOVERED: ' not in result.stdout:
-                            raise RuntimeError('Guest recovery failed: ' + result.stdout[-1600:] + result.stderr[-1600:])
-                        row = json.loads(result.stdout.split('M523 VM RECOVERED: ', 1)[1].splitlines()[0])
-                        if row['pre_crash'] != attempts[0]['checkpoint'] or len(row['restarts']) != 2:
-                            raise RuntimeError('Recovered operation/marker mismatch')
-                        attempts.append({'boot': 1, 'recovery': row})
-                finally:
-                    if vm.poll() is None:
-                        vm.terminate()  # disposable VM only, never the host OS
-                        try:
-                            vm.wait(timeout=15)
-                        except subprocess.TimeoutExpired:
-                            vm.kill()
-                            vm.wait(timeout=15)
+        try:
+            for boot in range(2):
+                with (Path(temporary) / ('qemu-' + str(boot) + '.log')).open('wb') as log:
+                    vm = subprocess.Popen(vm_command, stdout=log, stderr=subprocess.STDOUT)
+                    try:
+                        wait_ssh(ssh, vm)
+                        if args.expected_commit:
+                            version = subprocess.run(ssh + ['git -C ' + shlex.quote(args.guest_repo) + ' rev-parse HEAD'],
+                                                     capture_output=True, text=True, timeout=20)
+                            if version.returncode or version.stdout.strip() != args.expected_commit:
+                                raise RuntimeError('Guest checkout is not the triggering commit')
+                        if boot == 0:
+                            owner = subprocess.Popen(ssh + [hold], stdout=subprocess.PIPE,
+                                                     stderr=subprocess.PIPE, text=True)
+                            try:
+                                deadline = time.monotonic() + 90
+                                marker = None
+                                while time.monotonic() < deadline and owner.poll() is None:
+                                    probe = subprocess.run(ssh + ['cat ' + shlex.quote(store + '/owner-checkpoint.json')],
+                                                           capture_output=True, text=True, timeout=12)
+                                    if probe.returncode == 0:
+                                        marker = json.loads(probe.stdout)
+                                        break
+                                    time.sleep(.2)
+                                if marker is None or owner.poll() is not None or marker.get('checkpoint') != stage:
+                                    raise RuntimeError('Live guest owner checkpoint not established')
+                                # Only the QEMU child launched above is killed; never the host.
+                                vm.kill()
+                                code = vm.wait(timeout=30)
+                                if code != -9:
+                                    raise RuntimeError('VM did not exit after SIGKILL')
+                                attempts.append({'boot': 0, 'mechanism': 'SIGKILL of isolated QEMU VM process',
+                                                 'vm_exit': code, 'checkpoint': marker})
+                            finally:
+                                if owner.poll() is None:
+                                    owner.kill()
+                                owner.communicate(timeout=10)
+                        else:
+                            result = subprocess.run(ssh + [recovery], capture_output=True, text=True, timeout=360)
+                            if result.returncode or 'M523 VM RECOVERED: ' not in result.stdout:
+                                raise RuntimeError('Guest recovery failed: ' + result.stdout[-1600:] + result.stderr[-1600:])
+                            row = json.loads(result.stdout.split('M523 VM RECOVERED: ', 1)[1].splitlines()[0])
+                            if row['pre_crash'] != attempts[0]['checkpoint'] or len(row['restarts']) != 2:
+                                raise RuntimeError('Recovered operation/marker mismatch')
+                            attempts.append({'boot': 1, 'recovery': row})
+                    finally:
+                        if vm.poll() is None:
+                            vm.terminate()  # disposable VM only, never the host OS
+                            try:
+                                vm.wait(timeout=15)
+                            except subprocess.TimeoutExpired:
+                                vm.kill()
+                                vm.wait(timeout=15)
+        finally:
+            # Small diagnostic metadata, never a full guest disk or credentials.
+            diagnostics = args.evidence.parent / (args.evidence.stem + '-' + stage)
+            diagnostics.mkdir(parents=True, exist_ok=True)
+            for log in Path(temporary).glob('qemu-*.log'):
+                shutil.copyfile(log, diagnostics / log.name)
+            info = subprocess.run(['qemu-img', 'info', '--output=json', str(overlay)],
+                                  capture_output=True, text=True, timeout=20)
+            (diagnostics / 'overlay-info.json').write_text(info.stdout if info.returncode == 0 else
+                                                          json.dumps({'error': info.stderr[-1000:]}))
         return {'stage': stage, 'vm': {'base_sha256': base_hash, 'overlay': 'fresh per case; discarded',
                 'ram_mb': args.ram_mb, 'cpus': 2, 'acceleration': 'TCG', 'network': 'loopback SSH'},
                 'attempts': attempts, 'model': 'whole_disposable_VM_crash_not_physical_power_loss',
@@ -148,6 +165,8 @@ def main() -> int:
     parser.add_argument('--base', type=Path, help='Preprovisioned disposable qcow2 guest; read only')
     parser.add_argument('--known-hosts', type=Path, help='Pinned SSH host key for preprovisioned guest')
     parser.add_argument('--ssh-user', default='')
+    parser.add_argument('--ssh-key', type=Path, help='Disposable guest-only SSH identity, not GitHub credentials')
+    parser.add_argument('--expected-commit', default='', help='Require identical guest checkout SHA')
     parser.add_argument('--guest-repo', default='')
     parser.add_argument('--guest-godot', default='')
     parser.add_argument('--scratch', default=tempfile.gettempdir(), help='Overlay creation outside checkout')
@@ -165,14 +184,17 @@ def main() -> int:
         parser.error('QEMU system emulator, qemu-img and SSH are required')
     if not args.base or not args.base.is_file() or not args.known_hosts or not args.known_hosts.is_file():
         parser.error('Existing qcow2 base image and pinned guest known-hosts file required')
+    if args.ssh_key and not args.ssh_key.is_file():
+        parser.error('Guest-only SSH identity file is missing')
     if not args.evidence or not args.ssh_user or not args.guest_repo.startswith('/') or not args.guest_godot.startswith('/'):
         parser.error('Evidence path, SSH user and absolute guest repo/Godot paths required')
     if args.ram_mb < 1024 or args.ram_mb > 8192 or args.base.resolve() == args.evidence.resolve():
         parser.error('Unsafe VM memory budget or evidence path')
     image = subprocess.run(['qemu-img', 'info', '--output=json', str(args.base)],
                            check=True, capture_output=True, text=True)
-    if json.loads(image.stdout).get('format') != 'qcow2':
-        parser.error('Only qcow2 guest base images are supported')
+    disk_info = json.loads(image.stdout)
+    if disk_info.get('format') != 'qcow2' or disk_info.get('backing-filename'):
+        parser.error('Only standalone qcow2 guest base images without backing chains are supported')
     base_hash = fingerprint(args.base)
     rows = []
     for stage in args.stages:
