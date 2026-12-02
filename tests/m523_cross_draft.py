@@ -83,7 +83,7 @@ def main() -> int:
             resolution = subprocess.run(command, cwd=ROOT, env=dict(env, M523_CROSS_PHASE="resolve"),
                                         capture_output=True, text=True, timeout=90)
             if resolution.returncode or "CROSS DRAFT RESOLVED: " not in resolution.stdout:
-                raise RuntimeError("Explicit resolution failed: " + resolution.stdout[-2500:])
+                raise RuntimeError(f"Explicit resolution failed (exit={resolution.returncode}): stdout={resolution.stdout[-4500:]} stderr={resolution.stderr[-2000:]}")
             resolved = json.loads(resolution.stdout.split("CROSS DRAFT RESOLVED: ", 1)[1].splitlines()[0])
             if resolved["revision"] != 3 or resolved["creature_id"] != state["creature_id"]:
                 raise RuntimeError("Resolved draft lost canonical identity or next revision")
