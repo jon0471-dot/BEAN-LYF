@@ -2,32 +2,92 @@
   "schema": 1,
   "milestone": "M5.2.3",
   "status": "in_progress",
-  "meaning": "Historical crash diagnostic is not current implementation recovery evidence. Null recovery outcomes mean not tested.",
+  "meaning": "All ten enumerated current owner SIGKILL checkpoints passed; matrix is not power-loss or distributed atomicity evidence. Some adversarial follow-ups still require verification.",
   "categories": {
     "compensation": "historical fault injection only; not a process kill",
-    "crash": "historical Forge SIGKILL only",
-    "reconciliation": "not tested with current journal",
-    "recovery": "zero current crash checkpoints proven",
+    "crash": "10/10 owner SIGKILL boundaries passed, including historical Forge success; historical pre-journal orphan preserved separately",
+    "reconciliation": "each new row checked twice in fresh Godot processes; three second-crash scenarios passed",
+    "recovery": "10/10 enumerated current SIGKILL checkpoints passed; acceptance remains under review",
     "manual_repair": "historical Forge orphan required manual repair"
   },
-  "current_implementation_tested_crash_checkpoints": 0,
-  "current_implementation_recovered_crash_checkpoints": 0,
+  "current_implementation_tested_crash_checkpoints": 10,
+  "current_implementation_recovered_crash_checkpoints": 10,
   "checkpoints": [
     {
       "checkpoint": "intent_persisted",
-      "current_implementation_crash_test": "not_run",
-      "actually_killed": false,
-      "reconciliation_test": "not_run",
-      "recovered": null,
-      "manual_repair_required": null
+      "current_implementation_crash_test": "passed",
+      "actually_killed": true,
+      "reconciliation_test": "passed_two_fresh_godot_processes",
+      "recovered": true,
+      "manual_repair_required": false,
+      "source_run": 46598932577,
+      "evidence": {
+        "checkpoint": "intent_persisted",
+        "actually_killed": true,
+        "owner_exit_code": -9,
+        "pre_recovery": {
+          "checkpoint": "intent_persisted",
+          "creature_id": "d8729ab1-c445-4e2c-a22b-97fe9cf78d40",
+          "draft_revision": 1,
+          "event_id": "db2ca39b-7e39-45a2-a31a-8b3499d90a4d",
+          "journal_state": "PREPARED",
+          "operation_id": "b8bdd92d-6f76-4f79-81d3-399ba1c76a28"
+        },
+        "post_restart": [
+          {
+            "blueprint_sha256": "6dd58eba064eb6bd672fe0390d114f9a2a6b203a248e3097c5d8305abab62079",
+            "catalog_members": 1,
+            "checkpoint": "intent_persisted",
+            "creature_id": "d8729ab1-c445-4e2c-a22b-97fe9cf78d40",
+            "event_id": "db2ca39b-7e39-45a2-a31a-8b3499d90a4d",
+            "forge_count": 1,
+            "forge_revision": 1,
+            "journal_state": "COMPLETED",
+            "life_revision": 1,
+            "linked_id": "d8729ab1-c445-4e2c-a22b-97fe9cf78d40",
+            "linked_revision": 2,
+            "old_members": 0,
+            "old_revision": 0,
+            "operation_id": "b8bdd92d-6f76-4f79-81d3-399ba1c76a28",
+            "outbox_pending": 0,
+            "target_members": 1,
+            "target_revision": 1,
+            "typed_revision": 1
+          },
+          {
+            "blueprint_sha256": "6dd58eba064eb6bd672fe0390d114f9a2a6b203a248e3097c5d8305abab62079",
+            "catalog_members": 1,
+            "checkpoint": "intent_persisted",
+            "creature_id": "d8729ab1-c445-4e2c-a22b-97fe9cf78d40",
+            "event_id": "db2ca39b-7e39-45a2-a31a-8b3499d90a4d",
+            "forge_count": 1,
+            "forge_revision": 1,
+            "journal_state": "COMPLETED",
+            "life_revision": 1,
+            "linked_id": "d8729ab1-c445-4e2c-a22b-97fe9cf78d40",
+            "linked_revision": 2,
+            "old_members": 0,
+            "old_revision": 0,
+            "operation_id": "b8bdd92d-6f76-4f79-81d3-399ba1c76a28",
+            "outbox_pending": 0,
+            "target_members": 1,
+            "target_revision": 1,
+            "typed_revision": 1
+          }
+        ],
+        "sqlite_integrity": "ok",
+        "sqlite_event_count": 1,
+        "recovered": true,
+        "manual_repair_required": false
+      }
     },
     {
       "checkpoint": "forge_snapshot",
-      "current_implementation_crash_test": "not_run",
-      "actually_killed": false,
-      "reconciliation_test": "not_run",
-      "recovered": null,
-      "manual_repair_required": null,
+      "current_implementation_crash_test": "passed",
+      "actually_killed": true,
+      "reconciliation_test": "passed_two_fresh_godot_processes",
+      "recovered": true,
+      "manual_repair_required": false,
       "historical_pre_journal_diagnostic": {
         "run": 46591299330,
         "actually_killed": true,
@@ -41,83 +101,941 @@
           "typed_error": "Creature not found."
         },
         "artifact": "artifacts/m523-crash-diagnostic-run-46591299330.json"
+      },
+      "source_run": 46594516573,
+      "evidence": {
+        "checkpoint": "forge_snapshot",
+        "actually_killed": true,
+        "pre_recovery": {
+          "checkpoint": "forge_snapshot",
+          "creature_id": "423c4e51-8c81-4e46-89a0-3b1954176ea1",
+          "revision": 1
+        },
+        "post_restart": [
+          {
+            "creature_id": "423c4e51-8c81-4e46-89a0-3b1954176ea1",
+            "event_id": "9185bfd1-cd74-490d-a1d9-51b0dcb98cc0",
+            "forge_revision": 1,
+            "habitat_count": 1,
+            "habitat_revision": 1,
+            "journal_state": "COMPLETED",
+            "life_revision": 1,
+            "linked_id": "423c4e51-8c81-4e46-89a0-3b1954176ea1",
+            "linked_revision": 2,
+            "operation_id": "802b32e5-ceb1-4025-9575-4a7544b709c1",
+            "outbox_pending": 0,
+            "phase": "after_reconciliation",
+            "placement_count": 1,
+            "typed_revision": 1
+          },
+          {
+            "creature_id": "423c4e51-8c81-4e46-89a0-3b1954176ea1",
+            "event_id": "9185bfd1-cd74-490d-a1d9-51b0dcb98cc0",
+            "forge_revision": 1,
+            "habitat_count": 1,
+            "habitat_revision": 1,
+            "journal_state": "COMPLETED",
+            "life_revision": 1,
+            "linked_id": "423c4e51-8c81-4e46-89a0-3b1954176ea1",
+            "linked_revision": 2,
+            "operation_id": "802b32e5-ceb1-4025-9575-4a7544b709c1",
+            "outbox_pending": 0,
+            "phase": "after_reconciliation",
+            "placement_count": 1,
+            "typed_revision": 1
+          }
+        ],
+        "reconciliation": "twice in fresh Godot processes",
+        "recovered": true,
+        "manual_repair_required": false
       }
     },
     {
       "checkpoint": "typed_archive",
-      "current_implementation_crash_test": "not_run",
-      "actually_killed": false,
-      "reconciliation_test": "not_run",
-      "recovered": null,
-      "manual_repair_required": null
+      "current_implementation_crash_test": "passed",
+      "actually_killed": true,
+      "reconciliation_test": "passed_two_fresh_godot_processes",
+      "recovered": true,
+      "manual_repair_required": false,
+      "source_run": 46598932577,
+      "evidence": {
+        "checkpoint": "typed_archive",
+        "actually_killed": true,
+        "owner_exit_code": -9,
+        "pre_recovery": {
+          "checkpoint": "typed_archive",
+          "creature_id": "e4a0655f-9fc2-41c1-bd4e-4cb5a276d0ad",
+          "draft_revision": 1,
+          "event_id": "fd20f4e5-93d1-4b6a-b861-965684556cc8",
+          "journal_state": "APPLYING",
+          "operation_id": "b8b45495-7852-4ef4-a266-7243731c17d2"
+        },
+        "post_restart": [
+          {
+            "blueprint_sha256": "a53fe6fda66b7b327f6036d9b14d89f064287d71a0c07ee4578e9a6d7b291f1f",
+            "catalog_members": 1,
+            "checkpoint": "typed_archive",
+            "creature_id": "e4a0655f-9fc2-41c1-bd4e-4cb5a276d0ad",
+            "event_id": "fd20f4e5-93d1-4b6a-b861-965684556cc8",
+            "forge_count": 1,
+            "forge_revision": 1,
+            "journal_state": "COMPLETED",
+            "life_revision": 1,
+            "linked_id": "e4a0655f-9fc2-41c1-bd4e-4cb5a276d0ad",
+            "linked_revision": 2,
+            "old_members": 0,
+            "old_revision": 0,
+            "operation_id": "b8b45495-7852-4ef4-a266-7243731c17d2",
+            "outbox_pending": 0,
+            "target_members": 1,
+            "target_revision": 1,
+            "typed_revision": 1
+          },
+          {
+            "blueprint_sha256": "a53fe6fda66b7b327f6036d9b14d89f064287d71a0c07ee4578e9a6d7b291f1f",
+            "catalog_members": 1,
+            "checkpoint": "typed_archive",
+            "creature_id": "e4a0655f-9fc2-41c1-bd4e-4cb5a276d0ad",
+            "event_id": "fd20f4e5-93d1-4b6a-b861-965684556cc8",
+            "forge_count": 1,
+            "forge_revision": 1,
+            "journal_state": "COMPLETED",
+            "life_revision": 1,
+            "linked_id": "e4a0655f-9fc2-41c1-bd4e-4cb5a276d0ad",
+            "linked_revision": 2,
+            "old_members": 0,
+            "old_revision": 0,
+            "operation_id": "b8b45495-7852-4ef4-a266-7243731c17d2",
+            "outbox_pending": 0,
+            "target_members": 1,
+            "target_revision": 1,
+            "typed_revision": 1
+          }
+        ],
+        "sqlite_integrity": "ok",
+        "sqlite_event_count": 1,
+        "recovered": true,
+        "manual_repair_required": false
+      }
     },
     {
       "checkpoint": "catalog_index",
-      "current_implementation_crash_test": "not_run",
-      "actually_killed": false,
-      "reconciliation_test": "not_run",
-      "recovered": null,
-      "manual_repair_required": null
+      "current_implementation_crash_test": "passed",
+      "actually_killed": true,
+      "reconciliation_test": "passed_two_fresh_godot_processes",
+      "recovered": true,
+      "manual_repair_required": false,
+      "source_run": 46598932577,
+      "evidence": {
+        "checkpoint": "catalog_index",
+        "actually_killed": true,
+        "owner_exit_code": -9,
+        "pre_recovery": {
+          "checkpoint": "catalog_index",
+          "creature_id": "6467df1c-02ca-4562-820d-bcb6d358af81",
+          "draft_revision": 1,
+          "event_id": "bf2b6a60-172d-412c-b44e-71b569980144",
+          "journal_state": "APPLYING",
+          "operation_id": "da4736cd-8f59-4a3d-b2b6-b098fda6c429"
+        },
+        "post_restart": [
+          {
+            "blueprint_sha256": "d409488dc6750e63a697918645d5381a41750c934dc79201874aeb4af23216d7",
+            "catalog_members": 1,
+            "checkpoint": "catalog_index",
+            "creature_id": "6467df1c-02ca-4562-820d-bcb6d358af81",
+            "event_id": "bf2b6a60-172d-412c-b44e-71b569980144",
+            "forge_count": 1,
+            "forge_revision": 1,
+            "journal_state": "COMPLETED",
+            "life_revision": 1,
+            "linked_id": "6467df1c-02ca-4562-820d-bcb6d358af81",
+            "linked_revision": 2,
+            "old_members": 0,
+            "old_revision": 0,
+            "operation_id": "da4736cd-8f59-4a3d-b2b6-b098fda6c429",
+            "outbox_pending": 0,
+            "target_members": 1,
+            "target_revision": 1,
+            "typed_revision": 1
+          },
+          {
+            "blueprint_sha256": "d409488dc6750e63a697918645d5381a41750c934dc79201874aeb4af23216d7",
+            "catalog_members": 1,
+            "checkpoint": "catalog_index",
+            "creature_id": "6467df1c-02ca-4562-820d-bcb6d358af81",
+            "event_id": "bf2b6a60-172d-412c-b44e-71b569980144",
+            "forge_count": 1,
+            "forge_revision": 1,
+            "journal_state": "COMPLETED",
+            "life_revision": 1,
+            "linked_id": "6467df1c-02ca-4562-820d-bcb6d358af81",
+            "linked_revision": 2,
+            "old_members": 0,
+            "old_revision": 0,
+            "operation_id": "da4736cd-8f59-4a3d-b2b6-b098fda6c429",
+            "outbox_pending": 0,
+            "target_members": 1,
+            "target_revision": 1,
+            "typed_revision": 1
+          }
+        ],
+        "sqlite_integrity": "ok",
+        "sqlite_event_count": 1,
+        "recovered": true,
+        "manual_repair_required": false
+      }
     },
     {
       "checkpoint": "life_profile",
-      "current_implementation_crash_test": "not_run",
-      "actually_killed": false,
-      "reconciliation_test": "not_run",
-      "recovered": null,
-      "manual_repair_required": null
+      "current_implementation_crash_test": "passed",
+      "actually_killed": true,
+      "reconciliation_test": "passed_two_fresh_godot_processes",
+      "recovered": true,
+      "manual_repair_required": false,
+      "source_run": 46598932577,
+      "evidence": {
+        "checkpoint": "life_profile",
+        "actually_killed": true,
+        "owner_exit_code": -9,
+        "pre_recovery": {
+          "checkpoint": "life_profile",
+          "creature_id": "65e2a30e-a312-4111-96e1-642911fa8938",
+          "draft_revision": 1,
+          "event_id": "d88c0ab7-42ed-4760-ad2a-3c8d2bf4996a",
+          "journal_state": "APPLYING",
+          "operation_id": "fd1b444e-c82a-4e1b-8f67-904c5a3054f2"
+        },
+        "post_restart": [
+          {
+            "blueprint_sha256": "e3d93bddb5e719f71814871c5004fc075dad581d76774d04629a86943fe8b63e",
+            "catalog_members": 1,
+            "checkpoint": "life_profile",
+            "creature_id": "65e2a30e-a312-4111-96e1-642911fa8938",
+            "event_id": "d88c0ab7-42ed-4760-ad2a-3c8d2bf4996a",
+            "forge_count": 1,
+            "forge_revision": 1,
+            "journal_state": "COMPLETED",
+            "life_revision": 1,
+            "linked_id": "65e2a30e-a312-4111-96e1-642911fa8938",
+            "linked_revision": 2,
+            "old_members": 0,
+            "old_revision": 0,
+            "operation_id": "fd1b444e-c82a-4e1b-8f67-904c5a3054f2",
+            "outbox_pending": 0,
+            "target_members": 1,
+            "target_revision": 1,
+            "typed_revision": 1
+          },
+          {
+            "blueprint_sha256": "e3d93bddb5e719f71814871c5004fc075dad581d76774d04629a86943fe8b63e",
+            "catalog_members": 1,
+            "checkpoint": "life_profile",
+            "creature_id": "65e2a30e-a312-4111-96e1-642911fa8938",
+            "event_id": "d88c0ab7-42ed-4760-ad2a-3c8d2bf4996a",
+            "forge_count": 1,
+            "forge_revision": 1,
+            "journal_state": "COMPLETED",
+            "life_revision": 1,
+            "linked_id": "65e2a30e-a312-4111-96e1-642911fa8938",
+            "linked_revision": 2,
+            "old_members": 0,
+            "old_revision": 0,
+            "operation_id": "fd1b444e-c82a-4e1b-8f67-904c5a3054f2",
+            "outbox_pending": 0,
+            "target_members": 1,
+            "target_revision": 1,
+            "typed_revision": 1
+          }
+        ],
+        "sqlite_integrity": "ok",
+        "sqlite_event_count": 1,
+        "recovered": true,
+        "manual_repair_required": false
+      }
     },
     {
       "checkpoint": "target_habitat",
-      "current_implementation_crash_test": "not_run",
-      "actually_killed": false,
-      "reconciliation_test": "not_run",
-      "recovered": null,
-      "manual_repair_required": null
+      "current_implementation_crash_test": "passed",
+      "actually_killed": true,
+      "reconciliation_test": "passed_two_fresh_godot_processes",
+      "recovered": true,
+      "manual_repair_required": false,
+      "source_run": 46598932577,
+      "evidence": {
+        "checkpoint": "target_habitat",
+        "actually_killed": true,
+        "owner_exit_code": -9,
+        "pre_recovery": {
+          "checkpoint": "target_habitat",
+          "creature_id": "68d9fac3-9ffe-4575-969e-abfe52afa364",
+          "draft_revision": 1,
+          "event_id": "2208c467-ee21-4bac-9c8a-418558706209",
+          "journal_state": "APPLYING",
+          "operation_id": "44196c1e-48da-44be-bbd0-87b58df42260"
+        },
+        "post_restart": [
+          {
+            "blueprint_sha256": "f2e66de4b50281c35a039faf7c2aa16753c06c68f4decc23c0c7f821e3e969be",
+            "catalog_members": 1,
+            "checkpoint": "target_habitat",
+            "creature_id": "68d9fac3-9ffe-4575-969e-abfe52afa364",
+            "event_id": "2208c467-ee21-4bac-9c8a-418558706209",
+            "forge_count": 1,
+            "forge_revision": 1,
+            "journal_state": "COMPLETED",
+            "life_revision": 1,
+            "linked_id": "68d9fac3-9ffe-4575-969e-abfe52afa364",
+            "linked_revision": 2,
+            "old_members": 0,
+            "old_revision": 0,
+            "operation_id": "44196c1e-48da-44be-bbd0-87b58df42260",
+            "outbox_pending": 0,
+            "target_members": 1,
+            "target_revision": 1,
+            "typed_revision": 1
+          },
+          {
+            "blueprint_sha256": "f2e66de4b50281c35a039faf7c2aa16753c06c68f4decc23c0c7f821e3e969be",
+            "catalog_members": 1,
+            "checkpoint": "target_habitat",
+            "creature_id": "68d9fac3-9ffe-4575-969e-abfe52afa364",
+            "event_id": "2208c467-ee21-4bac-9c8a-418558706209",
+            "forge_count": 1,
+            "forge_revision": 1,
+            "journal_state": "COMPLETED",
+            "life_revision": 1,
+            "linked_id": "68d9fac3-9ffe-4575-969e-abfe52afa364",
+            "linked_revision": 2,
+            "old_members": 0,
+            "old_revision": 0,
+            "operation_id": "44196c1e-48da-44be-bbd0-87b58df42260",
+            "outbox_pending": 0,
+            "target_members": 1,
+            "target_revision": 1,
+            "typed_revision": 1
+          }
+        ],
+        "sqlite_integrity": "ok",
+        "sqlite_event_count": 1,
+        "recovered": true,
+        "manual_repair_required": false
+      }
     },
     {
       "checkpoint": "old_habitat_detached",
-      "current_implementation_crash_test": "not_run",
-      "actually_killed": false,
-      "reconciliation_test": "not_run",
-      "recovered": null,
-      "manual_repair_required": null
+      "current_implementation_crash_test": "passed",
+      "actually_killed": true,
+      "reconciliation_test": "passed_two_fresh_godot_processes",
+      "recovered": true,
+      "manual_repair_required": false,
+      "source_run": 46598932577,
+      "evidence": {
+        "checkpoint": "old_habitat_detached",
+        "actually_killed": true,
+        "owner_exit_code": -9,
+        "pre_recovery": {
+          "checkpoint": "old_habitat_detached",
+          "creature_id": "912a6c30-c8e8-4a03-8775-bd8ecf47dc71",
+          "draft_revision": 1,
+          "event_id": "1c2620dd-1599-4200-91ee-0b4e56910945",
+          "journal_state": "APPLYING",
+          "operation_id": "f88be10f-2278-48ee-848c-8a9f417b634c"
+        },
+        "post_restart": [
+          {
+            "blueprint_sha256": "a1a79fb4fc4ea4299803f7a0b9d08e39312f7a2285e8c1226f204529b2feb730",
+            "catalog_members": 1,
+            "checkpoint": "old_habitat_detached",
+            "creature_id": "912a6c30-c8e8-4a03-8775-bd8ecf47dc71",
+            "event_id": "1c2620dd-1599-4200-91ee-0b4e56910945",
+            "forge_count": 1,
+            "forge_revision": 2,
+            "journal_state": "COMPLETED",
+            "life_revision": 2,
+            "linked_id": "912a6c30-c8e8-4a03-8775-bd8ecf47dc71",
+            "linked_revision": 2,
+            "old_members": 0,
+            "old_revision": 2,
+            "operation_id": "f88be10f-2278-48ee-848c-8a9f417b634c",
+            "outbox_pending": 0,
+            "target_members": 1,
+            "target_revision": 2,
+            "typed_revision": 2
+          },
+          {
+            "blueprint_sha256": "a1a79fb4fc4ea4299803f7a0b9d08e39312f7a2285e8c1226f204529b2feb730",
+            "catalog_members": 1,
+            "checkpoint": "old_habitat_detached",
+            "creature_id": "912a6c30-c8e8-4a03-8775-bd8ecf47dc71",
+            "event_id": "1c2620dd-1599-4200-91ee-0b4e56910945",
+            "forge_count": 1,
+            "forge_revision": 2,
+            "journal_state": "COMPLETED",
+            "life_revision": 2,
+            "linked_id": "912a6c30-c8e8-4a03-8775-bd8ecf47dc71",
+            "linked_revision": 2,
+            "old_members": 0,
+            "old_revision": 2,
+            "operation_id": "f88be10f-2278-48ee-848c-8a9f417b634c",
+            "outbox_pending": 0,
+            "target_members": 1,
+            "target_revision": 2,
+            "typed_revision": 2
+          }
+        ],
+        "sqlite_integrity": "ok",
+        "sqlite_event_count": 2,
+        "recovered": true,
+        "manual_repair_required": false
+      }
     },
     {
       "checkpoint": "outbox_enqueued",
-      "current_implementation_crash_test": "not_run",
-      "actually_killed": false,
-      "reconciliation_test": "not_run",
-      "recovered": null,
-      "manual_repair_required": null
+      "current_implementation_crash_test": "passed",
+      "actually_killed": true,
+      "reconciliation_test": "passed_two_fresh_godot_processes",
+      "recovered": true,
+      "manual_repair_required": false,
+      "source_run": 46598932577,
+      "evidence": {
+        "checkpoint": "outbox_enqueued",
+        "actually_killed": true,
+        "owner_exit_code": -9,
+        "pre_recovery": {
+          "checkpoint": "outbox_enqueued",
+          "creature_id": "1edc9f5b-c8b5-45da-be9a-fcecbd78c916",
+          "draft_revision": 1,
+          "event_id": "4ec1daab-d1f6-4340-ae3c-a706ca6c7660",
+          "journal_state": "APPLYING",
+          "operation_id": "9c39e329-ea18-4c2a-9961-7258988c804f"
+        },
+        "post_restart": [
+          {
+            "blueprint_sha256": "c8246572291a47fe550967978ab434f77e94958a6cc11b38e8de66e3f9494948",
+            "catalog_members": 1,
+            "checkpoint": "outbox_enqueued",
+            "creature_id": "1edc9f5b-c8b5-45da-be9a-fcecbd78c916",
+            "event_id": "4ec1daab-d1f6-4340-ae3c-a706ca6c7660",
+            "forge_count": 1,
+            "forge_revision": 1,
+            "journal_state": "COMPLETED",
+            "life_revision": 1,
+            "linked_id": "1edc9f5b-c8b5-45da-be9a-fcecbd78c916",
+            "linked_revision": 2,
+            "old_members": 0,
+            "old_revision": 0,
+            "operation_id": "9c39e329-ea18-4c2a-9961-7258988c804f",
+            "outbox_pending": 0,
+            "target_members": 1,
+            "target_revision": 1,
+            "typed_revision": 1
+          },
+          {
+            "blueprint_sha256": "c8246572291a47fe550967978ab434f77e94958a6cc11b38e8de66e3f9494948",
+            "catalog_members": 1,
+            "checkpoint": "outbox_enqueued",
+            "creature_id": "1edc9f5b-c8b5-45da-be9a-fcecbd78c916",
+            "event_id": "4ec1daab-d1f6-4340-ae3c-a706ca6c7660",
+            "forge_count": 1,
+            "forge_revision": 1,
+            "journal_state": "COMPLETED",
+            "life_revision": 1,
+            "linked_id": "1edc9f5b-c8b5-45da-be9a-fcecbd78c916",
+            "linked_revision": 2,
+            "old_members": 0,
+            "old_revision": 0,
+            "operation_id": "9c39e329-ea18-4c2a-9961-7258988c804f",
+            "outbox_pending": 0,
+            "target_members": 1,
+            "target_revision": 1,
+            "typed_revision": 1
+          }
+        ],
+        "sqlite_integrity": "ok",
+        "sqlite_event_count": 1,
+        "recovered": true,
+        "manual_repair_required": false
+      }
     },
     {
       "checkpoint": "outbox_acknowledged",
-      "current_implementation_crash_test": "not_run",
-      "actually_killed": false,
-      "reconciliation_test": "not_run",
-      "recovered": null,
-      "manual_repair_required": null
+      "current_implementation_crash_test": "passed",
+      "actually_killed": true,
+      "reconciliation_test": "passed_two_fresh_godot_processes",
+      "recovered": true,
+      "manual_repair_required": false,
+      "source_run": 46598932577,
+      "evidence": {
+        "checkpoint": "outbox_acknowledged",
+        "actually_killed": true,
+        "owner_exit_code": -9,
+        "pre_recovery": {
+          "checkpoint": "outbox_acknowledged",
+          "creature_id": "7ccab632-c92c-4dda-8eaa-059df51a63bb",
+          "draft_revision": 1,
+          "event_id": "9dc2c1aa-04c3-400b-89f6-6b1e5dcb125a",
+          "journal_state": "COMPLETED",
+          "operation_id": "deea6e52-d0ff-4507-a8c1-430afb127cb3"
+        },
+        "post_restart": [
+          {
+            "blueprint_sha256": "19c8b0ff5d13fc2d668ef4fe9a367e7d0e842b0f4569a07214973ca2d0cf345e",
+            "catalog_members": 1,
+            "checkpoint": "outbox_acknowledged",
+            "creature_id": "7ccab632-c92c-4dda-8eaa-059df51a63bb",
+            "event_id": "9dc2c1aa-04c3-400b-89f6-6b1e5dcb125a",
+            "forge_count": 1,
+            "forge_revision": 1,
+            "journal_state": "COMPLETED",
+            "life_revision": 1,
+            "linked_id": "7ccab632-c92c-4dda-8eaa-059df51a63bb",
+            "linked_revision": 2,
+            "old_members": 0,
+            "old_revision": 0,
+            "operation_id": "deea6e52-d0ff-4507-a8c1-430afb127cb3",
+            "outbox_pending": 0,
+            "target_members": 1,
+            "target_revision": 1,
+            "typed_revision": 1
+          },
+          {
+            "blueprint_sha256": "19c8b0ff5d13fc2d668ef4fe9a367e7d0e842b0f4569a07214973ca2d0cf345e",
+            "catalog_members": 1,
+            "checkpoint": "outbox_acknowledged",
+            "creature_id": "7ccab632-c92c-4dda-8eaa-059df51a63bb",
+            "event_id": "9dc2c1aa-04c3-400b-89f6-6b1e5dcb125a",
+            "forge_count": 1,
+            "forge_revision": 1,
+            "journal_state": "COMPLETED",
+            "life_revision": 1,
+            "linked_id": "7ccab632-c92c-4dda-8eaa-059df51a63bb",
+            "linked_revision": 2,
+            "old_members": 0,
+            "old_revision": 0,
+            "operation_id": "deea6e52-d0ff-4507-a8c1-430afb127cb3",
+            "outbox_pending": 0,
+            "target_members": 1,
+            "target_revision": 1,
+            "typed_revision": 1
+          }
+        ],
+        "sqlite_integrity": "ok",
+        "sqlite_event_count": 1,
+        "recovered": true,
+        "manual_repair_required": false
+      }
     },
     {
       "checkpoint": "studio_draft_link",
-      "current_implementation_crash_test": "not_run",
-      "actually_killed": false,
-      "reconciliation_test": "not_run",
-      "recovered": null,
-      "manual_repair_required": null
+      "current_implementation_crash_test": "passed",
+      "actually_killed": true,
+      "reconciliation_test": "passed_two_fresh_godot_processes",
+      "recovered": true,
+      "manual_repair_required": false,
+      "source_run": 46598932577,
+      "evidence": {
+        "checkpoint": "studio_draft_link",
+        "actually_killed": true,
+        "owner_exit_code": -9,
+        "pre_recovery": {
+          "checkpoint": "studio_draft_link",
+          "creature_id": "7aa95e81-38e2-4999-aaa4-5e6bfe1eb214",
+          "draft_revision": 1,
+          "event_id": "07157aac-f808-48f6-9c18-c31329ce49d8",
+          "journal_state": "APPLYING",
+          "operation_id": "08f579d4-6704-4a31-b075-51efe778502b"
+        },
+        "post_restart": [
+          {
+            "blueprint_sha256": "ed931afe836e094034502aa522658e1471873a8ebacbe035f3422f577f918f33",
+            "catalog_members": 1,
+            "checkpoint": "studio_draft_link",
+            "creature_id": "7aa95e81-38e2-4999-aaa4-5e6bfe1eb214",
+            "event_id": "07157aac-f808-48f6-9c18-c31329ce49d8",
+            "forge_count": 1,
+            "forge_revision": 1,
+            "journal_state": "COMPLETED",
+            "life_revision": 1,
+            "linked_id": "7aa95e81-38e2-4999-aaa4-5e6bfe1eb214",
+            "linked_revision": 2,
+            "old_members": 0,
+            "old_revision": 0,
+            "operation_id": "08f579d4-6704-4a31-b075-51efe778502b",
+            "outbox_pending": 0,
+            "target_members": 1,
+            "target_revision": 1,
+            "typed_revision": 1
+          },
+          {
+            "blueprint_sha256": "ed931afe836e094034502aa522658e1471873a8ebacbe035f3422f577f918f33",
+            "catalog_members": 1,
+            "checkpoint": "studio_draft_link",
+            "creature_id": "7aa95e81-38e2-4999-aaa4-5e6bfe1eb214",
+            "event_id": "07157aac-f808-48f6-9c18-c31329ce49d8",
+            "forge_count": 1,
+            "forge_revision": 1,
+            "journal_state": "COMPLETED",
+            "life_revision": 1,
+            "linked_id": "7aa95e81-38e2-4999-aaa4-5e6bfe1eb214",
+            "linked_revision": 2,
+            "old_members": 0,
+            "old_revision": 0,
+            "operation_id": "08f579d4-6704-4a31-b075-51efe778502b",
+            "outbox_pending": 0,
+            "target_members": 1,
+            "target_revision": 1,
+            "typed_revision": 1
+          }
+        ],
+        "sqlite_integrity": "ok",
+        "sqlite_event_count": 1,
+        "recovered": true,
+        "manual_repair_required": false
+      }
     }
   ],
   "unexecuted_adversarial_cases": [
-    "duplicate_submissions",
-    "concurrent_submissions",
-    "stale_draft_during_replay",
-    "missing_index_during_replay",
-    "partial_journal_file_write",
-    "second_crash_during_recovery",
-    "repeated_reconciliation",
-    "approval_retry_after_restart",
-    "python_and_godot_restart_after_each_kill",
-    "sqlite_integrity_after_each_kill"
-  ]
+    "power_loss_or_os_crash",
+    "cross_draft_same_creature_concurrency",
+    "interrupted_claim_owner_metadata_window",
+    "repeat_delivery_through_python_service_under_new_journal",
+    "explicit_missing_ack_offline_then_restart"
+  ],
+  "second_crash_run": 46598932577,
+  "second_crash_scenarios": {
+    "outbox_enqueued": {
+      "scenario": "outbox_enqueued",
+      "initial_kill": {
+        "checkpoint": "intent_persisted",
+        "phase": "kill",
+        "marker": {
+          "checkpoint": "intent_persisted",
+          "creature_id": "06b921c5-04e0-44d3-82c7-145f74cc4c18",
+          "draft_revision": 1,
+          "event_id": "5ec94229-b206-4e42-9db1-2a1d4f773806",
+          "journal_state": "PREPARED",
+          "operation_id": "dd8e1019-35ef-424b-b427-727d0dab0b1c"
+        },
+        "pid": 5470,
+        "exit_code": -9,
+        "actually_killed": true
+      },
+      "recovery_kill": {
+        "checkpoint": "outbox_enqueued",
+        "phase": "recovery_kill",
+        "marker": {
+          "checkpoint": "outbox_enqueued",
+          "creature_id": "06b921c5-04e0-44d3-82c7-145f74cc4c18",
+          "draft_revision": 1,
+          "event_id": "5ec94229-b206-4e42-9db1-2a1d4f773806",
+          "journal_state": "APPLYING",
+          "operation_id": "dd8e1019-35ef-424b-b427-727d0dab0b1c"
+        },
+        "pid": 5508,
+        "exit_code": -9,
+        "actually_killed": true
+      },
+      "post_restart": [
+        {
+          "blueprint_sha256": "e493a0b68f78834b3db7f34f532d62fb55d016a3017bd0c04c58a43fe10e2b81",
+          "catalog_members": 1,
+          "checkpoint": "intent_persisted",
+          "creature_id": "06b921c5-04e0-44d3-82c7-145f74cc4c18",
+          "event_id": "5ec94229-b206-4e42-9db1-2a1d4f773806",
+          "forge_count": 1,
+          "forge_revision": 1,
+          "journal_state": "COMPLETED",
+          "life_revision": 1,
+          "linked_id": "06b921c5-04e0-44d3-82c7-145f74cc4c18",
+          "linked_revision": 2,
+          "old_members": 0,
+          "old_revision": 0,
+          "operation_id": "dd8e1019-35ef-424b-b427-727d0dab0b1c",
+          "outbox_pending": 0,
+          "target_members": 1,
+          "target_revision": 1,
+          "typed_revision": 1
+        },
+        {
+          "blueprint_sha256": "e493a0b68f78834b3db7f34f532d62fb55d016a3017bd0c04c58a43fe10e2b81",
+          "catalog_members": 1,
+          "checkpoint": "intent_persisted",
+          "creature_id": "06b921c5-04e0-44d3-82c7-145f74cc4c18",
+          "event_id": "5ec94229-b206-4e42-9db1-2a1d4f773806",
+          "forge_count": 1,
+          "forge_revision": 1,
+          "journal_state": "COMPLETED",
+          "life_revision": 1,
+          "linked_id": "06b921c5-04e0-44d3-82c7-145f74cc4c18",
+          "linked_revision": 2,
+          "old_members": 0,
+          "old_revision": 0,
+          "operation_id": "dd8e1019-35ef-424b-b427-727d0dab0b1c",
+          "outbox_pending": 0,
+          "target_members": 1,
+          "target_revision": 1,
+          "typed_revision": 1
+        }
+      ],
+      "sqlite_integrity": "ok",
+      "events": [
+        [
+          "06b921c5-04e0-44d3-82c7-145f74cc4c18",
+          "5ec94229-b206-4e42-9db1-2a1d4f773806"
+        ]
+      ],
+      "recovered": true
+    },
+    "target_habitat": {
+      "scenario": "target_habitat",
+      "initial_kill": {
+        "checkpoint": "intent_persisted",
+        "phase": "kill",
+        "marker": {
+          "checkpoint": "intent_persisted",
+          "creature_id": "4b0ae058-1178-4ab9-b643-cd0305c2dcca",
+          "draft_revision": 1,
+          "event_id": "1f560f98-5d2f-4e52-b94c-75933cea060b",
+          "journal_state": "PREPARED",
+          "operation_id": "2d618bae-986c-4cc0-9e37-e12bc605274a"
+        },
+        "pid": 5326,
+        "exit_code": -9,
+        "actually_killed": true
+      },
+      "recovery_kill": {
+        "checkpoint": "target_habitat",
+        "phase": "recovery_kill",
+        "marker": {
+          "checkpoint": "target_habitat",
+          "creature_id": "4b0ae058-1178-4ab9-b643-cd0305c2dcca",
+          "draft_revision": 1,
+          "event_id": "1f560f98-5d2f-4e52-b94c-75933cea060b",
+          "journal_state": "APPLYING",
+          "operation_id": "2d618bae-986c-4cc0-9e37-e12bc605274a"
+        },
+        "pid": 5363,
+        "exit_code": -9,
+        "actually_killed": true
+      },
+      "post_restart": [
+        {
+          "blueprint_sha256": "17a67ab00d6a5ab1ce1ce9686a91f32b25e69c056c8ecc1982ec1d933aba61a4",
+          "catalog_members": 1,
+          "checkpoint": "intent_persisted",
+          "creature_id": "4b0ae058-1178-4ab9-b643-cd0305c2dcca",
+          "event_id": "1f560f98-5d2f-4e52-b94c-75933cea060b",
+          "forge_count": 1,
+          "forge_revision": 1,
+          "journal_state": "COMPLETED",
+          "life_revision": 1,
+          "linked_id": "4b0ae058-1178-4ab9-b643-cd0305c2dcca",
+          "linked_revision": 2,
+          "old_members": 0,
+          "old_revision": 0,
+          "operation_id": "2d618bae-986c-4cc0-9e37-e12bc605274a",
+          "outbox_pending": 0,
+          "target_members": 1,
+          "target_revision": 1,
+          "typed_revision": 1
+        },
+        {
+          "blueprint_sha256": "17a67ab00d6a5ab1ce1ce9686a91f32b25e69c056c8ecc1982ec1d933aba61a4",
+          "catalog_members": 1,
+          "checkpoint": "intent_persisted",
+          "creature_id": "4b0ae058-1178-4ab9-b643-cd0305c2dcca",
+          "event_id": "1f560f98-5d2f-4e52-b94c-75933cea060b",
+          "forge_count": 1,
+          "forge_revision": 1,
+          "journal_state": "COMPLETED",
+          "life_revision": 1,
+          "linked_id": "4b0ae058-1178-4ab9-b643-cd0305c2dcca",
+          "linked_revision": 2,
+          "old_members": 0,
+          "old_revision": 0,
+          "operation_id": "2d618bae-986c-4cc0-9e37-e12bc605274a",
+          "outbox_pending": 0,
+          "target_members": 1,
+          "target_revision": 1,
+          "typed_revision": 1
+        }
+      ],
+      "sqlite_integrity": "ok",
+      "events": [
+        [
+          "4b0ae058-1178-4ab9-b643-cd0305c2dcca",
+          "1f560f98-5d2f-4e52-b94c-75933cea060b"
+        ]
+      ],
+      "recovered": true
+    },
+    "typed_archive": {
+      "scenario": "typed_archive",
+      "initial_kill": {
+        "checkpoint": "intent_persisted",
+        "phase": "kill",
+        "marker": {
+          "checkpoint": "intent_persisted",
+          "creature_id": "92b7de57-807e-4f83-b7c9-0e779d274be0",
+          "draft_revision": 1,
+          "event_id": "bc6dae28-9542-47ed-84ae-490a67dfd465",
+          "journal_state": "PREPARED",
+          "operation_id": "86e53313-01c5-4c6b-b333-25d535ceffe9"
+        },
+        "pid": 5183,
+        "exit_code": -9,
+        "actually_killed": true
+      },
+      "recovery_kill": {
+        "checkpoint": "typed_archive",
+        "phase": "recovery_kill",
+        "marker": {
+          "checkpoint": "typed_archive",
+          "creature_id": "92b7de57-807e-4f83-b7c9-0e779d274be0",
+          "draft_revision": 1,
+          "event_id": "bc6dae28-9542-47ed-84ae-490a67dfd465",
+          "journal_state": "APPLYING",
+          "operation_id": "86e53313-01c5-4c6b-b333-25d535ceffe9"
+        },
+        "pid": 5220,
+        "exit_code": -9,
+        "actually_killed": true
+      },
+      "post_restart": [
+        {
+          "blueprint_sha256": "f4d68c74e5bed2af6e78a4f98f7d24eb81939943638c99bf80504ec47056a48d",
+          "catalog_members": 1,
+          "checkpoint": "intent_persisted",
+          "creature_id": "92b7de57-807e-4f83-b7c9-0e779d274be0",
+          "event_id": "bc6dae28-9542-47ed-84ae-490a67dfd465",
+          "forge_count": 1,
+          "forge_revision": 1,
+          "journal_state": "COMPLETED",
+          "life_revision": 1,
+          "linked_id": "92b7de57-807e-4f83-b7c9-0e779d274be0",
+          "linked_revision": 2,
+          "old_members": 0,
+          "old_revision": 0,
+          "operation_id": "86e53313-01c5-4c6b-b333-25d535ceffe9",
+          "outbox_pending": 0,
+          "target_members": 1,
+          "target_revision": 1,
+          "typed_revision": 1
+        },
+        {
+          "blueprint_sha256": "f4d68c74e5bed2af6e78a4f98f7d24eb81939943638c99bf80504ec47056a48d",
+          "catalog_members": 1,
+          "checkpoint": "intent_persisted",
+          "creature_id": "92b7de57-807e-4f83-b7c9-0e779d274be0",
+          "event_id": "bc6dae28-9542-47ed-84ae-490a67dfd465",
+          "forge_count": 1,
+          "forge_revision": 1,
+          "journal_state": "COMPLETED",
+          "life_revision": 1,
+          "linked_id": "92b7de57-807e-4f83-b7c9-0e779d274be0",
+          "linked_revision": 2,
+          "old_members": 0,
+          "old_revision": 0,
+          "operation_id": "86e53313-01c5-4c6b-b333-25d535ceffe9",
+          "outbox_pending": 0,
+          "target_members": 1,
+          "target_revision": 1,
+          "typed_revision": 1
+        }
+      ],
+      "sqlite_integrity": "ok",
+      "events": [
+        [
+          "92b7de57-807e-4f83-b7c9-0e779d274be0",
+          "bc6dae28-9542-47ed-84ae-490a67dfd465"
+        ]
+      ],
+      "recovered": true
+    }
+  },
+  "concurrent_approval_run": 46598932577,
+  "concurrent_approval": {
+    "schema": 1,
+    "process_pids": [
+      5058,
+      5059
+    ],
+    "attempts": [
+      {
+        "pid": 5058,
+        "result": {
+          "error": "Approval intent was not durably saved; no creature side effect was attempted: Approval claim has invalid owner metadata; preserve for manual repair."
+        }
+      },
+      {
+        "pid": 5059,
+        "result": {
+          "blueprint_revision": 1,
+          "creature_id": "d44ef301-815d-4e5e-8a2d-6b5ae0ed18e9",
+          "error": "",
+          "habitat_id": "1cdf1762-b77e-46cd-b768-f9004cbf1cc8",
+          "life_revision": 1,
+          "operation_id": "e4e7ac51-6264-406c-9c53-f9017158ccd7",
+          "pending_sync": true
+        }
+      }
+    ],
+    "reconciled": {
+      "catalog_count": 1,
+      "creature_id": "d44ef301-815d-4e5e-8a2d-6b5ae0ed18e9",
+      "event_id": "b0960c86-756c-468c-b46e-ba94e1bd84e1",
+      "forge_count": 1,
+      "forge_revision": 1,
+      "life_revision": 1,
+      "linked_id": "d44ef301-815d-4e5e-8a2d-6b5ae0ed18e9",
+      "linked_revision": 2,
+      "operation_id": "e4e7ac51-6264-406c-9c53-f9017158ccd7",
+      "placements": 1,
+      "state": "COMPLETED",
+      "typed_revision": 1
+    },
+    "sqlite_integrity": "ok",
+    "events": [
+      [
+        "d44ef301-815d-4e5e-8a2d-6b5ae0ed18e9",
+        "b0960c86-756c-468c-b46e-ba94e1bd84e1"
+      ]
+    ],
+    "one_logical_operation": true
+  },
+  "m5231_hardening": {
+    "status": "in_progress_not_accepted",
+    "prior_evidence": "10/10 owner SIGKILL checkpoints and 3/3 second-crash scenarios are historical M5.2.3 evidence, not M5.2.3.1 hardening evidence",
+    "cross_draft_same_creature": {
+      "test": "not_run",
+      "safe": null,
+      "observation": "Draft snapshots do not persist base creature revision; Studio keeps target_creature_revision only in memory. No per-creature claim serializes different draft IDs."
+    },
+    "claim_creation_metadata": {
+      "test": "not_run",
+      "safe": null,
+      "observation": "mkdir precedes owner.json flush: termination between them leaves a claim without owner metadata and claim() returns retry rather than a verified recovery."
+    },
+    "claim_reclamation": {
+      "test": "not_run",
+      "safe": null,
+      "observation": "A terminated reclaimer leaves a .reclaim directory that blocks later claim(); PID-only liveness can conservatively block on PID reuse."
+    },
+    "offline_acknowledgement": {
+      "test": "not_run",
+      "safe": null,
+      "observation": "The journal has SYNC_PENDING and COMPLETED but does not durably distinguish attempted delivery from remote acknowledgement before local cleanup. No dedicated offline->reconnect actual-process test has run."
+    },
+    "required_new_crash_tests": {
+      "claim_acquisition": "not_run",
+      "claim_metadata": "not_run",
+      "stale_reclaimer": "not_run",
+      "claim_takeover": "not_run",
+      "claim_release": "not_run",
+      "offline_reconnection": "not_run",
+      "remote_ack_before_local_mark": "not_run",
+      "different_drafts_same_creature": "not_run"
+    }
+  }
 }

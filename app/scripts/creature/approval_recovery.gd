@@ -24,6 +24,9 @@ func _step(entry: Dictionary, label: String) -> Dictionary:
 func resume(entry: Dictionary) -> Dictionary:
 	if not entry.get("error", "").is_empty():
 		return {"error": str(entry.error)}
+	var claim_error: String = journal.claim(str(entry.draft_id), int(entry.draft_revision))
+	if not claim_error.is_empty():
+		return {"error": "Approval is owned or requires repair: " + claim_error}
 	var plan: Dictionary = entry.plan
 	if not plan.has_all(["forge_blueprint", "profile", "target_environment", "target_revision", "old_environment", "old_revision", "forge_revision", "typed_revision", "life_revision", "draft_prompt"]):
 		return _block(entry, "Immutable plan is incomplete.", true)
@@ -32,6 +35,24 @@ func resume(entry: Dictionary) -> Dictionary:
 	var target_id := str(target.get("id", ""))
 	if not Blueprint.valid_id(creature_id) or not Blueprint.valid_id(target_id):
 		return _block(entry, "Plan contains an invalid creature or target habitat ID.", true)
+	if str(plan.forge_blueprint.get("id", "")) != creature_id or str(plan.profile.get("creature_id", "")) != creature_id or str(plan.profile.get("simulation", {}).get("environment_id", "")) != target_id:
+		return _block(entry, "Approval plan Forge/Life Core/habitat identity conflicts with immutable intent.", true)
+	var placements: Array = target.get("placements", []).filter(func(p: Dictionary) -> bool: return str(p.get("creature_id", "")) == creature_id)
+	if placements.size() != 1:
+		return _block(entry, "Approval plan must contain exactly one target placement.", true)
+	var old_plan: Dictionary = plan.old_environment
+	if not old_plan.is_empty() and (str(old_plan.get("id", "")) == target_id or old_plan.get("placements", []).any(func(p: Dictionary) -> bool: return str(p.get("creature_id", "")) == creature_id)):
+		return _block(entry, "Approval plan old habitat references a duplicate or same target placement.", true)
+	var draft_before: Dictionary = app.imagination_draft_store.load_latest(str(entry.draft_id))
+	if not draft_before.get("error", "").is_empty():
+		return _block(entry, "Studio draft is missing or unreadable before reconciliation: " + str(draft_before.error), true)
+	var base_revision := int(entry.draft_revision)
+	if int(draft_before.revision) not in [base_revision, base_revision + 1]:
+		return _block(entry, "Studio draft advanced beyond the approved revision; preserve for owner repair.", true)
+	if int(draft_before.revision) == base_revision and (str(draft_before.snapshot.get("approved_creature_id", "")) != "" or not _same(draft_before.snapshot.blueprint.get("body", {}), entry.blueprint.body)):
+		return _block(entry, "Studio draft changed before approval reconciliation; preserve newer draft.", true)
+	if int(draft_before.revision) == base_revision + 1 and (str(draft_before.snapshot.get("approved_creature_id", "")) != creature_id or not _same(draft_before.snapshot.blueprint, entry.blueprint)):
+		return _block(entry, "Studio draft link conflicts with approved intent; preserve newer revision.", true)
 	var saved_forge: Dictionary = app.repo.load_creature(creature_id)
 	var forge_base := int(plan.forge_revision)
 	if saved_forge.get("error", "").is_empty():
@@ -69,7 +90,7 @@ func resume(entry: Dictionary) -> Dictionary:
 	if not entry.get("error", "").is_empty(): return entry
 	var index_error: String = Catalog.ensure_index(creature_id)
 	if not index_error.is_empty():
-		return _block(entry, "Catalog index repair pending: " + index_error)
+		return _block(entry, "Catalog index needs review: " + index_error, true)
 	entry = _step(entry, "catalog_index")
 	if not entry.get("error", "").is_empty(): return entry
 

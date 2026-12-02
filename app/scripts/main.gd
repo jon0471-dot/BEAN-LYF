@@ -1293,6 +1293,8 @@ func _flush_approval_outbox(draft_id: String, draft_revision: int) -> void:
 	var entry: Dictionary = approval_journal.load_intent(draft_id, draft_revision)
 	if not entry.get("error", "").is_empty() or str(entry.get("state", "")) == "COMPLETED":
 		return
+	if not approval_journal.claim(draft_id, draft_revision).is_empty():
+		return # another owner is still responsible for acknowledgement
 	var result: Dictionary = await creature_brain_client.flush(str(entry.creature_id))
 	if result.get("status") != "success":
 		return # durable outbox and intent remain available for a later retry
@@ -1312,7 +1314,7 @@ func _approve_studio_creature(raw_blueprint: Dictionary, requested_habitat_id: S
 		if not current.get("error", "").is_empty() or int(current.revision) not in [draft_revision, draft_revision + 1]:
 			return {"error": "Draft revision changed; refusing stale approval retry."}
 		if str(entry.get("state", "")) == "COMPLETED":
-			return {"error": "", "creature_id": str(entry.creature_id), "blueprint_revision": int(entry.plan.typed_revision) + 1, "pending_sync": false}
+			return {"error": "", "creature_id": str(entry.creature_id), "operation_id": str(entry.operation_id), "blueprint_revision": int(entry.plan.typed_revision) + 1, "pending_sync": false}
 		return ApprovalRecovery.new(self, approval_journal).resume(entry)
 	if not current.get("error", "").is_empty() or int(current.revision) != draft_revision or str(current.snapshot.get("approved_creature_id", "")) != "":
 		return {"error": "Draft revision changed or is already approved; reload before approval."}
