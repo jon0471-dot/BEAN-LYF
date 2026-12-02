@@ -900,7 +900,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          trap 'echo "::error title=Guest handoff or recovery step failed::Shell line $LINENO returned nonzero"' ERR
+          if [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]; then
+            echo '::error title=Source checkout mismatch::Host checkout HEAD differs from triggering SHA'
+            exit 1
+          fi
+          echo 'M523 HANDOFF: exact host checkout verified'
           umask 077
           python3 tools/m523_source_handoff.py \
             --repo "$GITHUB_WORKSPACE" --commit "$GITHUB_SHA" \
