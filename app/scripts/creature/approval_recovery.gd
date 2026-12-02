@@ -177,6 +177,8 @@ func resume(entry: Dictionary) -> Dictionary:
 		var queued: Dictionary = outbox.queue_snapshot(plan.profile, life_base + 1, event_id)
 		if queued.get("status") != "queued":
 			return _block(entry, "Outbox enqueue pending: " + str(queued.get("error", "unknown")))
+		entry = journal.mark_delivery(entry, "EVENT_COMMITTED")
+		if not entry.get("error", "").is_empty(): return entry
 		entry = _step(entry, "outbox_enqueued")
 		if not entry.get("error", "").is_empty(): return entry
 

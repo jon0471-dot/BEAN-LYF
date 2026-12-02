@@ -20,6 +20,32 @@ func _path(key: String) -> String:
 ## holds the operation through acknowledgement; a killed owner leaves evidence
 ## which a fresh process may re-claim only after verifying its PID is dead.
 ## This is NOT a power-loss transaction or a distributed store lock.
+func _process_identity(pid: int) -> String:
+	# Linux procfs start ticks distinguish a still-live unrelated process from
+	# a recycled PID. PID liveness alone is not ownership evidence.
+	if not OS.has_feature("linux"):
+		return ""
+	var file := FileAccess.open("/proc/%d/stat" % pid, FileAccess.READ)
+	if file == null:
+		return ""
+	var stat := file.get_as_text()
+	var end := stat.rfind(") ")
+	if end < 0:
+		return ""
+	var fields := stat.substr(end + 2).split(" ", false)
+	return fields[19] if fields.size() > 19 else ""
+
+func _owner_alive(metadata: Dictionary) -> bool:
+	var pid := int(metadata.get("pid", 0))
+	if pid <= 0:
+		return false
+	if OS.has_feature("linux"):
+		var recorded := str(metadata.get("process_start_ticks", ""))
+		var actual := _process_identity(pid)
+		# An unknown identity is never sufficient grounds for takeover.
+		return recorded.is_empty() or (not actual.is_empty() and actual == recorded)
+	return OS.is_process_running(pid)
+
 func claim(draft_id: String, revision: int) -> String:
 	if not Blueprint.valid_id(draft_id) or revision < 0:
 		return "Approval claim identity is invalid."
@@ -46,7 +72,7 @@ func claim(draft_id: String, revision: int) -> String:
 	var pid := int(metadata.pid)
 	if pid == OS.get_process_id():
 		return ""
-	if OS.is_process_running(pid):
+	if _owner_alive(metadata):
 		return "Another process owns this approval; retry after it completes."
 	# Only one contender can rename the old claim. Retain it as diagnostic
 	# evidence; an unrelated live process must never be robbed of a claim.
@@ -56,7 +82,7 @@ func claim(draft_id: String, revision: int) -> String:
 	# be displaced. No other contender may create a claim until it is released.
 	var current_file := FileAccess.open(path.path_join("owner.json"), FileAccess.READ)
 	var current: Variant = JSON.parse_string(current_file.get_as_text()) if current_file != null else null
-	if typeof(current) != TYPE_DICTIONARY or int(current.get("pid", -1)) != pid or OS.is_process_running(pid):
+	if typeof(current) != TYPE_DICTIONARY or int(current.get("pid", -1)) != pid or _owner_alive(current):
 		DirAccess.remove_absolute(reclaim)
 		return "Approval claim owner changed; retry."
 	var stale := path + ".stale." + Blueprint.uuid()
@@ -74,7 +100,7 @@ func _record_owner(path: String) -> String:
 	var owner := FileAccess.open(path.path_join("owner.json"), FileAccess.WRITE)
 	if owner == null:
 		return "Approval claim owner cannot be recorded; preserve claim for repair."
-	owner.store_string(JSON.stringify({"pid": OS.get_process_id(), "at_unix": int(Time.get_unix_time_from_system())}))
+	owner.store_string(JSON.stringify({"pid": OS.get_process_id(), "process_start_ticks": _process_identity(OS.get_process_id()), "at_unix": int(Time.get_unix_time_from_system())}))
 	owner.flush()
 	var status := owner.get_error()
 	owner.close()
@@ -184,6 +210,8 @@ func load_intent(draft_id: String, draft_revision: int) -> Dictionary:
 		return {"error": "Approval state is invalid."}
 	if not Blueprint.valid_id(str(value.get("outbox_event_id", ""))):
 		return {"error": "Approval event identity is invalid."}
+	if str(value.get("delivery_state", "DELIVERY_PENDING")) not in ["EVENT_COMMITTED", "DELIVERY_PENDING", "DELIVERY_IN_FLIGHT", "DELIVERY_ATTEMPTED", "REMOTE_ACK_RECEIVED", "ACK_PERSIST_PENDING", "ACKNOWLEDGED", "RECONCILIATION_REQUIRED"]:
+		return {"error": "Approval delivery state is invalid."}
 	value["blueprint"] = candidate
 	value["error"] = ""
 	return value
@@ -241,11 +269,28 @@ func prepare(draft_id: String, draft_revision: int, creature_id: String, bluepri
 		"blueprint_sha256": serialized.sha256_text(), "plan": plan,
 		"plan_json": plan_json, "plan_sha256": plan_json.sha256_text(),
 		"state": "PREPARED", "steps": [], "created_unix": timestamp,
-		"updated_unix": timestamp, "diagnostic": "", "outbox_event_id": Blueprint.uuid()}
+		"updated_unix": timestamp, "diagnostic": "", "outbox_event_id": Blueprint.uuid(), "delivery_state": "DELIVERY_PENDING"}
 	var error := _write(_key(draft_id, draft_revision), entry)
 	if not error.is_empty():
 		return {"error": error}
 	return load_intent(draft_id, draft_revision)
+
+func mark_delivery(entry: Dictionary, delivery: String) -> Dictionary:
+	var draft_id := str(entry.get("draft_id", ""))
+	var revision := int(entry.get("draft_revision", -1))
+	var current := load_intent(draft_id, revision)
+	if not current.get("error", "").is_empty() or str(current.get("operation_id", "")) != str(entry.get("operation_id", "")):
+		return {"error": "Approval delivery operation changed or is unreadable."}
+	if not claim(draft_id, revision).is_empty():
+		return {"error": "Another approval owner holds the delivery claim."}
+	if delivery not in ["EVENT_COMMITTED", "DELIVERY_PENDING", "DELIVERY_IN_FLIGHT", "DELIVERY_ATTEMPTED", "REMOTE_ACK_RECEIVED", "ACK_PERSIST_PENDING", "ACKNOWLEDGED", "RECONCILIATION_REQUIRED"]:
+		return {"error": "Unsupported approval delivery state."}
+	current.erase("blueprint")
+	current.erase("error")
+	current.delivery_state = delivery
+	current.updated_unix = int(Time.get_unix_time_from_system())
+	var error := _write(_key(draft_id, revision), current)
+	return {"error": error} if not error.is_empty() else load_intent(draft_id, revision)
 
 func mark(entry: Dictionary, step: String, state: String = "APPLYING", diagnostic: String = "") -> Dictionary:
 	var draft_id := str(entry.get("draft_id", ""))

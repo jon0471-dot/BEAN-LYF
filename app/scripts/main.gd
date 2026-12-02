@@ -1289,16 +1289,37 @@ func _reconcile_approval_operations() -> void:
 			approval_recovery_error += str(result.error) + "; "
 
 
+func _record_approval_remote_ack(event: Dictionary, draft_id: String, draft_revision: int, stable_event_id: String) -> bool:
+	if str(event.get("event_id", "")) != stable_event_id:
+		return true # unrelated earlier events retain their own outbox receipts
+	var entry: Dictionary = approval_journal.load_intent(draft_id, draft_revision)
+	if not entry.get("error", "").is_empty():
+		return false
+	var received: Dictionary = approval_journal.mark_delivery(entry, "REMOTE_ACK_RECEIVED")
+	if not received.get("error", "").is_empty():
+		return false
+	return approval_journal.mark_delivery(received, "ACK_PERSIST_PENDING").get("error", "").is_empty()
+
+
 func _flush_approval_outbox(draft_id: String, draft_revision: int) -> void:
 	var entry: Dictionary = approval_journal.load_intent(draft_id, draft_revision)
 	if not entry.get("error", "").is_empty() or str(entry.get("state", "")) == "COMPLETED":
 		return
 	if not approval_journal.claim(draft_id, draft_revision).is_empty():
 		return # another owner is still responsible for acknowledgement
-	var result: Dictionary = await creature_brain_client.flush(str(entry.creature_id))
-	if result.get("status") != "success":
-		return # durable outbox and intent remain available for a later retry
+	entry = approval_journal.mark_delivery(entry, "DELIVERY_IN_FLIGHT")
+	if not entry.get("error", "").is_empty():
+		return
+	var result: Dictionary = await creature_brain_client.flush(str(entry.creature_id), Callable(self, "_record_approval_remote_ack").bind(draft_id, draft_revision, str(entry.outbox_event_id)))
 	entry = approval_journal.load_intent(draft_id, draft_revision)
+	if not entry.get("error", "").is_empty():
+		return
+	if result.get("status") != "success":
+		approval_journal.mark_delivery(entry, "DELIVERY_PENDING" if result.get("status") == "offline" else "DELIVERY_ATTEMPTED")
+		return # durable outbox and intent remain available for a later retry
+	entry = approval_journal.mark_delivery(entry, "ACKNOWLEDGED")
+	if not entry.get("error", "").is_empty():
+		return
 	if entry.get("error", "").is_empty() and entry.steps.has("studio_draft_link"):
 		if int(entry.plan.get("typed_revision", 0)) > 0:
 			var release_error: String = approval_journal.release_creature_claim(str(entry.creature_id))
