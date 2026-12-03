@@ -121,6 +121,9 @@ func run_matrix() -> void:
 		var old_members: Array = old.get("environment", {}).get("placements", []).filter(func(p: Dictionary) -> bool: return str(p.creature_id) == id)
 		var revisions := 2 if checkpoint == "old_habitat_detached" else 1
 		var row := {"checkpoint": checkpoint, "recovery_error": app.approval_recovery_error,
+			"connection_exists": FileAccess.file_exists("user://ai/connection.json"),
+			"rpc_connected": app.creature_brain_client.is_connected_local(),
+			"delivery_state": str(intent.get("delivery_state", "")),
 			"creature_id": id, "operation_id": str(intent.operation_id),
 			"event_id": str(intent.outbox_event_id), "journal_state": str(intent.state), "blueprint_sha256": str(intent.blueprint_sha256),
 			"forge_revision": int(forge.get("revision", -1)), "typed_revision": int(canonical.get("revision", -1)),

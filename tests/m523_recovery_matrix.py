@@ -108,8 +108,14 @@ def main() -> int:
                     states.append(state)
                     trace.append({"stage": checkpoint_name + "_reconciliation", "attempt": number+1,
                                   "godot_exit": inspected.returncode, "state": state})
-                if states[0] != states[1]:
-                    raise RuntimeError(checkpoint_name + ": repeated reconciliation changed stores")
+                # RPC liveness is a momentary diagnostic, not a persisted store:
+                # a connection can close between the two bounded observations.
+                persisted = lambda row: {k: v for k, v in row.items() if k != "rpc_connected"}
+                if persisted(states[0]) != persisted(states[1]):
+                    changed = {key: [states[0].get(key), states[1].get(key)]
+                               for key in states[0].keys() | states[1].keys()
+                               if key != "rpc_connected" and states[0].get(key) != states[1].get(key)}
+                    raise RuntimeError(checkpoint_name + ": repeated reconciliation changed stores: " + json.dumps(changed)[:1200])
                 stop_service()
                 with sqlite3.connect(service_data / "bean-ai.sqlite3") as db:
                     integrity = db.execute("PRAGMA integrity_check").fetchone()[0]
