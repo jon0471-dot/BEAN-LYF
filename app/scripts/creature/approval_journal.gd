@@ -246,7 +246,9 @@ func _write(key: String, value: Dictionary) -> String:
 	if payload.to_utf8_buffer().size() > MAX_BYTES:
 		return "Approval intent exceeds its 1 MiB safety bound."
 	var destination := _path(key)
-	var temporary := destination + ".tmp"
+	# Unique temporary names preserve interrupted writes for inspection; an
+	# incomplete old temporary must never be silently reused or truncated.
+	var temporary := destination + ".tmp." + Blueprint.uuid()
 	var file := FileAccess.open(temporary, FileAccess.WRITE)
 	if file == null:
 		return "Approval journal temporary file cannot be opened."
@@ -256,11 +258,23 @@ func _write(key: String, value: Dictionary) -> String:
 	file.close()
 	if status != OK:
 		return "Approval journal flush failed (%d)." % status
-	if DirAccess.rename_absolute(ProjectSettings.globalize_path(temporary), ProjectSettings.globalize_path(destination)) != OK:
-		return "Approval journal atomic promotion failed."
-	var installed := FileAccess.open(destination, FileAccess.READ)
-	if installed == null or installed.get_as_text() != payload:
-		return "Approval journal installed bytes could not be verified."
+	# Godot 4.7.2 flush() only calls fflush() on Unix AND Windows; even a
+	# successful close + same-directory rename can expose a zero-length file
+	# after a whole-guest crash on ext4. The small native helper validates the
+	# exact bytes, fsyncs the file, atomically promotes, fsyncs the POSIX parent
+	# directory, then reopens and verifies the installed JSON. It NEVER removes
+	# a damaged original or interrupted temporary. Windows uses _commit and
+	# MoveFileExW WRITE_THROUGH but cannot promise parent-directory fsync.
+	var helper := ProjectSettings.globalize_path("res://../tools/m523_durable_intent.py")
+	var output: Array = []
+	var executable := "python.exe" if OS.has_feature("windows") else "python3"
+	var code := OS.execute(executable, [helper, ProjectSettings.globalize_path(temporary),
+		ProjectSettings.globalize_path(destination), payload.sha256_text(), str(value.get("operation_id", ""))], output, true)
+	if code != 0:
+		return "Approval intent durable publication failed; preserve original and temporary for manual repair."
+	var installed := load_intent(str(value.get("draft_id", "")), int(value.get("draft_revision", -1)))
+	if not installed.get("error", "").is_empty() or str(installed.get("operation_id", "")) != str(value.get("operation_id", "")):
+		return "Approval intent post-publication validation failed; preserve for manual repair."
 	return ""
 
 func _normalize_int(target: Dictionary, key: String) -> void:
@@ -287,6 +301,13 @@ func load_intent(draft_id: String, draft_revision: int) -> Dictionary:
 		return {"error": "Approval journal key is invalid."}
 	var key := _key(draft_id, draft_revision)
 	if not FileAccess.file_exists(_path(key)):
+		# An interrupted prepare may leave an unsynced but parseable .tmp file.
+		# Preserve it; never assign a fresh operation UUID over that evidence.
+		var parent := DirAccess.open(directory)
+		if parent != null:
+			for name in parent.get_files():
+				if name == key + ".json.tmp" or name.begins_with(key + ".json.tmp."):
+					return {"error": "Interrupted approval intent temporary exists; preserve for manual repair."}
 		return {"error": "Approval intent not found."}
 	var file := FileAccess.open(_path(key), FileAccess.READ)
 	if file == null or file.get_length() > MAX_BYTES:

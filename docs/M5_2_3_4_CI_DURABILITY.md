@@ -187,3 +187,18 @@ re-execution. Cross-draft/claim/reclaimer/offline-ack guest OS-crash fixtures
 were not executed independently. Do not close the OS-crash gate. The
 `dm-flakey` probe was unavailable/permission denied; isolated storage-loss and
 physical power-loss remain BLOCKED/UNTESTED.
+
+### M5.2.3.5.1 zero-length intent forensics and targeted repair
+
+See `docs/M5_2_3_5_1_INTENT_FORENSICS.md` for the baseline read-only byte
+counts, checksums, operation identities, private JSON artifact and exact
+publication semantics. In hosted run `47020014687`, two of three **fresh**
+first-checkpoint QEMU crash/reboot overlays retained a 0-byte published intent
+where the pre-crash read had parsed 18 KiB of valid JSON. No `.tmp` remained.
+This reproduces the original defect; it is NOT passing recovery. Godot 4.7.2
+`flush()` uses C `fflush()` on Unix and Windows, not a durable file sync. The
+approval-journal-only repair now requires a synced complete temp, an atomic
+rename, POSIX directory fsync and verified installed bytes. Malformed files
+and orphan temporaries remain for inspection, never replaced or regenerated.
+Windows parent-directory crash durability is not established. Linux QEMU
+repetitions and nine-stage matrix remain unpassed until measured separately.

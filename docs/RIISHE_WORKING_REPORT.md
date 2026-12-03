@@ -688,3 +688,14 @@ No independent guest cross-draft, claim/reclaimer or offline-ack result exists.
 The app durability layer requires investigation before any whole-OS gate can
 be closed; the physical power-loss gate remains separate and blocked. M5.2.3
 is still in progress; M5.3 has not started.
+
+**M5.2.3.5.1 read-only reproduction:** hosted run `47020014687` captured three
+fresh first-checkpoint QEMU interrupts. Two originally valid ~18 KiB published
+approval intents reopened as **0 bytes** on the same overlays, before any
+reconciliation. This supports an unsynced file-data/rename publication race;
+Godot 4.7.2 `FileAccess.flush()` is only `fflush()`. A narrow durable-intent
+publication helper and orphan-evidence guard are implemented; see
+`docs/M5_2_3_5_1_INTENT_FORENSICS.md`. This repair is **not accepted** until
+three independent whole-guest first-checkpoint recoveries pass, followed by
+all nine approval cases. Other guest safeguards, isolated storage loss and
+physical power loss remain separate open gates. M5.2.3 remains in progress.

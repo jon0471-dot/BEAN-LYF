@@ -1608,5 +1608,36 @@
     "mechanism": "dm-flakey probe",
     "result": "BLOCKED/UNTESTED: unavailable or permission denied; runner root disk not faulted",
     "artifact": "docs/M5_2_3_4_CI_DURABILITY.md"
+  },
+  "m52351_intent_crash_consistency": {
+    "status": "REPRODUCED_FAILURE; targeted repair implemented but guest verification pending",
+    "original_failure_run": 46874678402,
+    "baseline_forensic_run": 47020014687,
+    "baseline_forensic_commit": "9dbd7cdd26833cd73cee6e617d13e511ad1dee1a",
+    "raw_json_evidence": "private Actions artifact m52351-first-intent-47020014687 (download unavailable in development sandbox; metadata via check-run annotations)",
+    "reproductions": [
+      {
+        "trial": 1,
+        "pre_bytes": 18095,
+        "post_bytes": 18095,
+        "post_result": "valid PREPARED JSON; no reconciliation"
+      },
+      {
+        "trial": 2,
+        "pre_bytes": 18091,
+        "post_bytes": 0,
+        "post_result": "invalid empty published JSON, original operation preserved"
+      },
+      {
+        "trial": 3,
+        "pre_bytes": 18095,
+        "post_bytes": 0,
+        "post_result": "invalid empty published JSON, original operation preserved"
+      }
+    ],
+    "cause": "Godot 4.7.2 FileAccess.flush uses fflush, not durable file fsync; ext4 guest observed lost data after published rename across QEMU termination; precise lower-layer ordering unproven",
+    "repair": "unique temporary preserved; validate expected bytes/identity; fsync file; atomic promotion; fsync POSIX directories; reopen and verify; Windows parent-dir durability unproven",
+    "acceptance": "OPEN: three independent guest first-stage recoveries and complete nine-stage matrix not yet demonstrated",
+    "documentation": "docs/M5_2_3_5_1_INTENT_FORENSICS.md"
   }
 }
