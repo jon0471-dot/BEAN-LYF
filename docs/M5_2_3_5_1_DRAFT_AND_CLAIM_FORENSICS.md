@@ -73,13 +73,58 @@ revision-zero suppression is justified. Probe output excludes raw tokens.
 
 ## Evidence table and decision
 
-Await the new hosted forensic run before filling exact pre/post paths, sizes,
-hashes, JSON errors and Godot validation outcomes. In particular, draft data
-loss consistent with missing durable file/parent sync is a hypothesis suggested
-by `_write`-equivalent draft `store_string`/`flush`/close/rename (Godot 4.7.2
-`flush` is buffered `fflush`); it is **not established** until the raw pre/post
-comparison. Neither a valid intent nor a passing local fault test proves the
-draft survived. The earlier process-matrix failure remains a failure.
+Manual run `47052729060` on a new overlay (commit `36e0ce5`) completed
+forensic-only mode with no recovery; private artifact
+`m52351-first-intent-47052729060` (ID `15694324527`) contains the bounded
+raw-base64 JSON evidence. Artifact download from this sandbox failed with an
+Actions blob-storage EOF; the following values are from bounded check-run
+annotations, **not an independent review of the raw artifact**. The prior
+failing operation remains inaccessible.
+
+Runtime-resolved directory (from Godot checkpoint marker):
+`/var/tmp/m523_vm_intent_persisted/data/BEAN LYF/m523_matrix_vm_intent_persisted/drafts`.
+Affected file (the only entry inside this draft identity folder; no `.tmp` or
+backup listed):
+`/var/tmp/m523_vm_intent_persisted/data/BEAN LYF/m523_matrix_vm_intent_persisted/drafts/b9131b19-5e2b-4b90-82b8-54ca314c61fa/draft_00000000000000000001.json`.
+
+| Same overlay | Size | SHA-256 | inode, blocks, mtime ns | Structure and Godot validation |
+| --- | ---: | --- | --- | --- |
+| Pre-crash | 8201 | `75ad807bdc2750801a2b9cbc313e050c4d7c4bce9006c8d050011898bee86e20` | 267867, 24, 1796282496717275073 | JSON valid, schema 1, revision 1, base creature revision -1, approved ID empty, history array empty; `_read_snapshot` validation passed |
+| Post-reboot, before recovery | 8201 | same | same | JSON valid; `_read_snapshot` validation passed |
+
+The draft blueprint ID was `5ee5e180-931d-40ef-8caa-99e2958885e3`
+(canonical Python digest `aef9b4b7502a7007396295284c5d50d7aa390a2a1590c2818fa90808f9fbd4a8`).
+The immutable intent's blueprint ID/creature ID was
+`b9e92ce0-d615-40bd-bef0-b394fe69ef04`, and its verified
+`blueprint_json` SHA-256 was
+`f9e443c518b7f9fabed0e95d0f7db3805600bb29a136f1c9ef8c4505e9498408`.
+The separate original draft identity is expected for a new creature; the
+approval snapshot names the approved creature. The same approval operation ID
+`24bb8c51-056f-4a49-b315-83296a53cc44` and event ID
+`5633a712-3c23-4a31-8876-ef70530ea1b9` correlated intent and marker.
+The 157-byte claim owner SHA-256
+`9793a6fa56c4ec18f6e117d08c8abc4204830da4fa8920cda196800ffe5aa8cd`
+was unchanged; PID 1159 and process identity
+`c0ed5fba-0d9b-4cca-a9c0-50b16a034e53:13755`, token present,
+owner status live before QEMU kill and stale after same-overlay reboot.
+Guest filesystem was ext4 `/dev/vda1` with `commit=30`.
+
+**Checkpoint qualification:** the read-only TCG probes in that run lasted long
+enough for the fixture's original 30-second owner delay to expire. The intent
+advanced from complete `PREPARED` (18095 bytes, SHA-256
+`9dca7b6c9ee68347c130897a1632d8e729dba4c0e116014cafe565f69204f627`)
+to complete `APPLYING` (18175 bytes, SHA-256
+`af655e3c0105dab9ac4c6be3708989c5d8a89fac185127709a9455a66f060275`)
+before QEMU was killed. Consequently this is a valid same-overlay read-only
+draft observation, but **not a controlled kill exactly at the first checkpoint**.
+A test-only longer pause is needed for a properly bounded repetition.
+
+Draft data loss consistent with the draft's buffered `store_string`/`flush`/
+close/rename without explicit file and parent-directory sync is a plausible
+hypothesis, **not established** by this surviving-draft trial. The original
+malformed snapshot bytes are irretrievable from the deleted overlay. Neither
+the valid draft here nor a local fault test closes the original failure. The
+process-matrix warning remains a failure.
 
 No production recovery behavior, schema, identities, validation or state
 transitions were changed in this investigation. Separate cause-specific repairs

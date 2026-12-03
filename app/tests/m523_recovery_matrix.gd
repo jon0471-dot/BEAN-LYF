@@ -25,7 +25,9 @@ class CheckpointJournal extends Journal:
 			"delivery_state": str(entry.get("delivery_state", ""))}))
 		marker.flush()
 		marker.close()
-		OS.delay_msec(30000) # only the independent controller can continue the test
+		# Read-only SSH inspections under TCG may exceed 30 seconds. Keep the
+		# owner at the actual checkpoint until the disposable VM is killed.
+		OS.delay_msec(180000 if OS.get_environment("M523_DRAFT_FORENSICS") == "1" else 30000)
 	func prepare(draft_id: String, revision: int, creature_id: String, blueprint: Dictionary, plan: Dictionary) -> Dictionary:
 		var entry: Dictionary = super.prepare(draft_id, revision, creature_id, blueprint, plan)
 		if entry.get("error", "").is_empty(): _checkpoint("intent_persisted", entry)
