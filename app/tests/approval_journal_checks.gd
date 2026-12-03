@@ -53,6 +53,17 @@ func _initialize() -> void:
 	truncated.close()
 	var pending: Array[Dictionary] = journal.list_pending()
 	check(pending.any(func(row: Dictionary) -> bool: return row.get("key", "") == truncated_path.get_file() and row.get("state", "") == "REPAIR_REQUIRED") and FileAccess.get_file_as_string(truncated_path) == "{\"schema\":1,\"operation_id\":", "truncated committed journal is preserved and surfaced as repair-required")
+	var interrupted_id := Blueprint.uuid()
+	var interrupted_key := journal._key(interrupted_id, 1)
+	var interrupted_path := directory.path_join(interrupted_key + ".json.tmp." + Blueprint.uuid())
+	var partial := FileAccess.open(interrupted_path, FileAccess.WRITE)
+	partial.store_string("{\"operation_id\":")
+	partial.close()
+	var rejected: Dictionary = journal.prepare(interrupted_id, 1, str(candidate.id), candidate, plan)
+	check(str(rejected.get("error", "")).contains("preserve for manual repair") and
+		not FileAccess.file_exists(directory.path_join(interrupted_key + ".json")) and
+		FileAccess.get_file_as_string(interrupted_path) == "{\"operation_id\":",
+		"interrupted temporary is preserved without assigning a fresh operation UUID")
 	var orphan_id := Blueprint.uuid()
 	var orphan_key := journal._key(orphan_id, 1)
 	DirAccess.make_dir_absolute(ProjectSettings.globalize_path(directory.path_join(orphan_key + ".claim")))

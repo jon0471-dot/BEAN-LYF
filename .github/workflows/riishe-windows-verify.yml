@@ -13,7 +13,7 @@ on:
         description: 'Manual durability mode; regression preserves previous manual behavior'
         required: true
         type: choice
-        options: [regression, preflight, guest, intent_forensics]
+        options: [regression, preflight, guest, intent_forensics, intent_verify]
         default: regression
       m523_confirmation:
         description: 'For preflight or guest, type I_CONFIRM_DISPOSABLE_VM'
@@ -852,7 +852,7 @@ jobs:
 
   m523-disposable-guest:
     name: Disposable Ubuntu guest OS crash (manual only)
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/arena/7fd2f066-bean-lyf' && github.actor == 'jon0471-dot' && (inputs.m523_mode == 'preflight' || inputs.m523_mode == 'guest' || inputs.m523_mode == 'intent_forensics') && inputs.m523_confirmation == 'I_CONFIRM_DISPOSABLE_VM' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/arena/7fd2f066-bean-lyf' && github.actor == 'jon0471-dot' && (inputs.m523_mode == 'preflight' || inputs.m523_mode == 'guest' || inputs.m523_mode == 'intent_forensics' || inputs.m523_mode == 'intent_verify') && inputs.m523_confirmation == 'I_CONFIRM_DISPOSABLE_VM' }}
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -896,7 +896,7 @@ jobs:
               sys.exit(1)
           PYCHECK
       - name: Provision verified cloud guest and execute same-overlay crash tests
-        if: ${{ inputs.m523_mode == 'guest' || inputs.m523_mode == 'intent_forensics' }}
+        if: ${{ inputs.m523_mode == 'guest' || inputs.m523_mode == 'intent_forensics' || inputs.m523_mode == 'intent_verify' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -920,13 +920,15 @@ jobs:
           extra=()
           if [ '${{ inputs.m523_mode }}' = intent_forensics ]; then
             extra=(--stages intent_persisted --intent-forensics --forensic-only)
+          elif [ '${{ inputs.m523_mode }}' = intent_verify ]; then
+            extra=(--stages intent_persisted --intent-forensics)
           fi
           count=1
-          if [ '${{ inputs.m523_mode }}' = intent_forensics ]; then count=3; fi
+          if [ '${{ inputs.m523_mode }}' = intent_forensics ] || [ '${{ inputs.m523_mode }}' = intent_verify ]; then count=3; fi
           for repetition in $(seq 1 "$count"); do
           evidence_path="$RUNNER_TEMP/m523-evidence/guest-crash.json"
-          if [ '${{ inputs.m523_mode }}' = intent_forensics ]; then
-            evidence_path="$RUNNER_TEMP/m523-evidence/guest-forensic-$repetition.json"
+          if [ '${{ inputs.m523_mode }}' = intent_forensics ] || [ '${{ inputs.m523_mode }}' = intent_verify ]; then
+            evidence_path="$RUNNER_TEMP/m523-evidence/guest-${{ inputs.m523_mode }}-$repetition.json"
           fi
           set +e
           python3 tools/m523_vm_crash.py vm-run \
@@ -991,7 +993,7 @@ jobs:
             -exec rm -rf -- '{}' +
       - name: Bound synthetic intent forensics before private artifact upload
         id: m52351_bound
-        if: ${{ always() && inputs.m523_mode == 'intent_forensics' }}
+        if: ${{ always() && (inputs.m523_mode == 'intent_forensics' || inputs.m523_mode == 'intent_verify') }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1003,7 +1005,7 @@ jobs:
                   raise SystemExit('Forensic JSON exceeded bounded artifact size; preserved locally, upload blocked')
           PYBOUND
       - name: Preserve bounded synthetic first-stage raw intent forensics
-        if: ${{ always() && inputs.m523_mode == 'intent_forensics' && steps.m52351_bound.outcome == 'success' }}
+        if: ${{ always() && (inputs.m523_mode == 'intent_forensics' || inputs.m523_mode == 'intent_verify') && steps.m52351_bound.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
           name: m52351-first-intent-${{ github.run_id }}
