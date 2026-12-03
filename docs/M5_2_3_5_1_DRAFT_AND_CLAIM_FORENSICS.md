@@ -45,14 +45,31 @@ reclaimed under a `.reclaim` guard: the old directory becomes `.stale.<uuid>`,
 a new owner is published, and on successful acknowledgement Main calls
 `release_creature_claim()`; `_release_owner_dir()` renames the published claim
 to `.released.<uuid>` before cleanup. `_block()` also attempts claim release.
-Thus an initial warning could disappear on a subsequent fresh Main observation
-because the published creature claim was legitimately retired. This is a
-**source-supported hypothesis**, not yet proof of which transition occurred in
-the failed run. It is also possible to leave stale/released evidence; no
-blanket revision-zero suppression is justified. The new process-level diagnostic
-captures read-only `list_pending()` and claim-owner metadata immediately before
-and after Main in each old-habitat reconciliation observation. It excludes raw
-ownership tokens and leaves validation unchanged.
+The process-level run at commit `72eb278`, run `47049732621`, confirms this
+lifecycle in a new reproduction (not in the already-discarded prior overlay).
+The first observation **before Main** saw a canonical creature claim named
+`8a8940d5-7963-468c-bdbc-0fcbd88b0ce9_00000000000000000000.claim`,
+157-byte valid owner metadata (SHA-256
+`560f3fe04584e928f8d4fd808abf75dde509f9a518668199e0a28d0dea5be750`),
+PID 4962, identity `c42ccfb8-d6bc-4132-bea1-a41141ee7be0:15249`, ownership
+token **present**, owner status **stale**. `list_pending()` reported exactly
+the orphan warning and the pending draft operation. Its draft-operation claim
+was also a 157-byte stale-owner record. **After Main**, neither canonical claim
+remained: both had been atomically renamed to `.claim.stale.<uuid>` directories
+with the same owner hashes, and `list_pending()` was empty. Before and after
+Main on the second observation, only these stale-archive directories remained
+and `list_pending()` was empty. The first Main had already recorded its early
+warning in `approval_recovery_error` even though its recovery later reclaimed
+and released the claim; the second Main did not record it. This is **not** an
+invalid or empty owner record and the original owner PID was not live. The
+surviving archived owner records exclude accidental deletion of this evidence.
+Source inspection identifies the path through `_recover_reclaimer()`,
+`claim()`'s rename to `.stale.<uuid>`, `_publish_owner()`, and
+`release_creature_claim()`/`_release_owner_dir()`; the bounded observation
+proves canonical-to-stale transition, not the exact intermediate timing of the
+new owner's publication or release. The run remains a **process-matrix failure**
+because first and second `recovery_error` values differed. No blanket
+revision-zero suppression is justified. Probe output excludes raw tokens.
 
 ## Evidence table and decision
 

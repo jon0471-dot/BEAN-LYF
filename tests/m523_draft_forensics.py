@@ -115,13 +115,14 @@ def inspect(store: Path) -> dict:
                              token_present=bool(metadata.get('ownership_token')))
         except (ValueError, UnicodeDecodeError) as exc:
             owner_row['parse_error'] = str(exc)
+    filesystem = subprocess.run(['findmnt', '-n', '--target', str(target), '-o',
+                                'SOURCE,FSTYPE,OPTIONS'], capture_output=True, text=True,
+                                timeout=10).stdout.strip() if os.name == 'posix' else 'not a Linux guest'
+    kernel = subprocess.run(['dmesg', '--ctime', '--level=err,warn'], capture_output=True,
+                            text=True, timeout=10).stdout[-1500:] if os.name == 'posix' else ''
     return {'marker': marker, 'draft_directory': str(draft_dir), 'draft_entries': entries,
             'intent': intent_row, 'intent_comparison': comparison, 'owner': owner_row,
-            'filesystem': subprocess.run(['findmnt', '-n', '--target', str(target), '-o',
-                                          'SOURCE,FSTYPE,OPTIONS'], capture_output=True,
-                                          text=True, timeout=10).stdout.strip(),
-            'kernel': subprocess.run(['dmesg', '--ctime', '--level=err,warn'], capture_output=True,
-                                     text=True, timeout=10).stdout[-1500:]}
+            'filesystem': filesystem, 'kernel': kernel}
 
 
 if __name__ == '__main__':
