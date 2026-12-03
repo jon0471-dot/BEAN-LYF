@@ -13,7 +13,7 @@ on:
         description: 'Manual durability mode; regression preserves previous manual behavior'
         required: true
         type: choice
-        options: [regression, preflight, guest, intent_forensics, intent_verify]
+        options: [regression, preflight, guest, intent_forensics, intent_verify, draft_forensics]
         default: regression
       m523_confirmation:
         description: 'For preflight or guest, type I_CONFIRM_DISPOSABLE_VM'
@@ -606,6 +606,9 @@ jobs:
           try:
               row=json.load(open(sys.argv[1], encoding='utf-8'))
               print('::error title=Process-level approval matrix failed::'+str(row.get('error', 'unknown'))[-2500:].replace('%','%25').replace('\n',' | '))
+              for attempt in row.get('trace', []):
+                  if attempt.get('claim_observations'):
+                      print('::notice title=Read-only claim lifecycle attempt '+str(attempt.get('attempt'))+'::'+json.dumps(attempt['claim_observations']).replace('%','%25')[:8000])
           except (OSError, ValueError) as exc:
               print('::error title=Process-level approval matrix failed::Evidence unavailable: '+str(exc))
           PYERROR
@@ -861,7 +864,7 @@ jobs:
 
   m523-disposable-guest:
     name: Disposable Ubuntu guest OS crash (manual only)
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/arena/7fd2f066-bean-lyf' && github.actor == 'jon0471-dot' && (inputs.m523_mode == 'preflight' || inputs.m523_mode == 'guest' || inputs.m523_mode == 'intent_forensics' || inputs.m523_mode == 'intent_verify') && inputs.m523_confirmation == 'I_CONFIRM_DISPOSABLE_VM' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/arena/7fd2f066-bean-lyf' && github.actor == 'jon0471-dot' && (inputs.m523_mode == 'preflight' || inputs.m523_mode == 'guest' || inputs.m523_mode == 'intent_forensics' || inputs.m523_mode == 'intent_verify' || inputs.m523_mode == 'draft_forensics') && inputs.m523_confirmation == 'I_CONFIRM_DISPOSABLE_VM' }}
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -905,7 +908,7 @@ jobs:
               sys.exit(1)
           PYCHECK
       - name: Provision verified cloud guest and execute same-overlay crash tests
-        if: ${{ inputs.m523_mode == 'guest' || inputs.m523_mode == 'intent_forensics' || inputs.m523_mode == 'intent_verify' }}
+        if: ${{ inputs.m523_mode == 'guest' || inputs.m523_mode == 'intent_forensics' || inputs.m523_mode == 'intent_verify' || inputs.m523_mode == 'draft_forensics' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -929,6 +932,8 @@ jobs:
           extra=()
           if [ '${{ inputs.m523_mode }}' = intent_forensics ]; then
             extra=(--stages intent_persisted --intent-forensics --forensic-only)
+          elif [ '${{ inputs.m523_mode }}' = draft_forensics ]; then
+            extra=(--stages intent_persisted --intent-forensics --draft-forensics --forensic-only)
           elif [ '${{ inputs.m523_mode }}' = intent_verify ]; then
             extra=(--stages intent_persisted --intent-forensics)
           fi
@@ -936,7 +941,7 @@ jobs:
           if [ '${{ inputs.m523_mode }}' = intent_forensics ] || [ '${{ inputs.m523_mode }}' = intent_verify ]; then count=3; fi
           for repetition in $(seq 1 "$count"); do
           evidence_path="$RUNNER_TEMP/m523-evidence/guest-crash.json"
-          if [ '${{ inputs.m523_mode }}' = intent_forensics ] || [ '${{ inputs.m523_mode }}' = intent_verify ]; then
+          if [ '${{ inputs.m523_mode }}' = intent_forensics ] || [ '${{ inputs.m523_mode }}' = intent_verify ] || [ '${{ inputs.m523_mode }}' = draft_forensics ]; then
             evidence_path="$RUNNER_TEMP/m523-evidence/guest-${{ inputs.m523_mode }}-$repetition.json"
           fi
           set +e
@@ -991,6 +996,12 @@ jobs:
               detail['claim_owner']=row.get('claim_owner')
               detail['filesystem']=row.get('filesystem')
               print('::notice title=Read-only intent '+path.stem+'::'+json.dumps(detail).replace('%','%25'), flush=True)
+          for path in sorted(base.glob('m52351-intent-forensics-*/draft-boot-*-summary.json')):
+              row=json.loads(path.read_text())
+              print('::notice title=Read-only '+path.stem+'::'+json.dumps(row).replace('%','%25')[:9000], flush=True)
+          for path in sorted(base.glob('m52351-intent-forensics-*/claim-boot-*.json')):
+              row=json.loads(path.read_text())
+              print('::notice title=Read-only '+path.stem+'::'+json.dumps(row).replace('%','%25')[:7000], flush=True)
           lines += ['', 'Full machine-readable results are in the bounded job log, not uploaded guest disks.',
                     'QEMU guest interruption is not host crash or physical power-loss evidence.']
           summary.write_text('\n'.join(lines)+'\n')
@@ -1004,7 +1015,7 @@ jobs:
             -exec rm -rf -- '{}' +
       - name: Bound synthetic intent forensics before private artifact upload
         id: m52351_bound
-        if: ${{ always() && (inputs.m523_mode == 'intent_forensics' || inputs.m523_mode == 'intent_verify') }}
+        if: ${{ always() && (inputs.m523_mode == 'intent_forensics' || inputs.m523_mode == 'intent_verify' || inputs.m523_mode == 'draft_forensics') }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1014,12 +1025,18 @@ jobs:
           for path in root.glob('m52351-intent-forensics-*/intent-boot-*.json'):
               if path.stat().st_size > 1500000:
                   raise SystemExit('Forensic JSON exceeded bounded artifact size; preserved locally, upload blocked')
+          for path in root.glob('m52351-intent-forensics-*/draft-boot-*.json'):
+              if path.stat().st_size > 7500000:
+                  raise SystemExit('Draft forensic JSON exceeded bounded artifact size; upload blocked')
           PYBOUND
       - name: Preserve bounded synthetic first-stage raw intent forensics
-        if: ${{ always() && (inputs.m523_mode == 'intent_forensics' || inputs.m523_mode == 'intent_verify') && steps.m52351_bound.outcome == 'success' }}
+        if: ${{ always() && (inputs.m523_mode == 'intent_forensics' || inputs.m523_mode == 'intent_verify' || inputs.m523_mode == 'draft_forensics') && steps.m52351_bound.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
           name: m52351-first-intent-${{ github.run_id }}
-          path: ${{ runner.temp }}/m523-evidence/m52351-intent-forensics-*/intent-boot-*.json
+          path: |
+            ${{ runner.temp }}/m523-evidence/m52351-intent-forensics-*/intent-boot-*.json
+            ${{ runner.temp }}/m523-evidence/m52351-intent-forensics-*/draft-boot-*.json
+            ${{ runner.temp }}/m523-evidence/m52351-intent-forensics-*/claim-boot-*.json
           if-no-files-found: warn
           retention-days: 14

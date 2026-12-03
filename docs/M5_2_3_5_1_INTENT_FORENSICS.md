@@ -76,6 +76,30 @@ originals are retained. These are not QEMU crash passes. Guest verification
 must still pass three independent same-overlay first-stage crash/recovery
 trials before other stages are attempted.
 
+## Subsequent bounded verification (not accepted)
+
+At commit `320b774`, manual run `47039402775` failed the first
+`intent_persisted` recovery: its post-reboot intent was valid and byte-identical,
+but `owner.json` was zero bytes; reconciliation refused the invalid claim
+metadata and retained it for repair. The corresponding push run `47039404274`
+passed Windows/Pester/Python and failed the process matrix with only transient
+`rpc_connected` drift. This is a second durability boundary, not a pass of the
+intent's overall approval transaction.
+
+At commit `9e15a01`, the claim owner file is explicitly synced before its
+candidate directory is published, and the published claim directory is synced
+on POSIX. Windows parent-directory crash durability remains unestablished. The
+process matrix no longer compares the transient RPC socket liveness as a
+persisted store. The manual run `47043301909` still **failed** its first
+reconciliation: bounded pre/post inspection showed identical valid intent and
+owner evidence, but the guest then reported a malformed studio draft snapshot
+and set the intent to `REPAIR_REQUIRED`, preserving the damage. The push run
+`47043300552` passed Windows/Pester/Python but failed the Godot process matrix
+because an initially reported orphan `.claim` recovery warning disappeared on
+its second observation. Neither failure should be hidden or counted as a
+successful reconciliation. Further read-only pre/post draft evidence and
+claim-lifecycle diagnosis are needed before considering another repair.
+
 Whole-OS approval-intent defect: **OPEN pending guest verification**.
 Cross-draft, claim/reclaimer and offline acknowledgement guest interruptions:
 **UNTESTED**. Isolated storage loss (`dm-flakey` denied) and physical power loss:
