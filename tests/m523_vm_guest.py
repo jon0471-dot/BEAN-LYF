@@ -92,7 +92,11 @@ def run(phase: str, checkpoint: str, store: Path, godot: str) -> dict:
                        if states[0].get(key) != states[1].get(key)}
             raise RuntimeError('Repeated reconciliation was not idempotent: journal=' +
                                repr(states[0].get('journal_state')) + ', recovery_error=' +
-                               repr(states[0].get('recovery_error'))[:450] + ', changed=' + json.dumps(changed)[:250])
+                               repr(states[0].get('recovery_error'))[:200] + ', delivery=' +
+                               repr(states[0].get('delivery_state')) + ', connection=' +
+                               repr(states[0].get('connection_exists')) + ', rpc=' +
+                               repr(states[0].get('rpc_connected')) + ', outbox_pending=' +
+                               repr(states[0].get('outbox_pending')) + ', changed=' + json.dumps(changed)[:200])
         with sqlite3.connect(service_data / 'bean-ai.sqlite3') as db:
             integrity = db.execute('PRAGMA integrity_check').fetchone()[0]
             events = db.execute('SELECT creature_id,event_id,sequence FROM creature_events').fetchall()
