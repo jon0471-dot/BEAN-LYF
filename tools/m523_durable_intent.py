@@ -69,6 +69,44 @@ def _promote(source: Path, target: Path) -> None:
         raise OSError(ctypes.get_last_error(), 'MoveFileExW failed')
 
 
+def sync_directories(directory: Path) -> None:
+    if os.name == 'nt':
+        return  # Windows directory durability not established; no claim made.
+    while True:
+        fd = os.open(directory, os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0))
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        if directory == directory.parent:
+            return
+        directory = directory.parent
+
+
+def sync_claim_owner(path: Path) -> None:
+    """Verify and persist owner evidence before publishing a claim directory."""
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_size <= 0 or info.st_size > 8192:
+        raise RepairRequired('claim owner is empty, non-regular, or oversized')
+    before = path.read_bytes()
+    try:
+        owner = json.loads(before)
+    except (ValueError, UnicodeError) as exc:
+        raise RepairRequired('claim owner metadata is invalid; preserve for repair') from exc
+    if (not isinstance(owner, dict) or not isinstance(owner.get('pid'), int)
+            or owner['pid'] <= 0 or not owner.get('process_start_ticks')
+            or not UUID.fullmatch(str(owner.get('ownership_token', '')))):
+        raise RepairRequired('claim owner identity is invalid; preserve for repair')
+    fd = os.open(path, os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0))
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    sync_directories(path.parent)
+    if path.read_bytes() != before:
+        raise RepairRequired('claim owner changed during sync; preserve for repair')
+
+
 def publish(temporary: Path, destination: Path, expected_sha256: str,
             operation: str, *, fault: str = '') -> None:
     """Install either a complete new JSON or leave the previous file untouched.
@@ -102,20 +140,7 @@ def publish(temporary: Path, destination: Path, expected_sha256: str,
         _checked(destination, key, operation)
     _promote(temporary, destination)
     _boundary('before_directory_sync', fault)
-    if os.name != 'nt':
-        # The approval directory can have been created immediately before
-        # prepare(). Persist its name in its parent as well. Directory-only
-        # fsync never flushes unrelated application data or the entire guest.
-        directory = destination.parent
-        while True:
-            parent = os.open(directory, os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0))
-            try:
-                os.fsync(parent)
-            finally:
-                os.close(parent)
-            if directory == directory.parent:
-                break
-            directory = directory.parent
+    sync_directories(destination.parent)
     # Windows has no portable directory fsync. Do not label its observed
     # success equivalent to POSIX OS-crash/power-loss durability.
     _boundary('before_verification', fault)
@@ -125,13 +150,22 @@ def publish(temporary: Path, destination: Path, expected_sha256: str,
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('temporary', type=Path)
-    parser.add_argument('destination', type=Path)
-    parser.add_argument('sha256')
-    parser.add_argument('operation_id')
+    parser.add_argument('temporary', type=Path, nargs='?')
+    parser.add_argument('destination', type=Path, nargs='?')
+    parser.add_argument('sha256', nargs='?')
+    parser.add_argument('operation_id', nargs='?')
+    parser.add_argument('--sync-owner', type=Path)
+    parser.add_argument('--sync-directory', type=Path)
     args = parser.parse_args()
     try:
-        publish(args.temporary, args.destination, args.sha256, args.operation_id)
+        if args.sync_owner and not args.sync_directory and not args.destination and not args.sha256 and not args.operation_id:
+            sync_claim_owner(args.sync_owner)
+        elif args.sync_directory and not args.sync_owner and not args.destination and not args.sha256 and not args.operation_id:
+            sync_directories(args.sync_directory)
+        elif args.temporary and args.destination and args.sha256 and args.operation_id and not args.sync_owner and not args.sync_directory:
+            publish(args.temporary, args.destination, args.sha256, args.operation_id)
+        else:
+            raise RepairRequired('invalid durability helper invocation')
     except (OSError, ValueError) as exc:
         print('Approval intent publication requires repair: ' + str(exc), file=sys.stderr)
         return 2

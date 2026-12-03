@@ -135,6 +135,8 @@ func _publish_owner(path: String) -> String:
 	_claim_checkpoint("owner_metadata_committed", pending)
 	if DirAccess.rename_absolute(pending, path) != OK:
 		return "Another process owns this approval; retry after it completes."
+	if not _sync_claim_metadata(path.get_base_dir(), "--sync-directory"):
+		return "Published claim directory could not be durably synchronized; preserve for manual repair."
 	_held_tokens[path] = token
 	_claim_checkpoint("claim_published", path)
 	return ""
@@ -225,7 +227,15 @@ func _record_owner(path: String, token: String) -> String:
 	owner.close()
 	if status != OK:
 		return "Approval claim owner cannot be flushed; preserve claim for repair."
+	if not _sync_claim_metadata(path.path_join("owner.json"), "--sync-owner"):
+		return "Approval claim owner cannot be durably synchronized; preserve for repair."
 	return ""
+
+func _sync_claim_metadata(path: String, option: String) -> bool:
+	var helper := ProjectSettings.globalize_path("res://../tools/m523_durable_intent.py")
+	var executable := "python.exe" if OS.has_feature("windows") else "python3"
+	var output: Array = []
+	return OS.execute(executable, [helper, option, path], output, true) == 0
 
 func release_creature_claim(creature_id: String) -> String:
 	if not Blueprint.valid_id(creature_id):

@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 
-from tools.m523_durable_intent import RepairRequired, publish
+from tools.m523_durable_intent import RepairRequired, publish, sync_claim_owner
 
 DRAFT = 'b9131b19-5e2b-4b90-82b8-54ca314c61fa'
 OP = 'a42e3a44-c35c-4870-a216-4e71708362df'
@@ -80,6 +80,21 @@ class DurableIntentTests(unittest.TestCase):
                     publish(temp, dest, hashlib.sha256(content).hexdigest(), OP)
                 self.assertEqual(dest.read_bytes(), before)
                 self.assertEqual(temp.read_bytes(), content)
+
+    def test_claim_owner_sync_preserves_valid_and_damaged_evidence(self):
+        with tempfile.TemporaryDirectory() as folder:
+            owner = Path(folder) / 'owner.json'
+            record = {'pid': 17, 'process_start_ticks': 'boot:42',
+                      'ownership_token': OTHER}
+            data = json.dumps(record).encode()
+            owner.write_bytes(data)
+            sync_claim_owner(owner)
+            self.assertEqual(owner.read_bytes(), data)
+            for damaged in (b'', b'{', b'{}'):
+                owner.write_bytes(damaged)
+                with self.assertRaises(RepairRequired):
+                    sync_claim_owner(owner)
+                self.assertEqual(owner.read_bytes(), damaged)
 
     def test_different_process_cannot_replace_operation_identity(self):
         with tempfile.TemporaryDirectory() as folder:
