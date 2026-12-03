@@ -97,9 +97,13 @@ func run_matrix() -> void:
 		_fail("checkpoint never killed live owner: " + str(unexpected), 4)
 		return
 	if phase == "inspect":
-		for i in range(600):
-			await process_frame
+		# Headless TCG frames run unthrottled: 600 frames may elapse before an
+		# authenticated local RPC finishes. Use a bounded wall-clock wait, never
+		# treat SYNC_PENDING as a completed/acknowledged approval.
+		var deadline := Time.get_ticks_msec() + 45000
+		while Time.get_ticks_msec() < deadline:
 			if journal.load_intent(DRAFT_ID, 1).get("state", "") == "COMPLETED": break
+			await create_timer(0.1).timeout
 		var intent: Dictionary = journal.load_intent(DRAFT_ID, 1)
 		if not intent.get("error", "").is_empty(): _fail("unreadable intent: " + str(intent.error), 5); return
 		var id := str(intent.creature_id)
@@ -116,7 +120,8 @@ func run_matrix() -> void:
 		var target_members: Array = target.get("environment", {}).get("placements", []).filter(func(p: Dictionary) -> bool: return str(p.creature_id) == id)
 		var old_members: Array = old.get("environment", {}).get("placements", []).filter(func(p: Dictionary) -> bool: return str(p.creature_id) == id)
 		var revisions := 2 if checkpoint == "old_habitat_detached" else 1
-		var row := {"checkpoint": checkpoint, "creature_id": id, "operation_id": str(intent.operation_id),
+		var row := {"checkpoint": checkpoint, "recovery_error": app.approval_recovery_error,
+			"creature_id": id, "operation_id": str(intent.operation_id),
 			"event_id": str(intent.outbox_event_id), "journal_state": str(intent.state), "blueprint_sha256": str(intent.blueprint_sha256),
 			"forge_revision": int(forge.get("revision", -1)), "typed_revision": int(canonical.get("revision", -1)),
 			"life_revision": int(life.get("revision", -1)), "target_revision": int(target.get("revision", -1)),
@@ -127,7 +132,7 @@ func run_matrix() -> void:
 			"draft_history_revisions": history.get("history", []).map(func(row: Dictionary) -> int: return int(row.revision)),
 			"outbox_pending": outbox.get("events", []).size(), "forge_count": repo.list_creatures().size()}
 		print("M523 MATRIX ROW: " + JSON.stringify(row))
-		if canonical.get("error", "") != "" or forge.get("error", "") != "" or life.get("error", "") != "" or target.get("error", "") != "" or linked.get("error", "") != "" or outbox.has("error") or catalog.get("error", "") != "" or row.journal_state != "COMPLETED" or row.forge_count != 1 or row.forge_revision != revisions or row.typed_revision != revisions or row.life_revision != revisions or row.target_revision != (2 if checkpoint == "old_habitat_detached" else 1) or row.target_members != 1 or row.old_members != 0 or row.catalog_members != 1 or row.linked_revision != 2 or row.linked_id != id or row.draft_history_revisions != [1, 2] or row.outbox_pending != 0 or row.blueprint_sha256 != str(intent.blueprint_json).sha256_text() or not JSON.stringify(canonical.blueprint) == JSON.stringify(intent.blueprint):
+		if row.recovery_error != "" or canonical.get("error", "") != "" or forge.get("error", "") != "" or life.get("error", "") != "" or target.get("error", "") != "" or linked.get("error", "") != "" or outbox.has("error") or catalog.get("error", "") != "" or row.journal_state != "COMPLETED" or row.forge_count != 1 or row.forge_revision != revisions or row.typed_revision != revisions or row.life_revision != revisions or row.target_revision != (2 if checkpoint == "old_habitat_detached" else 1) or row.target_members != 1 or row.old_members != 0 or row.catalog_members != 1 or row.linked_revision != 2 or row.linked_id != id or row.draft_history_revisions != [1, 2] or row.outbox_pending != 0 or row.blueprint_sha256 != str(intent.blueprint_json).sha256_text() or not JSON.stringify(canonical.blueprint) == JSON.stringify(intent.blueprint):
 			_fail("reconciled stores do not match intent or revisions", 6); return
 		if checkpoint == "old_habitat_detached" and row.old_revision != 2: _fail("old placement not detached safely", 6); return
 		var studio = app.pages["imagination"]

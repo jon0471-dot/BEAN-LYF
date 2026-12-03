@@ -96,6 +96,8 @@ def inspect_intent(ssh: list[str], repo: str, store: str, evidence: Path, boot: 
                for key in ('.json', '.json.tmp') if key in summary}
     compact['directory'] = summary.get('directory')
     compact['entries'] = summary.get('directory_entries')
+    compact['claim_entries'] = summary.get('claim_entries')
+    compact['claim_owner'] = summary.get('claim_owner')
     compact['filesystem'] = summary.get('filesystem')
     print('::notice title=M523 intent forensics boot ' + str(boot) + '::' +
           json.dumps(compact).replace('%', '%25').replace('\n', '%0A'), flush=True)
