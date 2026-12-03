@@ -960,6 +960,16 @@ jobs:
                   value=json.loads(path.read_text())
                   print('M523 DURABILITY EVIDENCE '+name+': '+json.dumps(value), flush=True)
                   lines.append('- '+name+': '+('complete='+str(value.get('complete')) if name=='guest-crash.json' else 'recorded'))
+          for path in sorted((base/'m52351-intent-forensics').glob('intent-boot-*-summary.json')):
+              row=json.loads(path.read_text())
+              detail={key: {'size':row[key].get('size'),'sha256':row[key].get('sha256'),
+                            'json':row[key].get('json'),'exists':row[key].get('exists'),
+                            'blocks':row[key].get('blocks')}
+                      for key in ('.json','.json.tmp') if key in row}
+              detail['directory']=row.get('directory')
+              detail['entries']=row.get('directory_entries')
+              detail['filesystem']=row.get('filesystem')
+              print('::notice title=Read-only intent '+path.stem+'::'+json.dumps(detail).replace('%','%25'), flush=True)
           lines += ['', 'Full machine-readable results are in the bounded job log, not uploaded guest disks.',
                     'QEMU guest interruption is not host crash or physical power-loss evidence.']
           summary.write_text('\n'.join(lines)+'\n')

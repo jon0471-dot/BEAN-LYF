@@ -90,7 +90,15 @@ def inspect_intent(ssh: list[str], repo: str, store: str, evidence: Path, boot: 
     summary = {k: ({item: value for item, value in v.items() if item != 'raw_base64'}
                    if k in ('.json', '.json.tmp') else v) for k, v in row.items() if k != 'kernel'}
     (evidence / ('intent-boot-' + str(boot) + '-summary.json')).write_text(json.dumps(summary, indent=2) + '\n')
-    print('M523 FORENSICS SUMMARY: ' + json.dumps({'boot': boot, 'summary': summary}), flush=True)
+    compact = {key: {'exists': summary[key].get('exists'), 'size': summary[key].get('size'),
+                     'sha256': summary[key].get('sha256'), 'json': summary[key].get('json'),
+                     'mtime_ns': summary[key].get('mtime_ns'), 'blocks': summary[key].get('blocks')}
+               for key in ('.json', '.json.tmp') if key in summary}
+    compact['directory'] = summary.get('directory')
+    compact['entries'] = summary.get('directory_entries')
+    compact['filesystem'] = summary.get('filesystem')
+    print('::notice title=M523 intent forensics boot ' + str(boot) + '::' +
+          json.dumps(compact).replace('%', '%25').replace('\n', '%0A'), flush=True)
     return summary
 
 
