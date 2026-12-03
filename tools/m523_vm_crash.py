@@ -76,6 +76,24 @@ def source_manifest_matches(text: str, commit: str, source_sha256: str) -> bool:
     return value == {'commit': commit, 'source_sha256': source_sha256}
 
 
+def inspect_intent(ssh: list[str], repo: str, store: str, evidence: Path, boot: int) -> dict:
+    """Copy bounded read-only guest evidence to runner temp; never print raw bytes."""
+    cmd = 'cd ' + shlex.quote(repo) + ' && python3 tests/m523_intent_forensics.py ' + shlex.quote(store)
+    output = subprocess.run(ssh + [cmd], capture_output=True, text=True, timeout=90)
+    if output.returncode or 'M523 INTENT FORENSICS: ' not in output.stdout:
+        raise RuntimeError('Read-only intent inspection failed: ' + output.stderr[-500:])
+    row = json.loads(output.stdout.split('M523 INTENT FORENSICS: ', 1)[1].splitlines()[0])
+    evidence.mkdir(parents=True, exist_ok=True)
+    raw = evidence / ('intent-boot-' + str(boot) + '.json')
+    raw.write_text(json.dumps(row, indent=2) + '\n')
+    raw.chmod(0o600)
+    summary = {k: ({item: value for item, value in v.items() if item != 'raw_base64'}
+                   if k in ('.json', '.json.tmp') else v) for k, v in row.items() if k != 'kernel'}
+    (evidence / ('intent-boot-' + str(boot) + '-summary.json')).write_text(json.dumps(summary, indent=2) + '\n')
+    print('M523 FORENSICS SUMMARY: ' + json.dumps({'boot': boot, 'summary': summary}), flush=True)
+    return summary
+
+
 def run_case(args: argparse.Namespace, stage: str, base_hash: str) -> dict:
     # Keep overlays outside the checkout and never modify the supplied base.
     scratch = Path(args.scratch).resolve()
@@ -101,6 +119,7 @@ def run_case(args: argparse.Namespace, stage: str, base_hash: str) -> dict:
         hold = guest_command(args.guest_repo, 'hold', stage, store, args.guest_godot)
         recovery = guest_command(args.guest_repo, 'recover', stage, store, args.guest_godot)
         attempts = []
+        forensic_dir = args.evidence.parent / 'm52351-intent-forensics'
         try:
             for boot in range(2):
                 with (Path(temporary) / ('qemu-' + str(boot) + '.log')).open('wb') as log:
@@ -111,6 +130,8 @@ def run_case(args: argparse.Namespace, stage: str, base_hash: str) -> dict:
                                                  capture_output=True, text=True, timeout=20)
                         if version.returncode or not source_manifest_matches(version.stdout, args.expected_commit, args.source_sha256):
                             raise RuntimeError('Guest source manifest does not match triggering commit and archive SHA-256')
+                        if boot == 1 and args.intent_forensics:
+                            inspect_intent(ssh, args.guest_repo, store, forensic_dir, boot)
                         if boot == 0:
                             owner = subprocess.Popen(ssh + [hold], stdout=subprocess.PIPE,
                                                      stderr=subprocess.PIPE, text=True)
@@ -143,6 +164,12 @@ def run_case(args: argparse.Namespace, stage: str, base_hash: str) -> dict:
                                     capture_output=True, text=True, timeout=30)
                                 if persist.returncode or owner.poll() is not None:
                                     raise RuntimeError('Checkpoint marker could not be fsynced while owner was live')
+                                if args.intent_forensics:
+                                    pre = inspect_intent(ssh, args.guest_repo, store, forensic_dir, boot)
+                                    if not pre.get('.json', {}).get('json', {}).get('valid'):
+                                        raise RuntimeError('Pre-crash intent was not complete JSON')
+                                    if pre['.json']['json']['operation_id'] != marker['operation_id']:
+                                        raise RuntimeError('Pre-crash operation identity differed from checkpoint')
                                 marker_sha256 = hashlib.sha256(json.dumps(marker, sort_keys=True).encode()).hexdigest()
                                 # Only the QEMU child launched above is killed; never the host.
                                 vm.kill()
@@ -205,11 +232,14 @@ def main() -> int:
     parser.add_argument('--evidence', type=Path)
     parser.add_argument('--ram-mb', type=int, default=2048)
     parser.add_argument('--stages', nargs='+', choices=STAGES, default=list(STAGES))
+    parser.add_argument('--intent-forensics', action='store_true', help='Read-only first-stage evidence before QEMU kill and before reconciliation')
     parser.add_argument('--ack-disposable-vm', default='', help='Must be I_CONFIRM_DISPOSABLE_VM')
     args = parser.parse_args()
     if args.action == 'preflight':
         print(json.dumps(preflight(), indent=2))
         return 0
+    if args.intent_forensics and args.stages != ['intent_persisted']:
+        parser.error('Intent forensics must run only the first checkpoint')
     if args.ack_disposable_vm != 'I_CONFIRM_DISPOSABLE_VM':
         parser.error('Explicit disposable VM acknowledgement is required')
     if not preflight()['vm_capable']:
