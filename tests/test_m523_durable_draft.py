@@ -78,6 +78,27 @@ class DraftPublicationTests(unittest.TestCase):
                 if new.exists():
                     self.assertEqual(new.read_bytes(), payload)
 
+    def test_godot_reloaded_integral_float_history_is_validated(self):
+        with tempfile.TemporaryDirectory() as root:
+            dest, temp = self.paths(root, 3)
+            obj = json.loads(snapshot(2))
+            obj['revision'] = 3
+            obj['history'][0]['revision'] = 1.0
+            obj['history'][0]['at_unix'] = 100.0
+            obj['history'].append({'revision': 2, 'at_unix': 101, 'blueprint': {'id': BLUEPRINT}})
+            complete = json.dumps(obj).encode()
+            temp.write_bytes(complete)
+            publish_draft(temp, dest, hashlib.sha256(complete).hexdigest(), DRAFT, 3)
+            self.assertEqual(dest.read_bytes(), complete)
+            bad, bad_temp = self.paths(root, 4)
+            obj['revision'] = 4
+            obj['history'][0]['revision'] = 1.5
+            invalid = json.dumps(obj).encode()
+            bad_temp.write_bytes(invalid)
+            with self.assertRaises(RepairRequired):
+                publish_draft(bad_temp, bad, hashlib.sha256(invalid).hexdigest(), DRAFT, 4)
+            self.assertEqual(bad_temp.read_bytes(), invalid)
+
     def test_conflicting_authoritative_and_identity_are_preserved(self):
         for existing in (b'', b'{', snapshot()):
             with self.subTest(existing=existing[:8]), tempfile.TemporaryDirectory() as root:

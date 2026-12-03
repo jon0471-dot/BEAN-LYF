@@ -12,6 +12,7 @@ import argparse
 import ctypes
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -121,6 +122,17 @@ def sync_claim_owner(path: Path) -> None:
         raise RepairRequired('claim owner changed during sync; preserve for repair')
 
 
+def _integral(value: object) -> bool:
+    # Godot JSON.parse_string materializes historical integer metadata as
+    # integral floats on reload; keep accepting exactly integral finite values.
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value) and float(value).is_integer()
+    except OverflowError:
+        return False
+
+
 def _draft_checked(path: Path, draft_id: str, revision: int) -> bytes:
     """Check persisted draft identity and structure, without approval IDs."""
     try:
@@ -140,9 +152,9 @@ def _draft_checked(path: Path, draft_id: str, revision: int) -> bytes:
             'prompt': isinstance(obj.get('prompt'), str) and len(obj['prompt']) <= 4000,
             'blueprint': isinstance(bp, dict) and bool(UUID.fullmatch(str(bp.get('id', '')))),
             'history': isinstance(history, list) and len(history) <= 24 and all(
-                isinstance(h, dict) and type(h.get('revision')) is int and
+                isinstance(h, dict) and _integral(h.get('revision')) and
                 0 < h['revision'] < revision and isinstance(h.get('blueprint'), dict) and
-                type(h.get('at_unix')) is int for h in history),
+                _integral(h.get('at_unix')) for h in history),
             'approved_id': obj.get('approved_creature_id', '') == '' or
                 bool(UUID.fullmatch(str(obj.get('approved_creature_id', '')))),
             'base_revision': type(obj.get('base_creature_revision', -1)) is int and
