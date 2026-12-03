@@ -19,7 +19,8 @@ class CheckpointJournal extends Journal:
 		if marker == null: return
 		marker.store_string(JSON.stringify({"checkpoint": step, "operation_id": str(entry.operation_id),
 			"creature_id": str(entry.creature_id), "event_id": str(entry.outbox_event_id),
-			"draft_revision": int(entry.draft_revision), "journal_state": str(entry.state),
+			"draft_revision": int(entry.draft_revision), "draft_id": str(entry.draft_id),
+			"draft_directory": OS.get_environment("M523_MATRIX_DRAFT_DIR"), "journal_state": str(entry.state),
 			"pid": OS.get_process_id(), "blueprint_sha256": str(entry.blueprint_sha256),
 			"delivery_state": str(entry.get("delivery_state", ""))}))
 		marker.flush()
@@ -42,6 +43,29 @@ func _fail(message: String, code: int) -> void:
 	push_error("M523 MATRIX ERROR: " + message)
 	quit(code)
 
+func _claim_observation(journal: Journal, base: String, label: String) -> void:
+	# Diagnostic only: list_pending() and _owner_record() never reclaim claims.
+	var pending: Array = []
+	for item in journal.list_pending():
+		pending.append({"key": item.get("key", ""), "error": item.get("error", "")})
+	var claims: Array = []
+	var directory := ProjectSettings.globalize_path(base.path_join("operations"))
+	var dir := DirAccess.open(directory)
+	if dir != null:
+		var names := dir.get_directories()
+		names.sort()
+		for name in names:
+			if not name.contains(".claim") and not name.contains(".reclaim"): continue
+			var path := directory.path_join(name)
+			var owner := journal._owner_record(path)
+			var owner_path := path.path_join("owner.json")
+			var raw := FileAccess.get_file_as_bytes(owner_path) if FileAccess.file_exists(owner_path) else PackedByteArray()
+			claims.append({"name": name, "owner_size": raw.size(), "owner_sha256": raw.sha256_text(),
+				"pid": owner.get("pid", null), "process_identity": owner.get("process_start_ticks", null),
+				"token_present": not str(owner.get("ownership_token", "")).is_empty(),
+				"status": journal._owner_status(owner)})
+	print("M523 CLAIM LIFECYCLE: " + JSON.stringify({"label": label, "pending": pending, "claims": claims}))
+
 func run_matrix() -> void:
 	var checkpoint := OS.get_environment("M523_MATRIX_CHECKPOINT")
 	var phase := OS.get_environment("M523_MATRIX_PHASE")
@@ -49,6 +73,8 @@ func run_matrix() -> void:
 	var base := "user://m523_matrix_" + str(OS.get_environment("M523_MATRIX_STORE_KEY") if not OS.get_environment("M523_MATRIX_STORE_KEY").is_empty() else checkpoint)
 	var repo = Repo.new(base.path_join("forge"), base.path_join("life"), base.path_join("habitats"), base.path_join("assets"))
 	var drafts = Drafts.new(base.path_join("drafts"))
+	# Test-only runtime resolution, recorded in the independent checkpoint marker.
+	OS.set_environment("M523_MATRIX_DRAFT_DIR", ProjectSettings.globalize_path(drafts.directory))
 	var journal = CheckpointJournal.new(base.path_join("operations")) if phase in ["kill", "recovery_kill"] else Journal.new(base.path_join("operations"))
 	var candidate: Dictionary = Typed.from_project(Spec.parse_prompt("MIRA is a small aquatic creature with two heads and four expressive eyes, four fins, turquoise skin, and a curious personality.").project)
 	candidate.creation = {"method": "local_rule_parser_v1", "model_used": false}
@@ -83,6 +109,8 @@ func run_matrix() -> void:
 	app.repo = repo
 	app.imagination_draft_store = drafts
 	app.approval_journal = journal
+	if checkpoint == "old_habitat_detached" and phase == "inspect":
+		_claim_observation(journal, base, "before_main")
 	root.add_child(app)
 	await process_frame
 	if phase == "kill":
@@ -104,6 +132,8 @@ func run_matrix() -> void:
 		while Time.get_ticks_msec() < deadline:
 			if journal.load_intent(DRAFT_ID, 1).get("state", "") == "COMPLETED": break
 			await create_timer(0.1).timeout
+		if checkpoint == "old_habitat_detached":
+			_claim_observation(journal, base, "after_main")
 		var intent: Dictionary = journal.load_intent(DRAFT_ID, 1)
 		if not intent.get("error", "").is_empty(): _fail("unreadable intent: " + str(intent.error), 5); return
 		var id := str(intent.creature_id)

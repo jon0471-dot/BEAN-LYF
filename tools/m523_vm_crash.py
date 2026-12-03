@@ -104,6 +104,53 @@ def inspect_intent(ssh: list[str], repo: str, store: str, evidence: Path, boot: 
     return summary
 
 
+def inspect_draft(ssh: list[str], repo: str, store: str, evidence: Path, boot: int) -> dict:
+    """Read-only, bounded guest capture; no raw draft text or tokens in logs."""
+    cmd = 'cd ' + shlex.quote(repo) + ' && python3 tests/m523_draft_forensics.py ' + shlex.quote(store)
+    output = subprocess.run(ssh + [cmd], capture_output=True, text=True, timeout=90)
+    if output.returncode or 'M523 DRAFT FORENSICS: ' not in output.stdout:
+        raise RuntimeError('Read-only draft inspection failed: ' + output.stderr[-500:])
+    row = json.loads(output.stdout.split('M523 DRAFT FORENSICS: ', 1)[1].splitlines()[0])
+    evidence.mkdir(parents=True, exist_ok=True)
+    raw = evidence / ('draft-boot-' + str(boot) + '.json')
+    raw.write_text(json.dumps(row, indent=2) + '\n')
+    raw.chmod(0o600)
+    summary = {'marker': row['marker'], 'draft_directory': row['draft_directory'],
+               'files': [{'path': item['path'], 'type': item['type'], 'size': item['size'],
+                          'sha256': item.get('sha256'), 'inode': item['inode'],
+                          'blocks': item['blocks'], 'mtime_ns': item['mtime_ns'],
+                          'json': {key: value for key, value in item.get('json', {}).items()
+                                   if key != 'prompt'}} for item in row['draft_entries']],
+               'intent_comparison': row['intent_comparison'], 'owner': row['owner'],
+               'filesystem': row['filesystem']}
+    (evidence / ('draft-boot-' + str(boot) + '-summary.json')).write_text(json.dumps(summary, indent=2) + '\n')
+    print('::notice title=Read-only draft boot ' + str(boot) + '::' +
+          json.dumps(summary).replace('%', '%25').replace('\n', '%0A')[:9000], flush=True)
+    return summary
+
+
+def inspect_claims(ssh: list[str], repo: str, store: str, godot: str, evidence: Path, boot: int) -> dict:
+    """Pure read-only journal.list_pending() probe; no Main or recovery."""
+    marker = store + '/owner-checkpoint.json'
+    script = ('cd ' + shlex.quote(repo) + ' && env HOME=' + shlex.quote(store) +
+              ' XDG_DATA_HOME=' + shlex.quote(store + '/data') +
+              ' XDG_CONFIG_HOME=' + shlex.quote(store + '/data') +
+              ' XDG_CACHE_HOME=' + shlex.quote(store + '/data') +
+              ' GODOT_SILENCE_ROOT_WARNING=1 M523_FORENSIC_MARKER=' + shlex.quote(marker) +
+              ' ' + shlex.quote(godot) + ' --headless --path app --script res://tests/m523_readonly_claim_probe.gd')
+    output = subprocess.run(ssh + [script], capture_output=True, text=True, timeout=90)
+    if output.returncode or 'M523 READONLY CLAIM PROBE: ' not in output.stdout:
+        raise RuntimeError('Read-only claim probe failed: ' + (output.stdout + output.stderr)[-500:])
+    row = json.loads(output.stdout.split('M523 READONLY CLAIM PROBE: ', 1)[1].splitlines()[0])
+    evidence.mkdir(parents=True, exist_ok=True)
+    target = evidence / ('claim-boot-' + str(boot) + '.json')
+    target.write_text(json.dumps(row, indent=2) + '\n')
+    target.chmod(0o600)
+    print('::notice title=Read-only claim boot ' + str(boot) + '::' +
+          json.dumps(row).replace('%', '%25')[:7000], flush=True)
+    return row
+
+
 def run_case(args: argparse.Namespace, stage: str, base_hash: str) -> dict:
     # Keep overlays outside the checkout and never modify the supplied base.
     scratch = Path(args.scratch).resolve()
@@ -142,6 +189,9 @@ def run_case(args: argparse.Namespace, stage: str, base_hash: str) -> dict:
                             raise RuntimeError('Guest source manifest does not match triggering commit and archive SHA-256')
                         if boot == 1 and args.intent_forensics:
                             inspect_intent(ssh, args.guest_repo, store, forensic_dir, boot)
+                            if args.draft_forensics:
+                                inspect_draft(ssh, args.guest_repo, store, forensic_dir, boot)
+                                inspect_claims(ssh, args.guest_repo, store, args.guest_godot, forensic_dir, boot)
                         if boot == 0:
                             owner = subprocess.Popen(ssh + [hold], stdout=subprocess.PIPE,
                                                      stderr=subprocess.PIPE, text=True)
@@ -180,6 +230,11 @@ def run_case(args: argparse.Namespace, stage: str, base_hash: str) -> dict:
                                         raise RuntimeError('Pre-crash intent was not complete JSON')
                                     if pre['.json']['json']['operation_id'] != marker['operation_id']:
                                         raise RuntimeError('Pre-crash operation identity differed from checkpoint')
+                                    if args.draft_forensics:
+                                        draft = inspect_draft(ssh, args.guest_repo, store, forensic_dir, boot)
+                                        if draft['intent_comparison'].get('operation_id') != marker['operation_id']:
+                                            raise RuntimeError('Pre-crash draft comparison operation identity differed')
+                                        inspect_claims(ssh, args.guest_repo, store, args.guest_godot, forensic_dir, boot)
                                 marker_sha256 = hashlib.sha256(json.dumps(marker, sort_keys=True).encode()).hexdigest()
                                 # Only the QEMU child launched above is killed; never the host.
                                 vm.kill()
@@ -246,6 +301,7 @@ def main() -> int:
     parser.add_argument('--ram-mb', type=int, default=2048)
     parser.add_argument('--stages', nargs='+', choices=STAGES, default=list(STAGES))
     parser.add_argument('--intent-forensics', action='store_true', help='Read-only first-stage evidence before QEMU kill and before reconciliation')
+    parser.add_argument('--draft-forensics', action='store_true', help='Capture runtime-resolved draft; requires forensic-only intent inspection')
     parser.add_argument('--forensic-only', action='store_true', help='Do not reconcile after collecting the post-crash evidence')
     parser.add_argument('--ack-disposable-vm', default='', help='Must be I_CONFIRM_DISPOSABLE_VM')
     args = parser.parse_args()
@@ -254,6 +310,8 @@ def main() -> int:
         return 0
     if args.forensic_only and not args.intent_forensics:
         parser.error('Forensic-only requires intent forensics')
+    if args.draft_forensics and (not args.forensic_only or not args.intent_forensics or args.stages != ['intent_persisted']):
+        parser.error('Draft forensics requires forensic-only first-stage intent inspection')
     if args.intent_forensics and args.stages != ['intent_persisted']:
         parser.error('Intent forensics must run only the first checkpoint')
     if args.ack_disposable_vm != 'I_CONFIRM_DISPOSABLE_VM':

@@ -102,12 +102,16 @@ def main() -> int:
                                                capture_output=True, text=True, timeout=90)
                     if inspected.returncode or "M523 MATRIX ROW: " not in inspected.stdout:
                         raise RuntimeError(f"{checkpoint_name} restart {number+1} failed: {inspected.stdout[-3000:]} {inspected.stderr[-1000:]}")
+                    claim_observations = [json.loads(line.split('M523 CLAIM LIFECYCLE: ', 1)[1])
+                                          for line in inspected.stdout.splitlines()
+                                          if line.startswith('M523 CLAIM LIFECYCLE: ')]
                     state = json.loads(inspected.stdout.split("M523 MATRIX ROW: ", 1)[1].splitlines()[0])
                     if state["creature_id"] != written["creature_id"] or state["operation_id"] != written["operation_id"] or state["event_id"] != written["event_id"]:
                         raise RuntimeError("Reconciliation changed stable identities")
                     states.append(state)
                     trace.append({"stage": checkpoint_name + "_reconciliation", "attempt": number+1,
-                                  "godot_exit": inspected.returncode, "state": state})
+                                  "godot_exit": inspected.returncode, "state": state,
+                                  "claim_observations": claim_observations})
                 # RPC liveness is a momentary diagnostic, not a persisted store:
                 # a connection can close between the two bounded observations.
                 persisted = lambda row: {k: v for k, v in row.items() if k != "rpc_connected"}
