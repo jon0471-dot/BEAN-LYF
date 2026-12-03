@@ -601,7 +601,16 @@ jobs:
           xvfb-run --auto-servernum --server-args='-screen 0 1600x1200x24 +extension GLX +render -noreset' \
             env LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe GODOT_BIN="$GODOT_BIN" \
               M523_MATRIX_EVIDENCE_DIR="$evidence" \
-              python tests/m523_recovery_matrix.py
+              python tests/m523_recovery_matrix.py || { python - "$evidence/recovery-error.json" <<'PYERROR'
+          import json, sys
+          try:
+              row=json.load(open(sys.argv[1], encoding='utf-8'))
+              print('::error title=Process-level approval matrix failed::'+str(row.get('error', 'unknown'))[-2500:].replace('%','%25').replace('\n',' | '))
+          except (OSError, ValueError) as exc:
+              print('::error title=Process-level approval matrix failed::Evidence unavailable: '+str(exc))
+          PYERROR
+            exit 1
+          }
           python - "$evidence/recovery-matrix.json" <<'PY'
           import json
           import sys
