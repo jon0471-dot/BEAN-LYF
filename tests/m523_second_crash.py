@@ -106,7 +106,14 @@ def main() -> int:
                         raise RuntimeError(f"{scenario}: post-second-crash restart failed: {inspect.stdout[-2500:]}")
                     states.append(json.loads(inspect.stdout.split("M523 MATRIX ROW: ", 1)[1].splitlines()[0]))
                 if states[0] != states[1] or states[0]["creature_id"] != initial["marker"]["creature_id"] or states[0]["operation_id"] != initial["marker"]["operation_id"] or states[0]["event_id"] != initial["marker"]["event_id"]:
-                    raise RuntimeError("Second-crash recovery changed identities or appended a revision")
+                    changed = {key: [states[0].get(key), states[1].get(key)]
+                               for key in states[0].keys() | states[1].keys()
+                               if states[0].get(key) != states[1].get(key)}
+                    identity = {key: [initial['marker'].get(key), states[0].get(key)]
+                                for key in ('creature_id', 'operation_id', 'event_id')
+                                if initial['marker'].get(key) != states[0].get(key)}
+                    raise RuntimeError('Second-crash recovery changed: ' + json.dumps(
+                        {'scenario': scenario, 'fields': changed, 'identity': identity})[:1400])
                 stop_service()
                 with sqlite3.connect(service_data / "bean-ai.sqlite3") as db:
                     integrity = db.execute("PRAGMA integrity_check").fetchone()[0]
