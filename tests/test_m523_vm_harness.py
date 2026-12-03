@@ -35,6 +35,12 @@ class VmHarnessSafetyTests(unittest.TestCase):
         self.assertIn("'/guest/Godot binary'", command)
         self.assertIn('tests/m523_vm_guest.py hold --checkpoint typed_archive', command)
 
+    def test_forensic_only_cannot_be_used_without_read_only_intent_mode(self):
+        with patch.object(sys, 'argv', ['m523_vm_crash.py', 'vm-run', '--forensic-only']), redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as error:
+                vm.main()
+        self.assertEqual(error.exception.code, 2)
+
     def test_preflight_cli_is_non_destructive(self):
         with patch.object(sys, 'argv', ['m523_vm_crash.py', 'preflight']), redirect_stdout(io.StringIO()) as output:
             self.assertEqual(vm.main(), 0)
