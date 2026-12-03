@@ -679,3 +679,12 @@ in run `46852680188`; the bounded deadline is being extended separately from
 the 180-minute job limit. Earlier QEMU first-checkpoint interruption did not
 establish a completed nine-row recovery matrix. The whole-OS, independent
 guest safeguards, isolated storage and physical power-loss gates remain open.
+
+**Measured OS-crash failure:** On the private-source handoff workflow run
+`46874678402`, a QEMU crash/reboot of the first approval checkpoint left the
+approval intent truncated or invalid for the fresh Godot inspector. This is
+not a passing guest matrix and must not be counted as nine recovered stages.
+No independent guest cross-draft, claim/reclaimer or offline-ack result exists.
+The app durability layer requires investigation before any whole-OS gate can
+be closed; the physical power-loss gate remains separate and blocked. M5.2.3
+is still in progress; M5.3 has not started.

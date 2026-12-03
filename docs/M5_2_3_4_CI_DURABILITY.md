@@ -166,3 +166,24 @@ bounded by a separate 60-minute timer and guest preparation by 70 minutes,
 within the existing 180-minute job ceiling. None of these partial observations
 is evidence that all required guest scenarios, storage fault or physical
 power-loss tests passed.
+
+### Actual interruption finding — acceptance still blocked
+
+At run `46874678402` (commit `f0206945f575e4ae776e05ca1b06f3b2296d8771`),
+credential-free archive delivery, checksum verification, official Godot startup
+and import succeeded. The controller advanced into its **first** disposable
+QEMU termination/reboot test; the restarted Godot inspector reported
+`Approval intent is truncated or invalid JSON; preserve for manual repair.`
+The job failed without a complete matrix. Earlier run `46864470918` returned
+`Repeated reconciliation was not idempotent` after first-stage restart; no
+nine-checkpoint result is established. This is evidence of a **failure**, not
+of successful OS-crash durability. Flushing Godot's file buffers and renaming
+files is not proof that their data and parent directories are stable across
+QEMU termination. Fsyncing only the diagnostic marker makes that marker
+observable without flushing application state; syncing all guest data in the
+controller would invalidate the crash boundary and is forbidden. Production
+write ordering/fsync durability needs separate implementation and measured
+re-execution. Cross-draft/claim/reclaimer/offline-ack guest OS-crash fixtures
+were not executed independently. Do not close the OS-crash gate. The
+`dm-flakey` probe was unavailable/permission denied; isolated storage-loss and
+physical power-loss remain BLOCKED/UNTESTED.
