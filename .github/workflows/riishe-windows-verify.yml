@@ -978,6 +978,8 @@ jobs:
                       for key in ('.json','.json.tmp') if key in row}
               detail['directory']=row.get('directory')
               detail['entries']=row.get('directory_entries')
+              detail['claim_entries']=row.get('claim_entries')
+              detail['claim_owner']=row.get('claim_owner')
               detail['filesystem']=row.get('filesystem')
               print('::notice title=Read-only intent '+path.stem+'::'+json.dumps(detail).replace('%','%25'), flush=True)
           lines += ['', 'Full machine-readable results are in the bounded job log, not uploaded guest disks.',
