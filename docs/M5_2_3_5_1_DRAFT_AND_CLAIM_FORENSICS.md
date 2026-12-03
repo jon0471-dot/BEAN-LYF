@@ -119,12 +119,68 @@ before QEMU was killed. Consequently this is a valid same-overlay read-only
 draft observation, but **not a controlled kill exactly at the first checkpoint**.
 A test-only longer pause is needed for a properly bounded repetition.
 
-Draft data loss consistent with the draft's buffered `store_string`/`flush`/
-close/rename without explicit file and parent-directory sync is a plausible
-hypothesis, **not established** by this surviving-draft trial. The original
-malformed snapshot bytes are irretrievable from the deleted overlay. Neither
-the valid draft here nor a local fault test closes the original failure. The
-process-matrix warning remains a failure.
+A **controlled** repetition at commit `d4885f7`, manual run `47057989578`,
+used a 180-second test-only checkpoint delay to keep the live owner paused while
+read-only inspections ran. QEMU was SIGKILLed at `intent_persisted`; the same
+overlay was rebooted and inspected **before** any Main or recovery run. The
+manual job passed its forensic-only capture, **not approval recovery**. Private
+bounded raw-base64 artifact: `m52351-first-intent-47057989578`, artifact ID
+`15698465738` (44,221 bytes compressed). The Actions blob endpoint again
+returned EOF to this sandbox; exact raw bytes are preserved in that private
+artifact, not reproduced in Git or asserted independently reviewed here.
+
+Runtime-resolved draft directory and snapshot path match the first table above.
+The only affected-draft file was `draft_00000000000000000001.json`; no draft
+`.tmp`, backup or additional revision was listed. Both observations were on
+ext4 `/dev/vda1` mounted with `commit=30`:
+
+| First-checkpoint observation | Snapshot bytes | SHA-256 | inode / blocks / mtime ns / mode | JSON and validation |
+| --- | ---: | --- | --- | --- |
+| Live owner, pre-QEMU-kill | 8201 | `19a73a77474eb55419bb22d2fa17e649f011d89b3ffecfce9d3b4a5388ef4106` | 524317 / 24 / 1796284884513021666 / `0o664` | Valid schema 1, draft ID above, revision 1, prompt present in private raw bytes, empty approved ID, base revision -1, blueprint ID `aec1b29f-b2b0-480e-bf67-93c3f124dc5b`, empty history; Godot `_read_snapshot()` validation passed |
+| Same-overlay reboot, before recovery | **0** | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` | **524317 / 0 / 1796284884513021666 / `0o664`** | `JSONDecodeError: Expecting value: line 1 column 1 (char 0)`; Godot reports `Draft snapshot is malformed and was not changed.` |
+
+The unchanged inode and mtime alongside blocks dropping 24→0 show a published
+file whose complete buffered pre-crash bytes did **not** survive the QEMU kill.
+The correlated intent remained **18095 bytes**, SHA-256
+`0da4a12e880bcbb69ee2ca69e91e53a6e218d0cb62c7c5cff90a513d4c19be5a`,
+valid `PREPARED` on both boots, operation
+`08fac77d-e41f-441c-922e-ef6662da5b3b`, event
+`d0b5708e-9473-48eb-a1a4-d6a4d0c06bc2`, creature
+`f3e38e72-e7d7-4f7d-a041-a78acbdb6d6d`. Its immutable
+`blueprint_json` digest verified as
+`17f99457ac2bc36ec8c95d25b09c57f4faf71b26fb87873ded476c639d12d5b7`;
+its creature ID intentionally differs from the saved, pre-approval draft
+blueprint ID. The draft claim owner stayed 157 bytes, SHA-256
+`1c38842a792b57b1f7fc338bfde0f0a481a338e64e759f28c2b13413b1ff8848`,
+PID 1159, process identity `e070edf1-4517-4e2e-9395-f7f9e089c601:14243`,
+ownership token present; Godot assessed it live before QEMU kill and stale
+after reboot. There is no evidence of a damaged owner record in this run.
+
+**Cause assessment:** `imagination_draft_store.gd:save_draft()` writes a `.tmp`
+using Godot `store_string()`/`flush()`/close, then renames it to the published
+`.json`, but does not explicitly sync file data or its directory. Godot 4.7.2
+`flush()` only calls buffered `fflush`; the observed zero-byte published file
+after same-overlay crash is **consistent with unsynchronized snapshot data**.
+The observation establishes the failure boundary, but does not independently
+prove a specific lower-level ext4/QEMU ordering, Windows durability, or power
+loss. The original operation's malformed bytes cannot be recovered from its
+deleted overlay. The process-matrix warning remains a separate failure.
+
+## Separate follow-up repair task (proposal only; NOT implemented)
+
+1. Design a narrow durable publication sequence for Studio draft snapshots:
+   validate the closed unique temp, explicit file sync, atomic same-directory
+   promotion, parent-directory sync where supported, and post-publication
+   byte/identity verification; never delete malformed authoritative evidence.
+   Add interrupted-update and competing-owner tests, then retest on fresh
+   overlays. Do not infer Windows OS-crash equivalence from Linux evidence.
+2. Separately classify the **valid** creature-level revision-zero serialization
+   claim in `list_pending()` without suppressing invalid revision-zero owners,
+   reclaimer guards, stale records or unrelated orphan draft claims. Test
+   first-observation warning lifecycle and preserve archived evidence.
+3. Only after these targeted repairs pass regressions, run three independent
+   first-checkpoint QEMU kill/reboot/reconciliation trials. Do not count the
+   forensic-only runs here as any of those three.
 
 No production recovery behavior, schema, identities, validation or state
 transitions were changed in this investigation. Separate cause-specific repairs
