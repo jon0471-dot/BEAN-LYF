@@ -32,6 +32,21 @@ def inspection(store: Path) -> dict:
                                           capture_output=True, text=True, timeout=10).stdout.strip(),
               'kernel': subprocess.run(['dmesg', '--ctime', '--level=err,warn'], capture_output=True,
                                        text=True, timeout=10).stdout[-1500:]}
+    claim = directory / f'{DRAFT}_{1:020d}.claim'
+    result['claim_entries'] = sorted(x.name for x in claim.iterdir())[:MAX_LIST] if claim.is_dir() else []
+    owner = claim / 'owner.json'
+    result['claim_owner'] = {'exists': owner.exists()}
+    if owner.is_file() and owner.stat().st_size <= 8192:
+        raw = owner.read_bytes()  # no tokens/raw claim metadata exported
+        result['claim_owner'].update(size=len(raw), sha256=hashlib.sha256(raw).hexdigest())
+        try:
+            parsed = json.loads(raw)
+            result['claim_owner'].update(valid=isinstance(parsed, dict),
+                                          pid=parsed.get('pid') if isinstance(parsed, dict) else None,
+                                          start_ticks=parsed.get('process_start_ticks') if isinstance(parsed, dict) else None,
+                                          has_ownership_token=bool(parsed.get('ownership_token')) if isinstance(parsed, dict) else False)
+        except (ValueError, UnicodeDecodeError):
+            result['claim_owner']['valid'] = False
     for suffix in ('.json', '.json.tmp'):
         path = directory / f'{DRAFT}_{1:020d}{suffix}'
         entry = {'path': str(path), 'exists': path.exists()}

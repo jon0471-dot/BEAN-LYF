@@ -2,23 +2,34 @@ extends SceneTree
 ## Deterministic file staging faults, not physical write-cache loss or OS crash.
 const Journal = preload("res://scripts/creature/approval_journal.gd")
 const Client = preload("res://scripts/ai/creature_brain_client.gd")
+const Blueprint = preload("res://scripts/forge/blueprint.gd")
+const Typed = preload("res://scripts/creature/creature_blueprint.gd")
+const Spec = preload("res://scripts/forge/creature_spec.gd")
 const ID := "fa14da22-660b-401f-b489-80f2684df4d2"
 
 func _initialize() -> void:
 	var base := "user://m523_storage_boundary_" + str(OS.get_process_id())
 	var journal := Journal.new(base.path_join("operations"))
-	if not journal._write("fixture", {"revision": 1}).is_empty(): _fail("initial journal promotion"); return
-	var path := base.path_join("operations/fixture.json")
+	var draft_id := Blueprint.uuid()
+	var candidate: Dictionary = Typed.from_project(Spec.parse_prompt("MIRA is a small aquatic creature with two heads and four eyes.").project)
+	candidate.id = ID
+	var plan := {"forge_blueprint": {}, "profile": {}, "target_environment": {}, "old_environment": {}, "draft_prompt": "MIRA"}
+	var prepared: Dictionary = journal.prepare(draft_id, 1, ID, candidate, plan)
+	if not prepared.get("error", "").is_empty(): _fail("initial journal promotion: " + str(prepared.get("error", ""))); return
+	var path := base.path_join("operations").path_join(journal._key(draft_id, 1) + ".json")
 	var temp := FileAccess.open(path + ".tmp", FileAccess.WRITE)
 	if temp == null: _fail("temporary file unavailable"); return
 	temp.store_string("{\"revision\":2") # torn staging file, not a promoted record
 	temp.flush()
 	temp.close()
-	if JSON.parse_string(FileAccess.get_file_as_string(path)).get("revision") != 1:
+	if JSON.parse_string(FileAccess.get_file_as_string(path)).get("state") != "PREPARED":
 		_fail("torn temporary file displaced committed journal"); return
-	if not journal._write("fixture", {"revision": 2}).is_empty(): _fail("new journal promotion"); return
-	if JSON.parse_string(FileAccess.get_file_as_string(path)).get("revision") != 2:
-		_fail("new journal revision not installed"); return
+	var updated: Dictionary = journal.mark(prepared, "test_step")
+	if not updated.get("error", "").is_empty(): _fail("new journal promotion: " + str(updated.get("error", ""))); return
+	if JSON.parse_string(FileAccess.get_file_as_string(path)).get("state") != "APPLYING" or updated.operation_id != prepared.operation_id:
+		_fail("new journal step or original operation identity not installed"); return
+	if FileAccess.get_file_as_string(path + ".tmp") != "{\"revision\":2":
+		_fail("interrupted old temporary evidence was destroyed"); return
 	var client := Client.new()
 	var outbox_path := base.path_join("outbox.json")
 	var outbox := {"creature_id": ID, "next_sequence": 1, "events": []}
