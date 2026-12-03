@@ -129,20 +129,28 @@ def _draft_checked(path: Path, draft_id: str, revision: int) -> bytes:
             raise RepairRequired('missing, non-regular, empty, or oversized draft')
         data = path.read_bytes()
         obj = json.loads(data)
-        if (not isinstance(obj, dict) or obj.get('schema') != 1 or
-                obj.get('draft_id') != draft_id or type(obj.get('revision')) is not int or
-                obj['revision'] != revision or not isinstance(obj.get('prompt'), str) or
-                len(obj['prompt']) > 4000 or not isinstance(obj.get('blueprint'), dict) or
-                not UUID.fullmatch(str(obj['blueprint'].get('id', ''))) or
-                not isinstance(obj.get('history'), list) or len(obj['history']) > 24 or
-                not all(isinstance(h, dict) and type(h.get('revision')) is int and
-                        0 < h['revision'] < revision and isinstance(h.get('blueprint'), dict) and
-                        type(h.get('at_unix')) is int for h in obj['history']) or
-                obj.get('approved_creature_id', '') != '' and
-                not UUID.fullmatch(str(obj.get('approved_creature_id', ''))) or
-                type(obj.get('base_creature_revision', -1)) is not int or
-                obj.get('base_creature_revision', -1) < -1):
-            raise RepairRequired('invalid draft identity or structure')
+        if not isinstance(obj, dict):
+            raise RepairRequired('draft JSON is not an object')
+        bp = obj.get('blueprint')
+        history = obj.get('history')
+        checks = {
+            'schema': obj.get('schema') == 1,
+            'draft_id': obj.get('draft_id') == draft_id,
+            'revision': type(obj.get('revision')) is int and obj.get('revision') == revision,
+            'prompt': isinstance(obj.get('prompt'), str) and len(obj['prompt']) <= 4000,
+            'blueprint': isinstance(bp, dict) and bool(UUID.fullmatch(str(bp.get('id', '')))),
+            'history': isinstance(history, list) and len(history) <= 24 and all(
+                isinstance(h, dict) and type(h.get('revision')) is int and
+                0 < h['revision'] < revision and isinstance(h.get('blueprint'), dict) and
+                type(h.get('at_unix')) is int for h in history),
+            'approved_id': obj.get('approved_creature_id', '') == '' or
+                bool(UUID.fullmatch(str(obj.get('approved_creature_id', '')))),
+            'base_revision': type(obj.get('base_creature_revision', -1)) is int and
+                obj.get('base_creature_revision', -1) >= -1,
+        }
+        invalid = [name for name, valid in checks.items() if not valid]
+        if invalid:
+            raise RepairRequired('invalid draft structure fields: ' + ','.join(invalid))
         return data
     except (OSError, UnicodeError, ValueError, TypeError, KeyError) as exc:
         raise RepairRequired('draft cannot be read or validated: ' + str(exc)) from exc
