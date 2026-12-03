@@ -5,6 +5,7 @@ const Blueprint = preload("res://scripts/forge/blueprint.gd")
 const Typed = preload("res://scripts/creature/creature_blueprint.gd")
 const Spec = preload("res://scripts/forge/creature_spec.gd")
 const DRAFT_ID := "8889560e-9749-4c81-b2bf-aa8192c829c5"
+const CREATURE_ID := "c126a154-6f12-451a-88a1-49984d5d5b3d"
 
 class ProbeJournal extends Journal:
 	func _claim_checkpoint(stage: String, path: String) -> void:
@@ -31,6 +32,39 @@ func run_check() -> void:
 	var checkpoint := OS.get_environment("M523_CLAIM_CHECKPOINT")
 	var base := "user://m523_claim_" + checkpoint
 	var journal = ProbeJournal.new(base) if phase == "kill" else Journal.new(base)
+	var creature_lock := OS.get_environment("M523_CLAIM_KIND") == "creature"
+	if creature_lock:
+		if phase == "seed":
+			if not journal.claim_creature(CREATURE_ID).is_empty(): fail("creature seed claim failed")
+			return
+		if phase in ["hold", "contend", "race"]:
+			if phase == "race":
+				var ready := FileAccess.open(OS.get_environment("M523_CLAIM_READY"), FileAccess.WRITE)
+				ready.store_string(str(OS.get_process_id()))
+				ready.close()
+				for i in range(2000):
+					if FileAccess.file_exists(OS.get_environment("M523_CLAIM_BARRIER")): break
+					OS.delay_msec(5)
+			var claimed := journal.claim_creature(CREATURE_ID)
+			print("M523 CLAIM CONTENDER: " + JSON.stringify({"pid": OS.get_process_id(), "error": claimed}))
+			if phase == "hold" and claimed.is_empty():
+				var marker := FileAccess.open(OS.get_environment("M523_CLAIM_MARKER"), FileAccess.WRITE)
+				marker.store_string(JSON.stringify({"pid": OS.get_process_id(), "checkpoint": "creature_live_owner"}))
+				marker.close()
+				OS.delay_msec(30000)
+			elif phase == "race" and claimed.is_empty(): OS.delay_msec(2000)
+			return
+		if phase == "inspect":
+			var claimed := journal.claim_creature(CREATURE_ID)
+			if not claimed.is_empty(): fail("creature claim cannot recover: " + claimed); return
+			if not journal.release_creature_claim(CREATURE_ID).is_empty(): fail("creature claim cannot retire"); return
+			var row := {"state": "COMPLETED", "pending_count": journal.list_pending().size(),
+				"claim_present": DirAccess.open(journal._claim_path(CREATURE_ID, 0, "creature")) != null}
+			print("M523 CLAIM ROW: " + JSON.stringify(row))
+			if row.pending_count != 0 or row.claim_present: fail("creature namespace claim not retired")
+			return
+		fail("unknown creature claim phase")
+		return
 	var candidate: Dictionary = Typed.from_project(Spec.parse_prompt("MIRA is a small aquatic creature with two heads and four eyes.").project)
 	candidate.id = Blueprint.uuid()
 	if phase == "seed":

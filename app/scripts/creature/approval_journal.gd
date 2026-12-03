@@ -17,6 +17,19 @@ func _key(draft_id: String, draft_revision: int) -> String:
 func _path(key: String) -> String:
 	return directory.path_join(key + ".json")
 
+func _claim_path(id: String, revision: int, kind: String) -> String:
+	# Kind is persisted in the filename, never inferred from revision zero.
+	return ProjectSettings.globalize_path(directory.path_join(_key(id, revision) +
+		(".creature.claim" if kind == "creature" else ".claim")))
+
+func claim_creature(creature_id: String) -> String:
+	if not Blueprint.valid_id(creature_id):
+		return "Invalid creature claim identity."
+	return claim(creature_id, 0, "creature")
+
+func _valid_owner_record(owner: Dictionary) -> bool:
+	return int(owner.get("pid", 0)) > 0 and not str(owner.get("process_start_ticks", "")).is_empty() and Blueprint.valid_id(str(owner.get("ownership_token", "")))
+
 ## mkdir on a local filesystem is an atomic cross-process claim. A winner
 ## holds the operation through acknowledgement; a killed owner leaves evidence
 ## which a fresh process may re-claim only after verifying its PID is dead.
@@ -145,7 +158,7 @@ func _recover_reclaimer(guard: String) -> String:
 	if DirAccess.open(guard) == null:
 		return ""
 	var owner := _owner_record(guard)
-	if owner.is_empty():
+	if not _valid_owner_record(owner):
 		return "Approval reclaimer metadata is invalid; preserve for manual repair."
 	if _owner_status(owner) == "unknown":
 		return "Approval reclaimer identity cannot be verified; preserve for manual repair."
@@ -155,12 +168,14 @@ func _recover_reclaimer(guard: String) -> String:
 		return "Approval reclaimer ownership changed; retry."
 	return ""
 
-func claim(draft_id: String, revision: int) -> String:
-	if not Blueprint.valid_id(draft_id) or revision < 0:
+func claim(draft_id: String, revision: int, kind: String = "operation") -> String:
+	if not Blueprint.valid_id(draft_id) or revision < 0 or kind not in ["operation", "creature"] or (kind == "creature" and revision != 0):
 		return "Approval claim identity is invalid."
 	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(directory)) != OK:
 		return "Approval journal directory is unavailable."
-	var path := ProjectSettings.globalize_path(directory.path_join(_key(draft_id, revision) + ".claim"))
+	var path := _claim_path(draft_id, revision, kind)
+	if kind == "creature" and (DirAccess.open(_claim_path(draft_id, 0, "operation")) != null or DirAccess.open(_claim_path(draft_id, 0, "operation") + ".reclaim") != null):
+		return "Legacy revision-zero claim is ambiguous; preserve for manual repair."
 	var guard := path + ".reclaim"
 	var guard_error := _recover_reclaimer(guard)
 	if not guard_error.is_empty():
@@ -168,7 +183,7 @@ func claim(draft_id: String, revision: int) -> String:
 	if DirAccess.open(path) == null:
 		return _publish_owner(path)
 	var owner := _owner_record(path)
-	if owner.is_empty() or int(owner.get("pid", 0)) <= 0:
+	if not _valid_owner_record(owner):
 		return "Approval claim owner metadata is invalid; preserve for manual repair."
 	if _is_mine(path, owner):
 		return ""
@@ -210,8 +225,8 @@ func _release_owner_dir(path: String) -> String:
 		return "Claim retirement could not be promoted; preserve for repair."
 	_held_tokens.erase(path)
 	_claim_checkpoint("claim_retired", archived)
-	if DirAccess.remove_absolute(archived.path_join("owner.json")) != OK or DirAccess.remove_absolute(archived) != OK:
-		return "Retired claim cleanup pending; published claim is no longer held."
+	# Preserve released ownership evidence, just like stale-owner archives.
+	# Neither archive is a published lock or permission to reclaim another.
 	return ""
 
 func _record_owner(path: String, token: String) -> String:
@@ -240,10 +255,10 @@ func _sync_claim_metadata(path: String, option: String) -> bool:
 func release_creature_claim(creature_id: String) -> String:
 	if not Blueprint.valid_id(creature_id):
 		return "Invalid creature claim identity."
-	return _release_claim(creature_id, 0)
+	return _release_claim(creature_id, 0, "creature")
 
-func _release_claim(draft_id: String, revision: int) -> String:
-	var path := ProjectSettings.globalize_path(directory.path_join(_key(draft_id, revision) + ".claim"))
+func _release_claim(draft_id: String, revision: int, kind: String = "operation") -> String:
+	var path := _claim_path(draft_id, revision, kind)
 	var owner := _owner_record(path)
 	if not _is_mine(path, owner):
 		return "Completed approval claim belongs to another process or is unreadable."
@@ -369,6 +384,13 @@ func list_pending() -> Array[Dictionary]:
 	for name in dir.get_directories():
 		if name.ends_with(".reclaim"):
 			result.append({"error": "Interrupted approval claim reclaimer; preserve for manual repair.", "key": name, "state": "REPAIR_REQUIRED"})
+		elif name.ends_with(".creature.claim"):
+			var creature_key := name.trim_suffix(".creature.claim").split("_")
+			var owner := _owner_record(directory.path_join(name))
+			if creature_key.size() != 2 or not Blueprint.valid_id(creature_key[0]) or creature_key[1] != "%020d" % 0 or not _valid_owner_record(owner):
+				result.append({"error": "Creature serialization claim identity or owner is invalid; preserve for manual repair.", "key": name, "state": "REPAIR_REQUIRED"})
+			elif _owner_status(owner) == "unknown":
+				result.append({"error": "Creature serialization owner identity cannot be verified; preserve for manual repair.", "key": name, "state": "REPAIR_REQUIRED"})
 		elif name.ends_with(".claim") and not FileAccess.file_exists(_path(name.trim_suffix(".claim"))):
 			result.append({"error": "Approval claim exists without committed intent; preserve for manual repair.", "key": name, "state": "REPAIR_REQUIRED"})
 		elif name.ends_with(".claim"):

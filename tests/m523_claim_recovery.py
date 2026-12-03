@@ -76,11 +76,12 @@ def main() -> int:
                 (evidence / 'claim-recovery.json').write_text(json.dumps({'schema': 1, 'checkpoints': rows,
                     'complete': len(rows) == len(STAGES)}, indent=2) + '\n')
             contention = []
-            for scenario in ('live_owner', 'two_reclaimers'):
+            for scenario in ('live_owner', 'two_reclaimers', 'two_creature_reclaimers'):
                 data = root / (scenario + '-data')
                 data.mkdir()
                 env = dict(os.environ, HOME=str(root), XDG_DATA_HOME=str(data), XDG_CONFIG_HOME=str(data),
-                           XDG_CACHE_HOME=str(data), GODOT_SILENCE_ROOT_WARNING='1', M523_CLAIM_CHECKPOINT=scenario)
+                           XDG_CACHE_HOME=str(data), GODOT_SILENCE_ROOT_WARNING='1', M523_CLAIM_CHECKPOINT=scenario,
+                           M523_CLAIM_KIND='creature' if scenario == 'two_creature_reclaimers' else 'operation')
                 marker = root / (scenario + '-marker.json')
                 env['M523_CLAIM_MARKER'] = str(marker)
                 seed = subprocess.run(command, cwd=ROOT, env=dict(env, M523_CLAIM_PHASE='seed'),
@@ -147,8 +148,8 @@ def main() -> int:
                     raise RuntimeError(f'{scenario} restart failed: {inspected.stdout[-1000:]} {inspected.stderr[-1000:]}')
                 contention[-1]['recovered'] = json.loads(inspected.stdout.split('M523 CLAIM ROW: ', 1)[1].splitlines()[0])
             (evidence / 'claim-recovery.json').write_text(json.dumps({'schema': 1, 'checkpoints': rows,
-                'contention': contention, 'complete': len(rows) == len(STAGES) and len(contention) == 2}, indent=2) + '\n')
-        print('M523 CLAIM: eight real SIGKILL boundaries and two contention scenarios recovered')
+                'contention': contention, 'complete': len(rows) == len(STAGES) and len(contention) == 3}, indent=2) + '\n')
+        print('M523 CLAIM: eight real SIGKILL boundaries and three contention scenarios recovered')
         return 0
     except Exception as exc:
         (evidence / 'claim-error.json').write_text(json.dumps({'error': str(exc), 'completed': rows}, indent=2) + '\n')

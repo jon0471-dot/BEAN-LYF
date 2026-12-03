@@ -163,7 +163,8 @@ func save_draft(draft_id: String, blueprint: Dictionary, prompt: String, expecte
 			"blueprint": current.snapshot.blueprint.duplicate(true),
 			"prompt": str(current.snapshot.prompt),
 		})
-	elif expected_revision != 0:
+	elif expected_revision != 0 or str(current.error) not in ["Draft not found.", "Draft has no saved revisions."]:
+		# A malformed authoritative revision is damaged evidence, not absence.
 		return {"error": current.error}
 	while history.size() > MAX_REVISIONS:
 		history.pop_front()
@@ -185,7 +186,14 @@ func save_draft(draft_id: String, blueprint: Dictionary, prompt: String, expecte
 	if serialized.to_utf8_buffer().size() > MAX_SNAPSHOT_BYTES:
 		return {"error": "Draft and revision history exceed 1 MiB."}
 	var target := path.path_join("draft_%020d.json" % next_revision)
-	var temporary := target + ".tmp"
+	var existing := DirAccess.open(path)
+	if existing == null:
+		return {"error": "Draft folder is unavailable."}
+	for name in existing.get_files():
+		if name == target.get_file() or name.begins_with(target.get_file() + ".tmp"):
+			return {"error": "Published revision or interrupted draft temporary requires manual review; preserve evidence."}
+	# A fresh same-directory name never truncates an interrupted earlier temp.
+	var temporary := target + ".tmp." + Blueprint.uuid()
 	var file := FileAccess.open(temporary, FileAccess.WRITE)
 	if file == null:
 		return {"error": "Could not create draft snapshot."}
@@ -194,11 +202,25 @@ func save_draft(draft_id: String, blueprint: Dictionary, prompt: String, expecte
 	var write_error: Error = file.get_error()
 	file.close()
 	if write_error != OK:
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(temporary))
-		return {"error": "Draft snapshot could not be flushed."}
-	if DirAccess.rename_absolute(ProjectSettings.globalize_path(temporary), ProjectSettings.globalize_path(target)) != OK:
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(temporary))
-		return {"error": "Draft snapshot could not be installed; previous revision retained."}
+		return {"error": "Draft snapshot could not be flushed; preserve temporary for repair."}
+	var checked := _read_snapshot(temporary)
+	if not checked.get("error", "").is_empty() or int(checked.get("snapshot", {}).get("revision", -1)) != next_revision or str(checked.get("snapshot", {}).get("draft_id", "")) != draft_id:
+		return {"error": "Draft temporary failed complete blueprint/history validation; preserve for repair."}
+	# Godot 4.7.2 flush is only fflush. The dedicated draft operation checks
+	# exact bytes/identity, syncs file data, promotes atomically and syncs POSIX
+	# parent/ancestor metadata, then reopens the installed revision. Windows
+	# _commit + MoveFileExW WRITE_THROUGH is not a parent-directory guarantee.
+	var helper := ProjectSettings.globalize_path("res://../tools/m523_durable_intent.py")
+	var output: Array = []
+	var executable := "python.exe" if OS.has_feature("windows") else "python3"
+	var code := OS.execute(executable, [helper, "--publish-draft", ProjectSettings.globalize_path(temporary),
+		ProjectSettings.globalize_path(target), serialized.sha256_text(), draft_id, str(next_revision)], output, true)
+	if code != 0:
+		push_warning("Draft publication helper exit %d: %s" % [code, str(output).substr(0, 400)])
+		return {"error": "Draft durable publication failed; preserve snapshot and temporary for manual repair. Helper: " + str(output).substr(0, 240)}
+	var installed := _read_snapshot(target)
+	if not installed.get("error", "").is_empty() or int(installed.get("snapshot", {}).get("revision", -1)) != next_revision or str(installed.get("snapshot", {}).get("draft_id", "")) != draft_id:
+		return {"error": "Published draft failed post-sync verification; preserve for repair."}
 	_cleanup_old_snapshots(path)
 	return {"error": "", "revision": next_revision, "updated_at_unix": snapshot.updated_at_unix}
 

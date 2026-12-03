@@ -65,7 +65,7 @@ func resume(entry: Dictionary) -> Dictionary:
 	if int(plan.typed_revision) > 0:
 		# Same-filesystem atomic claim serializes *different draft IDs* for the
 		# same creature. Held through local projection and remote acknowledgement.
-		var creature_claim: String = journal.claim(creature_id, 0)
+		var creature_claim: String = journal.claim_creature(creature_id)
 		if not creature_claim.is_empty():
 			return {"error": "Creature revision is owned by another approval; preserve draft: " + creature_claim}
 		_creature_claimed = true

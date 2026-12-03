@@ -118,7 +118,7 @@ def inspect_draft(ssh: list[str], repo: str, store: str, evidence: Path, boot: i
     summary = {'marker': row['marker'], 'draft_directory': row['draft_directory'],
                'files': [{'path': item['path'], 'type': item['type'], 'size': item['size'],
                           'sha256': item.get('sha256'), 'inode': item['inode'],
-                          'blocks': item['blocks'], 'mtime_ns': item['mtime_ns'],
+                          'mode': item.get('mode'), 'blocks': item['blocks'], 'mtime_ns': item['mtime_ns'],
                           'json': {key: value for key, value in item.get('json', {}).items()
                                    if key != 'prompt'}} for item in row['draft_entries']],
                'intent_comparison': row['intent_comparison'], 'owner': row['owner'],
@@ -174,6 +174,8 @@ def run_case(args: argparse.Namespace, stage: str, base_hash: str) -> dict:
                args.ssh_user + '@127.0.0.1']
         store = '/var/tmp/m523_vm_' + stage  # must be on guest persistent overlay
         hold = guest_command(args.guest_repo, 'hold', stage, store, args.guest_godot)
+        if args.draft_forensics:
+            hold = 'M523_DRAFT_FORENSICS=1 ' + hold
         recovery = guest_command(args.guest_repo, 'recover', stage, store, args.guest_godot)
         attempts = []
         forensic_dir = args.evidence.parent / ('m52351-intent-forensics-' + args.evidence.stem)

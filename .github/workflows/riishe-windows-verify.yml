@@ -649,7 +649,16 @@ jobs:
           xvfb-run --auto-servernum --server-args='-screen 0 1600x1200x24 +extension GLX +render -noreset' \
             env LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe GODOT_BIN="$GODOT_BIN" \
               M523_SECOND_CRASH_EVIDENCE_DIR="$evidence" \
-              python tests/m523_second_crash.py
+              python tests/m523_second_crash.py || { python - "$evidence/second-crash-error.json" <<'PYERROR'
+          import json, sys
+          try:
+              row=json.load(open(sys.argv[1], encoding='utf-8'))
+              print('::error title=Second-crash regression failed::'+str(row.get('error','unknown'))[-1900:].replace('%','%25').replace('\n',' | '))
+          except (OSError, ValueError) as exc:
+              print('::error title=Second-crash evidence unavailable::'+str(exc))
+          PYERROR
+            exit 1
+          }
           python - "$evidence/second-crash.json" <<'PY'
           import json
           import sys

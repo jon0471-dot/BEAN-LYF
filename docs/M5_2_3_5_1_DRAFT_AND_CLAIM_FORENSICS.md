@@ -73,13 +73,114 @@ revision-zero suppression is justified. Probe output excludes raw tokens.
 
 ## Evidence table and decision
 
-Await the new hosted forensic run before filling exact pre/post paths, sizes,
-hashes, JSON errors and Godot validation outcomes. In particular, draft data
-loss consistent with missing durable file/parent sync is a hypothesis suggested
-by `_write`-equivalent draft `store_string`/`flush`/close/rename (Godot 4.7.2
-`flush` is buffered `fflush`); it is **not established** until the raw pre/post
-comparison. Neither a valid intent nor a passing local fault test proves the
-draft survived. The earlier process-matrix failure remains a failure.
+Manual run `47052729060` on a new overlay (commit `36e0ce5`) completed
+forensic-only mode with no recovery; private artifact
+`m52351-first-intent-47052729060` (ID `15694324527`) contains the bounded
+raw-base64 JSON evidence. Artifact download from this sandbox failed with an
+Actions blob-storage EOF; the following values are from bounded check-run
+annotations, **not an independent review of the raw artifact**. The prior
+failing operation remains inaccessible.
+
+Runtime-resolved directory (from Godot checkpoint marker):
+`/var/tmp/m523_vm_intent_persisted/data/BEAN LYF/m523_matrix_vm_intent_persisted/drafts`.
+Affected file (the only entry inside this draft identity folder; no `.tmp` or
+backup listed):
+`/var/tmp/m523_vm_intent_persisted/data/BEAN LYF/m523_matrix_vm_intent_persisted/drafts/b9131b19-5e2b-4b90-82b8-54ca314c61fa/draft_00000000000000000001.json`.
+
+| Same overlay | Size | SHA-256 | inode, blocks, mtime ns | Structure and Godot validation |
+| --- | ---: | --- | --- | --- |
+| Pre-crash | 8201 | `75ad807bdc2750801a2b9cbc313e050c4d7c4bce9006c8d050011898bee86e20` | 267867, 24, 1796282496717275073 | JSON valid, schema 1, revision 1, base creature revision -1, approved ID empty, history array empty; `_read_snapshot` validation passed |
+| Post-reboot, before recovery | 8201 | same | same | JSON valid; `_read_snapshot` validation passed |
+
+The draft blueprint ID was `5ee5e180-931d-40ef-8caa-99e2958885e3`
+(canonical Python digest `aef9b4b7502a7007396295284c5d50d7aa390a2a1590c2818fa90808f9fbd4a8`).
+The immutable intent's blueprint ID/creature ID was
+`b9e92ce0-d615-40bd-bef0-b394fe69ef04`, and its verified
+`blueprint_json` SHA-256 was
+`f9e443c518b7f9fabed0e95d0f7db3805600bb29a136f1c9ef8c4505e9498408`.
+The separate original draft identity is expected for a new creature; the
+approval snapshot names the approved creature. The same approval operation ID
+`24bb8c51-056f-4a49-b315-83296a53cc44` and event ID
+`5633a712-3c23-4a31-8876-ef70530ea1b9` correlated intent and marker.
+The 157-byte claim owner SHA-256
+`9793a6fa56c4ec18f6e117d08c8abc4204830da4fa8920cda196800ffe5aa8cd`
+was unchanged; PID 1159 and process identity
+`c0ed5fba-0d9b-4cca-a9c0-50b16a034e53:13755`, token present,
+owner status live before QEMU kill and stale after same-overlay reboot.
+Guest filesystem was ext4 `/dev/vda1` with `commit=30`.
+
+**Checkpoint qualification:** the read-only TCG probes in that run lasted long
+enough for the fixture's original 30-second owner delay to expire. The intent
+advanced from complete `PREPARED` (18095 bytes, SHA-256
+`9dca7b6c9ee68347c130897a1632d8e729dba4c0e116014cafe565f69204f627`)
+to complete `APPLYING` (18175 bytes, SHA-256
+`af655e3c0105dab9ac4c6be3708989c5d8a89fac185127709a9455a66f060275`)
+before QEMU was killed. Consequently this is a valid same-overlay read-only
+draft observation, but **not a controlled kill exactly at the first checkpoint**.
+A test-only longer pause is needed for a properly bounded repetition.
+
+A **controlled** repetition at commit `d4885f7`, manual run `47057989578`,
+used a 180-second test-only checkpoint delay to keep the live owner paused while
+read-only inspections ran. QEMU was SIGKILLed at `intent_persisted`; the same
+overlay was rebooted and inspected **before** any Main or recovery run. The
+manual job passed its forensic-only capture, **not approval recovery**. Private
+bounded raw-base64 artifact: `m52351-first-intent-47057989578`, artifact ID
+`15698465738` (44,221 bytes compressed). The Actions blob endpoint again
+returned EOF to this sandbox; exact raw bytes are preserved in that private
+artifact, not reproduced in Git or asserted independently reviewed here.
+
+Runtime-resolved draft directory and snapshot path match the first table above.
+The only affected-draft file was `draft_00000000000000000001.json`; no draft
+`.tmp`, backup or additional revision was listed. Both observations were on
+ext4 `/dev/vda1` mounted with `commit=30`:
+
+| First-checkpoint observation | Snapshot bytes | SHA-256 | inode / blocks / mtime ns / mode | JSON and validation |
+| --- | ---: | --- | --- | --- |
+| Live owner, pre-QEMU-kill | 8201 | `19a73a77474eb55419bb22d2fa17e649f011d89b3ffecfce9d3b4a5388ef4106` | 524317 / 24 / 1796284884513021666 / `0o664` | Valid schema 1, draft ID above, revision 1, prompt present in private raw bytes, empty approved ID, base revision -1, blueprint ID `aec1b29f-b2b0-480e-bf67-93c3f124dc5b`, empty history; Godot `_read_snapshot()` validation passed |
+| Same-overlay reboot, before recovery | **0** | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` | **524317 / 0 / 1796284884513021666 / `0o664`** | `JSONDecodeError: Expecting value: line 1 column 1 (char 0)`; Godot reports `Draft snapshot is malformed and was not changed.` |
+
+The unchanged inode and mtime alongside blocks dropping 24→0 show a published
+file whose complete buffered pre-crash bytes did **not** survive the QEMU kill.
+The correlated intent remained **18095 bytes**, SHA-256
+`0da4a12e880bcbb69ee2ca69e91e53a6e218d0cb62c7c5cff90a513d4c19be5a`,
+valid `PREPARED` on both boots, operation
+`08fac77d-e41f-441c-922e-ef6662da5b3b`, event
+`d0b5708e-9473-48eb-a1a4-d6a4d0c06bc2`, creature
+`f3e38e72-e7d7-4f7d-a041-a78acbdb6d6d`. Its immutable
+`blueprint_json` digest verified as
+`17f99457ac2bc36ec8c95d25b09c57f4faf71b26fb87873ded476c639d12d5b7`;
+its creature ID intentionally differs from the saved, pre-approval draft
+blueprint ID. The draft claim owner stayed 157 bytes, SHA-256
+`1c38842a792b57b1f7fc338bfde0f0a481a338e64e759f28c2b13413b1ff8848`,
+PID 1159, process identity `e070edf1-4517-4e2e-9395-f7f9e089c601:14243`,
+ownership token present; Godot assessed it live before QEMU kill and stale
+after reboot. There is no evidence of a damaged owner record in this run.
+
+**Cause assessment:** `imagination_draft_store.gd:save_draft()` writes a `.tmp`
+using Godot `store_string()`/`flush()`/close, then renames it to the published
+`.json`, but does not explicitly sync file data or its directory. Godot 4.7.2
+`flush()` only calls buffered `fflush`; the observed zero-byte published file
+after same-overlay crash is **consistent with unsynchronized snapshot data**.
+The observation establishes the failure boundary, but does not independently
+prove a specific lower-level ext4/QEMU ordering, Windows durability, or power
+loss. The original operation's malformed bytes cannot be recovered from its
+deleted overlay. The process-matrix warning remains a separate failure.
+
+## Separate follow-up repair task (proposal only; NOT implemented)
+
+1. Design a narrow durable publication sequence for Studio draft snapshots:
+   validate the closed unique temp, explicit file sync, atomic same-directory
+   promotion, parent-directory sync where supported, and post-publication
+   byte/identity verification; never delete malformed authoritative evidence.
+   Add interrupted-update and competing-owner tests, then retest on fresh
+   overlays. Do not infer Windows OS-crash equivalence from Linux evidence.
+2. Separately classify the **valid** creature-level revision-zero serialization
+   claim in `list_pending()` without suppressing invalid revision-zero owners,
+   reclaimer guards, stale records or unrelated orphan draft claims. Test
+   first-observation warning lifecycle and preserve archived evidence.
+3. Only after these targeted repairs pass regressions, run three independent
+   first-checkpoint QEMU kill/reboot/reconciliation trials. Do not count the
+   forensic-only runs here as any of those three.
 
 No production recovery behavior, schema, identities, validation or state
 transitions were changed in this investigation. Separate cause-specific repairs
