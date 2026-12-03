@@ -90,7 +90,15 @@ def inspect_intent(ssh: list[str], repo: str, store: str, evidence: Path, boot: 
     summary = {k: ({item: value for item, value in v.items() if item != 'raw_base64'}
                    if k in ('.json', '.json.tmp') else v) for k, v in row.items() if k != 'kernel'}
     (evidence / ('intent-boot-' + str(boot) + '-summary.json')).write_text(json.dumps(summary, indent=2) + '\n')
-    print('M523 FORENSICS SUMMARY: ' + json.dumps({'boot': boot, 'summary': summary}), flush=True)
+    compact = {key: {'exists': summary[key].get('exists'), 'size': summary[key].get('size'),
+                     'sha256': summary[key].get('sha256'), 'json': summary[key].get('json'),
+                     'mtime_ns': summary[key].get('mtime_ns'), 'blocks': summary[key].get('blocks')}
+               for key in ('.json', '.json.tmp') if key in summary}
+    compact['directory'] = summary.get('directory')
+    compact['entries'] = summary.get('directory_entries')
+    compact['filesystem'] = summary.get('filesystem')
+    print('::notice title=M523 intent forensics boot ' + str(boot) + '::' +
+          json.dumps(compact).replace('%', '%25').replace('\n', '%0A'), flush=True)
     return summary
 
 
@@ -119,7 +127,7 @@ def run_case(args: argparse.Namespace, stage: str, base_hash: str) -> dict:
         hold = guest_command(args.guest_repo, 'hold', stage, store, args.guest_godot)
         recovery = guest_command(args.guest_repo, 'recover', stage, store, args.guest_godot)
         attempts = []
-        forensic_dir = args.evidence.parent / 'm52351-intent-forensics'
+        forensic_dir = args.evidence.parent / ('m52351-intent-forensics-' + args.evidence.stem)
         try:
             for boot in range(2):
                 with (Path(temporary) / ('qemu-' + str(boot) + '.log')).open('wb') as log:
@@ -184,6 +192,9 @@ def run_case(args: argparse.Namespace, stage: str, base_hash: str) -> dict:
                                     owner.kill()
                                 owner.communicate(timeout=10)
                         else:
+                            if args.forensic_only:
+                                attempts.append({'boot': 1, 'inspection': 'read-only; reconciliation not attempted'})
+                                continue
                             result = subprocess.run(ssh + [recovery], capture_output=True, text=True, timeout=360)
                             if result.returncode or 'M523 VM RECOVERED: ' not in result.stdout:
                                 raise RuntimeError('Guest recovery failed: ' + result.stdout[-1600:] + result.stderr[-1600:])
@@ -214,7 +225,7 @@ def run_case(args: argparse.Namespace, stage: str, base_hash: str) -> dict:
         return {'stage': stage, 'vm': {'base_sha256': base_hash, 'overlay': 'fresh per case; discarded',
                 'ram_mb': args.ram_mb, 'cpus': 2, 'acceleration': 'TCG', 'network': 'loopback SSH'},
                 'attempts': attempts, 'model': 'whole_disposable_VM_crash_not_physical_power_loss',
-                'result': 'passed'}
+                'result': 'forensic_only_not_reconciled' if args.forensic_only else 'passed'}
 
 
 def main() -> int:
@@ -233,11 +244,14 @@ def main() -> int:
     parser.add_argument('--ram-mb', type=int, default=2048)
     parser.add_argument('--stages', nargs='+', choices=STAGES, default=list(STAGES))
     parser.add_argument('--intent-forensics', action='store_true', help='Read-only first-stage evidence before QEMU kill and before reconciliation')
+    parser.add_argument('--forensic-only', action='store_true', help='Do not reconcile after collecting the post-crash evidence')
     parser.add_argument('--ack-disposable-vm', default='', help='Must be I_CONFIRM_DISPOSABLE_VM')
     args = parser.parse_args()
     if args.action == 'preflight':
         print(json.dumps(preflight(), indent=2))
         return 0
+    if args.forensic_only and not args.intent_forensics:
+        parser.error('Forensic-only requires intent forensics')
     if args.intent_forensics and args.stages != ['intent_persisted']:
         parser.error('Intent forensics must run only the first checkpoint')
     if args.ack_disposable_vm != 'I_CONFIRM_DISPOSABLE_VM':
@@ -266,8 +280,8 @@ def main() -> int:
         print('M523 VM ROW: ' + json.dumps(rows[-1]), flush=True)
         args.evidence.parent.mkdir(parents=True, exist_ok=True)
         args.evidence.write_text(json.dumps({'schema': 1, 'base_sha256': base_hash,
-                                               'cases': rows, 'complete': len(rows) == len(args.stages)}, indent=2) + '\n')
-    print('M523 VM: ' + str(len(rows)) + ' disposable whole-guest transitions passed')
+                                               'cases': rows, 'complete': not args.forensic_only and len(rows) == len(args.stages)}, indent=2) + '\n')
+    print('M523 VM: ' + str(len(rows)) + (' read-only forensic transitions (not recovery passes)' if args.forensic_only else ' disposable whole-guest transitions passed'))
     return 0
 
 

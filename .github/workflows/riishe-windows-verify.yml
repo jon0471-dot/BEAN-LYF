@@ -919,7 +919,14 @@ jobs:
             --evidence "$RUNNER_TEMP/m523-evidence/guest-provision.json"
           extra=()
           if [ '${{ inputs.m523_mode }}' = intent_forensics ]; then
-            extra=(--stages intent_persisted --intent-forensics)
+            extra=(--stages intent_persisted --intent-forensics --forensic-only)
+          fi
+          count=1
+          if [ '${{ inputs.m523_mode }}' = intent_forensics ]; then count=3; fi
+          for repetition in $(seq 1 "$count"); do
+          evidence_path="$RUNNER_TEMP/m523-evidence/guest-crash.json"
+          if [ '${{ inputs.m523_mode }}' = intent_forensics ]; then
+            evidence_path="$RUNNER_TEMP/m523-evidence/guest-forensic-$repetition.json"
           fi
           set +e
           python3 tools/m523_vm_crash.py vm-run \
@@ -929,21 +936,22 @@ jobs:
             --guest-repo /home/bean/BEAN-LYF --guest-godot /opt/bean/Godot_4.7.2 \
             --expected-commit "$GITHUB_SHA" --source-sha256 "$source_sha" --scratch "$RUNNER_TEMP" \
             --ram-mb 4096 \
-            --evidence "$RUNNER_TEMP/m523-evidence/guest-crash.json" \
+            --evidence "$evidence_path" \
             --ack-disposable-vm I_CONFIRM_DISPOSABLE_VM "${extra[@]}" \
-            > "$RUNNER_TEMP/m523-controller.log" 2>&1
+            > "$RUNNER_TEMP/m523-controller-$repetition.log" 2>&1
           result=$?
           set -e
           if [ "$result" -ne 0 ]; then
-            python3 - <<'PYERROR'
+            REPETITION="$repetition" python3 - <<'PYERROR'
           import os, pathlib
-          log=pathlib.Path(os.environ['RUNNER_TEMP'])/'m523-controller.log'
+          log=pathlib.Path(os.environ['RUNNER_TEMP'])/('m523-controller-'+os.environ['REPETITION']+'.log')
           text=log.read_text(errors='replace')[-850:].replace('%','%25').replace('\r',' ').replace('\n',' | ')
           print('::error title=Disposable guest crash controller failed::'+text)
           PYERROR
             exit "$result"
           fi
-          tail -n 12 "$RUNNER_TEMP/m523-controller.log"
+          tail -n 12 "$RUNNER_TEMP/m523-controller-$repetition.log"
+          done
       - name: Publish bounded evidence summary and clean disposable disks
         if: always()
         shell: bash
@@ -960,6 +968,16 @@ jobs:
                   value=json.loads(path.read_text())
                   print('M523 DURABILITY EVIDENCE '+name+': '+json.dumps(value), flush=True)
                   lines.append('- '+name+': '+('complete='+str(value.get('complete')) if name=='guest-crash.json' else 'recorded'))
+          for path in sorted(base.glob('m52351-intent-forensics-*/intent-boot-*-summary.json')):
+              row=json.loads(path.read_text())
+              detail={key: {'size':row[key].get('size'),'sha256':row[key].get('sha256'),
+                            'json':row[key].get('json'),'exists':row[key].get('exists'),
+                            'blocks':row[key].get('blocks')}
+                      for key in ('.json','.json.tmp') if key in row}
+              detail['directory']=row.get('directory')
+              detail['entries']=row.get('directory_entries')
+              detail['filesystem']=row.get('filesystem')
+              print('::notice title=Read-only intent '+path.stem+'::'+json.dumps(detail).replace('%','%25'), flush=True)
           lines += ['', 'Full machine-readable results are in the bounded job log, not uploaded guest disks.',
                     'QEMU guest interruption is not host crash or physical power-loss evidence.']
           summary.write_text('\n'.join(lines)+'\n')
@@ -979,8 +997,8 @@ jobs:
           set -euo pipefail
           python3 - <<'PYBOUND'
           import os, pathlib
-          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'m523-evidence/m52351-intent-forensics'
-          for path in root.glob('intent-boot-*.json'):
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'m523-evidence'
+          for path in root.glob('m52351-intent-forensics-*/intent-boot-*.json'):
               if path.stat().st_size > 1500000:
                   raise SystemExit('Forensic JSON exceeded bounded artifact size; preserved locally, upload blocked')
           PYBOUND
@@ -989,6 +1007,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: m52351-first-intent-${{ github.run_id }}
-          path: ${{ runner.temp }}/m523-evidence/m52351-intent-forensics/intent-boot-*.json
+          path: ${{ runner.temp }}/m523-evidence/m52351-intent-forensics-*/intent-boot-*.json
           if-no-files-found: warn
           retention-days: 14
