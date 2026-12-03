@@ -3,6 +3,12 @@ extends SceneTree
 const Journal = preload("res://scripts/creature/approval_journal.gd")
 const Drafts = preload("res://scripts/creature/imagination_draft_store.gd")
 
+func _sha256(data: PackedByteArray) -> String:
+	var hash := HashingContext.new()
+	hash.start(HashingContext.HASH_SHA256)
+	hash.update(data)
+	return hash.finish().hex_encode()
+
 func _initialize() -> void:
 	var marker_path := OS.get_environment("M523_FORENSIC_MARKER")
 	var file := FileAccess.open(marker_path, FileAccess.READ)
@@ -44,7 +50,7 @@ func _initialize() -> void:
 				children.sort()
 			var bytes := FileAccess.get_file_as_bytes(owner_path) if FileAccess.file_exists(owner_path) else PackedByteArray()
 			claims.append({"path": path, "entries": children, "owner_exists": FileAccess.file_exists(owner_path),
-				"owner_size": bytes.size(), "owner_sha256": bytes.sha256_text(),
+				"owner_size": bytes.size(), "owner_sha256": _sha256(bytes),
 				"owner_mtime_unix": FileAccess.get_modified_time(owner_path) if FileAccess.file_exists(owner_path) else 0,
 				"pid": owner.get("pid", null), "process_identity": owner.get("process_start_ticks", null),
 				"token_present": not str(owner.get("ownership_token", "")).is_empty(),

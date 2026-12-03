@@ -26,7 +26,7 @@ def file_evidence(path: Path) -> dict:
     row = {'path': str(path), 'type': 'regular' if stat.S_ISREG(info.st_mode) else
            'symlink' if stat.S_ISLNK(info.st_mode) else 'other', 'size': info.st_size,
            'mode': oct(stat.S_IMODE(info.st_mode)), 'mtime_ns': info.st_mtime_ns,
-           'inode': info.st_ino, 'blocks': info.st_blocks}
+           'inode': info.st_ino, 'blocks': getattr(info, 'st_blocks', None)}
     if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_FILE:
         row['error'] = 'non-regular or oversized; raw bytes not read'
         return row

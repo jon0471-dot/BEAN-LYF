@@ -43,6 +43,12 @@ func _fail(message: String, code: int) -> void:
 	push_error("M523 MATRIX ERROR: " + message)
 	quit(code)
 
+func _sha256(data: PackedByteArray) -> String:
+	var hash := HashingContext.new()
+	hash.start(HashingContext.HASH_SHA256)
+	hash.update(data)
+	return hash.finish().hex_encode()
+
 func _claim_observation(journal: Journal, base: String, label: String) -> void:
 	# Diagnostic only: list_pending() and _owner_record() never reclaim claims.
 	var pending: Array = []
@@ -60,7 +66,7 @@ func _claim_observation(journal: Journal, base: String, label: String) -> void:
 			var owner := journal._owner_record(path)
 			var owner_path := path.path_join("owner.json")
 			var raw := FileAccess.get_file_as_bytes(owner_path) if FileAccess.file_exists(owner_path) else PackedByteArray()
-			claims.append({"name": name, "owner_size": raw.size(), "owner_sha256": raw.sha256_text(),
+			claims.append({"name": name, "owner_size": raw.size(), "owner_sha256": _sha256(raw),
 				"pid": owner.get("pid", null), "process_identity": owner.get("process_start_ticks", null),
 				"token_present": not str(owner.get("ownership_token", "")).is_empty(),
 				"status": journal._owner_status(owner)})
