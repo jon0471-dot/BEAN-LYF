@@ -217,7 +217,7 @@ func save_draft(draft_id: String, blueprint: Dictionary, prompt: String, expecte
 		ProjectSettings.globalize_path(target), serialized.sha256_text(), draft_id, str(next_revision)], output, true)
 	if code != 0:
 		push_warning("Draft publication helper exit %d: %s" % [code, str(output).substr(0, 400)])
-		return {"error": "Draft durable publication failed; preserve snapshot and temporary for manual repair."}
+		return {"error": "Draft durable publication failed; preserve snapshot and temporary for manual repair. Helper: " + str(output).substr(0, 240)}
 	var installed := _read_snapshot(target)
 	if not installed.get("error", "").is_empty() or int(installed.get("snapshot", {}).get("revision", -1)) != next_revision or str(installed.get("snapshot", {}).get("draft_id", "")) != draft_id:
 		return {"error": "Published draft failed post-sync verification; preserve for repair."}
