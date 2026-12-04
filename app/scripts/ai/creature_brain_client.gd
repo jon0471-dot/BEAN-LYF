@@ -208,6 +208,7 @@ func _write_outbox(path: String, outbox: Dictionary) -> bool:
 	var backup := path + ".bak"
 	var file := FileAccess.open(temporary, FileAccess.WRITE)
 	if file == null:
+		_ack_trace("outbox_write_failed", {"boundary": "open_temp"})
 		return false
 	file.store_string(JSON.stringify({"schema": 1, "creature_id": outbox.creature_id,
 		"next_sequence": outbox.next_sequence, "events": outbox.events}))
@@ -218,15 +219,20 @@ func _write_outbox(path: String, outbox: Dictionary) -> bool:
 	var absolute_backup := ProjectSettings.globalize_path(backup)
 	if FileAccess.file_exists(path):
 		if FileAccess.file_exists(backup) and DirAccess.remove_absolute(absolute_backup) != OK:
+			_ack_trace("outbox_write_failed", {"boundary": "old_backup"})
 			return false
 		if DirAccess.rename_absolute(absolute_path, absolute_backup) != OK:
+			_ack_trace("outbox_write_failed", {"boundary": "backup_rename"})
 			return false
 	if DirAccess.rename_absolute(absolute_tmp, absolute_path) != OK:
+		var restored := false
 		if FileAccess.file_exists(backup):
-			DirAccess.rename_absolute(absolute_backup, absolute_path)
+			restored = DirAccess.rename_absolute(absolute_backup, absolute_path) == OK
+		_ack_trace("outbox_write_failed", {"boundary": "promote", "backup_restored": restored})
 		return false
 	if FileAccess.file_exists(backup):
-		DirAccess.remove_absolute(absolute_backup)
+		var removed := DirAccess.remove_absolute(absolute_backup) == OK
+		_ack_trace("outbox_backup_cleanup", {"ok": removed})
 	return true
 
 func _outbox_path(creature_id: String) -> String:
