@@ -57,6 +57,13 @@ def run(phase: str, checkpoint: str, store: Path, godot: str) -> dict:
         while not connection.is_file() and time.monotonic() < deadline and service.poll() is None:
             time.sleep(.05)
         if not connection.is_file() or service.poll() is not None:
+            if phase == 'recover':
+                failure = {'checkpoint': checkpoint, 'attempts': [],
+                           'service_start': service_snapshot(service.pid, connection, service_log),
+                           'service_process_returncode': service.poll()}
+                report = store / 'ack-trace.json'
+                report.write_text(json.dumps(failure, indent=2) + '\n')
+                report.chmod(0o600)
             raise RuntimeError('Receiver did not start')
         if phase == 'hold':
             if marker.exists():
@@ -88,12 +95,22 @@ def run(phase: str, checkpoint: str, store: Path, godot: str) -> dict:
             before_service = service_snapshot(service.pid, connection, service_log)
             result = subprocess.run(command, cwd=ROOT, env=dict(env, M523_MATRIX_PHASE='inspect', M523_ACK_TRACE='1'),
                                     capture_output=True, text=True, timeout=110)
-            if result.returncode or 'M523 MATRIX ROW: ' not in result.stdout:
-                raise RuntimeError('Reconciliation failed: ' + result.stdout[-1500:] + result.stderr[-800:])
-            state = json.loads(result.stdout.split('M523 MATRIX ROW: ', 1)[1].splitlines()[0])
             lines = [json.loads(line.split(': ', 1)[1]) for line in result.stdout.splitlines()
                      if line.startswith(('M523 ACK TRACE: ', 'M523 APPROVAL ACK TRACE: ',
                                          'M523 RPC TRANSPORT: '))]
+            if result.returncode or 'M523 MATRIX ROW: ' not in result.stdout:
+                trace.append({'attempt': attempt + 1, 'stages': lines[:80],
+                              'godot_exit_code': result.returncode,
+                              'matrix_row_present': 'M523 MATRIX ROW: ' in result.stdout,
+                              'service_before': before_service,
+                              'service_after': service_snapshot(service.pid, connection, service_log),
+                              'service_process_returncode': service.poll()})
+                report = store / 'ack-trace.json'
+                report.write_text(json.dumps({'checkpoint': checkpoint, 'marker': recorded,
+                                              'attempts': trace}, indent=2) + '\n')
+                report.chmod(0o600)
+                raise RuntimeError('Reconciliation failed: ' + result.stdout[-1500:] + result.stderr[-800:])
+            state = json.loads(result.stdout.split('M523 MATRIX ROW: ', 1)[1].splitlines()[0])
             db_path = service_data / 'bean-ai.sqlite3'
             with sqlite3.connect(db_path) as db:
                 rows = db.execute('SELECT creature_id,event_id,sequence FROM creature_events WHERE event_id=?',
