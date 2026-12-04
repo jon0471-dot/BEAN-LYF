@@ -84,7 +84,8 @@ def run(phase: str, checkpoint: str, store: Path, godot: str) -> dict:
                 raise RuntimeError('Reconciliation failed: ' + result.stdout[-1500:] + result.stderr[-800:])
             state = json.loads(result.stdout.split('M523 MATRIX ROW: ', 1)[1].splitlines()[0])
             lines = [json.loads(line.split(': ', 1)[1]) for line in result.stdout.splitlines()
-                     if line.startswith(('M523 ACK TRACE: ', 'M523 APPROVAL ACK TRACE: '))]
+                     if line.startswith(('M523 ACK TRACE: ', 'M523 APPROVAL ACK TRACE: ',
+                                         'M523 RPC TRANSPORT: '))]
             db_path = service_data / 'bean-ai.sqlite3'
             with sqlite3.connect(db_path) as db:
                 rows = db.execute('SELECT creature_id,event_id,sequence FROM creature_events WHERE event_id=?',
