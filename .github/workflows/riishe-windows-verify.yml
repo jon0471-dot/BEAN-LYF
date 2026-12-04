@@ -1011,6 +1011,10 @@ jobs:
           for path in sorted(base.glob('m52351-intent-forensics-*/claim-boot-*.json')):
               row=json.loads(path.read_text())
               print('::notice title=Read-only '+path.stem+'::'+json.dumps(row).replace('%','%25')[:7000], flush=True)
+          for path in sorted(base.glob('m52351-intent-forensics-*/ack-trace.json')):
+              row=json.loads(path.read_text())
+              for attempt in row.get('attempts', []):
+                  print('::notice title=M523 acknowledgement attempt '+str(attempt.get('attempt'))+'::'+json.dumps(attempt).replace('%','%25')[:8000], flush=True)
           lines += ['', 'Full machine-readable results are in the bounded job log, not uploaded guest disks.',
                     'QEMU guest interruption is not host crash or physical power-loss evidence.']
           summary.write_text('\n'.join(lines)+'\n')
@@ -1037,6 +1041,9 @@ jobs:
           for path in root.glob('m52351-intent-forensics-*/draft-boot-*.json'):
               if path.stat().st_size > 7500000:
                   raise SystemExit('Draft forensic JSON exceeded bounded artifact size; upload blocked')
+          for path in root.glob('m52351-intent-forensics-*/ack-trace.json'):
+              if path.stat().st_size > 250000:
+                  raise SystemExit('Acknowledgement trace exceeded private artifact size; upload blocked')
           PYBOUND
       - name: Preserve bounded synthetic first-stage raw intent forensics
         if: ${{ always() && (inputs.m523_mode == 'intent_forensics' || inputs.m523_mode == 'intent_verify' || inputs.m523_mode == 'draft_forensics') && steps.m52351_bound.outcome == 'success' }}
@@ -1047,5 +1054,6 @@ jobs:
             ${{ runner.temp }}/m523-evidence/m52351-intent-forensics-*/intent-boot-*.json
             ${{ runner.temp }}/m523-evidence/m52351-intent-forensics-*/draft-boot-*.json
             ${{ runner.temp }}/m523-evidence/m52351-intent-forensics-*/claim-boot-*.json
+            ${{ runner.temp }}/m523-evidence/m52351-intent-forensics-*/ack-trace.json
           if-no-files-found: warn
           retention-days: 14

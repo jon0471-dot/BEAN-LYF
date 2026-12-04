@@ -255,6 +255,22 @@ def run_case(args: argparse.Namespace, stage: str, base_hash: str) -> dict:
                                 attempts.append({'boot': 1, 'inspection': 'read-only; reconciliation not attempted'})
                                 continue
                             result = subprocess.run(ssh + [recovery], capture_output=True, text=True, timeout=360)
+                            if args.intent_forensics:
+                                trace_cmd = 'cat ' + shlex.quote(store + '/ack-trace.json')
+                                trace = subprocess.run(ssh + [trace_cmd], capture_output=True, text=True, timeout=25)
+                                if trace.returncode == 0:
+                                    try:
+                                        evidence = json.loads(trace.stdout)
+                                        forensic_dir.mkdir(parents=True, exist_ok=True)
+                                        target = forensic_dir / 'ack-trace.json'
+                                        target.write_text(json.dumps(evidence, indent=2) + '\n')
+                                        target.chmod(0o600)
+                                        print('::notice title=M523 guest ack trace::' + json.dumps({
+                                            'checkpoint': evidence.get('checkpoint'),
+                                            'attempts': evidence.get('attempts', [])
+                                        }).replace('%', '%25')[:8000], flush=True)
+                                    except ValueError:
+                                        raise RuntimeError('Guest acknowledgement evidence was not valid JSON')
                             if result.returncode or 'M523 VM RECOVERED: ' not in result.stdout:
                                 raise RuntimeError('Guest recovery failed: ' + result.stdout[-1600:] + result.stderr[-1600:])
                             row = json.loads(result.stdout.split('M523 VM RECOVERED: ', 1)[1].splitlines()[0])

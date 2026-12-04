@@ -76,12 +76,27 @@ def run(phase: str, checkpoint: str, store: Path, godot: str) -> dict:
         if recorded.get('checkpoint') != checkpoint:
             raise RuntimeError('Crash marker does not match requested checkpoint')
         states = []
-        for _ in range(2):
-            result = subprocess.run(command, cwd=ROOT, env=dict(env, M523_MATRIX_PHASE='inspect'),
+        trace = []
+        for attempt in range(2):
+            result = subprocess.run(command, cwd=ROOT, env=dict(env, M523_MATRIX_PHASE='inspect', M523_ACK_TRACE='1'),
                                     capture_output=True, text=True, timeout=110)
             if result.returncode or 'M523 MATRIX ROW: ' not in result.stdout:
                 raise RuntimeError('Reconciliation failed: ' + result.stdout[-1500:] + result.stderr[-800:])
             state = json.loads(result.stdout.split('M523 MATRIX ROW: ', 1)[1].splitlines()[0])
+            lines = [json.loads(line.split(': ', 1)[1]) for line in result.stdout.splitlines()
+                     if line.startswith(('M523 ACK TRACE: ', 'M523 APPROVAL ACK TRACE: '))]
+            db_path = service_data / 'bean-ai.sqlite3'
+            with sqlite3.connect(db_path) as db:
+                rows = db.execute('SELECT creature_id,event_id,sequence FROM creature_events WHERE event_id=?',
+                                  (recorded['event_id'],)).fetchall()
+                integrity = db.execute('PRAGMA integrity_check').fetchone()[0]
+            trace.append({'attempt': attempt + 1, 'stages': lines[:80], 'receiver_events': rows,
+                          'receiver_count': len(rows), 'sqlite_integrity': integrity, 'state': state})
+            # The private guest trace is separate from any credentials or raw payloads.
+            report = store / 'ack-trace.json'
+            report.write_text(json.dumps({'checkpoint': checkpoint, 'marker': recorded,
+                                          'attempts': trace}, indent=2) + '\n')
+            report.chmod(0o600)
             for key in ('creature_id', 'operation_id', 'event_id'):
                 if state[key] != recorded[key]:
                     raise RuntimeError('Reconciliation changed ' + key)
