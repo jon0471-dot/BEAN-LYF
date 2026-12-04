@@ -888,7 +888,9 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          pin='1:8.2.2+ds-0ubuntu1.18'
+          # Noble's published updates superseded .18; retain an exact pin and
+          # fail closed if either package is unavailable on this hosted runner.
+          pin='1:8.2.2+ds-0ubuntu1.20'
           for package in qemu-system-x86 qemu-utils; do
             apt-cache madison "$package" | grep -F "| $pin |" || {
               echo "::error title=QEMU package pin unavailable::$package $pin; no unpinned fallback"; exit 1;
