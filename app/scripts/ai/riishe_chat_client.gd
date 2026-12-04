@@ -68,6 +68,10 @@ func _rpc(method: String, params: Dictionary = {}) -> Dictionary:
 		return {"status": "error", "error": "Could not contact the local RIISHE service."}
 	var completed: Array = await http.request_completed
 	http.queue_free()
+	if method == "creature.sync.apply" and OS.get_environment("M523_ACK_TRACE") == "1":
+		print("M523 RPC TRANSPORT: " + JSON.stringify({"result_code": int(completed[0]) if completed.size() > 0 else -1,
+			"http_status": int(completed[1]) if completed.size() > 1 else -1,
+			"response_bytes": PackedByteArray(completed[3]).size() if completed.size() > 3 else 0}))
 	if completed.size() != 4:
 		return {"status": "error", "error": "The local RIISHE service returned an incomplete response."}
 	var result_code := int(completed[0])

@@ -12,6 +12,11 @@ const ChatClient = preload("res://scripts/ai/riishe_chat_client.gd")
 var rpc_client: Node
 var _busy: Dictionary = {}
 
+func _ack_trace(stage: String, fields: Dictionary = {}) -> void:
+	# Test-only, bounded identity/status metadata. Never log RPC bodies/tokens.
+	if OS.get_environment("M523_ACK_TRACE") == "1":
+		print("M523 ACK TRACE: " + JSON.stringify({"stage": stage, "fields": fields}))
+
 func _ready() -> void:
 	rpc_client = ChatClient.new()
 	add_child(rpc_client)
@@ -63,10 +68,13 @@ func flush(creature_id: String, on_remote_ack: Callable = Callable()) -> Diction
 	if not _valid_uuid(creature_id):
 		return {"status": "error", "error": "Creature identity is invalid."}
 	if _busy.get(creature_id, false):
+		_ack_trace("busy", {"creature_id": creature_id})
 		return {"status": "queued", "message": "Creature outbox is already synchronizing."}
 	_busy[creature_id] = true
 	var connection: Dictionary = await rpc_client.load_connection() if not rpc_client.is_connected_local() else {"ok": true}
 	if not connection.get("ok", false):
+		_ack_trace("connection_failed", {"creature_id": creature_id,
+			"error_sha256": str(connection.get("error", "")).sha256_text()})
 		_busy.erase(creature_id)
 		sync_status.emit(creature_id, "OFFLINE · local Life Core and durable outbox remain available. " + str(connection.get("error", "")))
 		return {"status": "offline", "message": str(connection.get("error", ""))}
@@ -76,19 +84,33 @@ func flush(creature_id: String, on_remote_ack: Callable = Callable()) -> Diction
 		_busy.erase(creature_id)
 		sync_status.emit(creature_id, "SYNC BLOCKED · " + str(outbox.error))
 		return {"status": "error", "error": str(outbox.error)}
+	_ack_trace("outbox_loaded", {"creature_id": creature_id, "pending": outbox.events.size(),
+		"next_sequence": outbox.next_sequence})
 	while not outbox.events.is_empty():
 		var event: Dictionary = outbox.events[0]
+		_ack_trace("request", {"event_id": event.event_id, "sequence": event.sequence,
+			"pending": outbox.events.size()})
 		var response: Dictionary = await rpc_client._rpc("creature.sync.apply", {"contract_version": 1, "event": event})
+		_ack_trace("response", {"event_id": str(response.get("event_id", "")),
+			"sequence": response.get("sequence", null), "status": str(response.get("status", "")),
+			"duplicate": response.get("duplicate", null),
+			"error_sha256": str(response.get("error", "")).sha256_text(),
+			"error_length": str(response.get("error", "")).length()})
 		if response.get("status") != "success" or str(response.get("event_id", "")) != str(event.event_id) or int(response.get("sequence", -1)) != int(event.sequence):
 			_busy.erase(creature_id)
 			var message := str(response.get("error", "The authenticated service did not acknowledge the creature event."))
 			sync_status.emit(creature_id, "RETRY PENDING · " + message)
 			return {"status": "queued", "message": message}
-		if on_remote_ack.is_valid() and not bool(on_remote_ack.call(event)):
+		var callback_ok := not on_remote_ack.is_valid() or bool(on_remote_ack.call(event))
+		_ack_trace("callback", {"event_id": event.event_id, "ok": callback_ok})
+		if not callback_ok:
 			_busy.erase(creature_id)
 			return {"status": "queued", "message": "Remote receipt succeeded but approval acknowledgement was not durably recorded; retained for replay."}
 		outbox.events.pop_front()
-		if not _write_outbox(path, outbox):
+		var wrote := _write_outbox(path, outbox)
+		_ack_trace("outbox_rewrite", {"event_id": event.event_id, "ok": wrote,
+			"pending": outbox.events.size()})
+		if not wrote:
 			_busy.erase(creature_id)
 			sync_status.emit(creature_id, "SYNC ACKNOWLEDGED · local outbox cleanup pending; duplicate replay is safe.")
 			return {"status": "queued", "message": "Acknowledged event; durable outbox cleanup will retry."}
@@ -186,6 +208,7 @@ func _write_outbox(path: String, outbox: Dictionary) -> bool:
 	var backup := path + ".bak"
 	var file := FileAccess.open(temporary, FileAccess.WRITE)
 	if file == null:
+		_ack_trace("outbox_write_failed", {"boundary": "open_temp"})
 		return false
 	file.store_string(JSON.stringify({"schema": 1, "creature_id": outbox.creature_id,
 		"next_sequence": outbox.next_sequence, "events": outbox.events}))
@@ -196,15 +219,20 @@ func _write_outbox(path: String, outbox: Dictionary) -> bool:
 	var absolute_backup := ProjectSettings.globalize_path(backup)
 	if FileAccess.file_exists(path):
 		if FileAccess.file_exists(backup) and DirAccess.remove_absolute(absolute_backup) != OK:
+			_ack_trace("outbox_write_failed", {"boundary": "old_backup"})
 			return false
 		if DirAccess.rename_absolute(absolute_path, absolute_backup) != OK:
+			_ack_trace("outbox_write_failed", {"boundary": "backup_rename"})
 			return false
 	if DirAccess.rename_absolute(absolute_tmp, absolute_path) != OK:
+		var restored := false
 		if FileAccess.file_exists(backup):
-			DirAccess.rename_absolute(absolute_backup, absolute_path)
+			restored = DirAccess.rename_absolute(absolute_backup, absolute_path) == OK
+		_ack_trace("outbox_write_failed", {"boundary": "promote", "backup_restored": restored})
 		return false
 	if FileAccess.file_exists(backup):
-		DirAccess.remove_absolute(absolute_backup)
+		var removed := DirAccess.remove_absolute(absolute_backup) == OK
+		_ack_trace("outbox_backup_cleanup", {"ok": removed})
 	return true
 
 func _outbox_path(creature_id: String) -> String:

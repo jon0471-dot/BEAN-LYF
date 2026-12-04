@@ -1289,16 +1289,28 @@ func _reconcile_approval_operations() -> void:
 			approval_recovery_error += str(result.error) + "; "
 
 
+func _approval_ack_trace(stage: String, entry: Dictionary, extra: Dictionary = {}) -> void:
+	if OS.get_environment("M523_ACK_TRACE") == "1":
+		print("M523 APPROVAL ACK TRACE: " + JSON.stringify({"stage": stage,
+			"operation_id": str(entry.get("operation_id", "")),
+			"event_id": str(entry.get("outbox_event_id", "")), "state": str(entry.get("state", "")),
+			"delivery": str(entry.get("delivery_state", "")), "extra": extra}))
+
 func _record_approval_remote_ack(event: Dictionary, draft_id: String, draft_revision: int, stable_event_id: String) -> bool:
 	if str(event.get("event_id", "")) != stable_event_id:
 		return true # unrelated earlier events retain their own outbox receipts
 	var entry: Dictionary = approval_journal.load_intent(draft_id, draft_revision)
+	_approval_ack_trace("callback_enter", entry, {"sequence": event.get("sequence", null),
+		"matching_event": str(event.get("event_id", "")) == stable_event_id})
 	if not entry.get("error", "").is_empty():
 		return false
 	var received: Dictionary = approval_journal.mark_delivery(entry, "REMOTE_ACK_RECEIVED")
+	_approval_ack_trace("remote_ack_write", received, {"ok": str(received.get("error", "")).is_empty()})
 	if not received.get("error", "").is_empty():
 		return false
-	return approval_journal.mark_delivery(received, "ACK_PERSIST_PENDING").get("error", "").is_empty()
+	var pending: Dictionary = approval_journal.mark_delivery(received, "ACK_PERSIST_PENDING")
+	_approval_ack_trace("ack_pending_write", pending, {"ok": str(pending.get("error", "")).is_empty()})
+	return pending.get("error", "").is_empty()
 
 
 func _flush_approval_outbox(draft_id: String, draft_revision: int) -> void:
@@ -1308,16 +1320,21 @@ func _flush_approval_outbox(draft_id: String, draft_revision: int) -> void:
 	if not approval_journal.claim(draft_id, draft_revision).is_empty():
 		return # another owner is still responsible for acknowledgement
 	entry = approval_journal.mark_delivery(entry, "DELIVERY_IN_FLIGHT")
+	_approval_ack_trace("inflight_write", entry, {"ok": str(entry.get("error", "")).is_empty()})
 	if not entry.get("error", "").is_empty():
 		return
 	var result: Dictionary = await creature_brain_client.flush(str(entry.creature_id), Callable(self, "_record_approval_remote_ack").bind(draft_id, draft_revision, str(entry.outbox_event_id)))
+	_approval_ack_trace("flush_return", entry, {"status": str(result.get("status", "")),
+		"message_sha256": str(result.get("message", "")).sha256_text()})
 	entry = approval_journal.load_intent(draft_id, draft_revision)
 	if not entry.get("error", "").is_empty():
 		return
 	if result.get("status") != "success":
-		approval_journal.mark_delivery(entry, "DELIVERY_PENDING" if result.get("status") == "offline" else "DELIVERY_ATTEMPTED")
+		var attempted: Dictionary = approval_journal.mark_delivery(entry, "DELIVERY_PENDING" if result.get("status") == "offline" else "DELIVERY_ATTEMPTED")
+		_approval_ack_trace("retry_write", attempted, {"ok": str(attempted.get("error", "")).is_empty()})
 		return # durable outbox and intent remain available for a later retry
 	entry = approval_journal.mark_delivery(entry, "ACKNOWLEDGED")
+	_approval_ack_trace("acknowledged_write", entry, {"ok": str(entry.get("error", "")).is_empty()})
 	if not entry.get("error", "").is_empty():
 		return
 	if entry.get("error", "").is_empty() and entry.steps.has("studio_draft_link"):
