@@ -15,6 +15,8 @@ import subprocess
 import sys
 import time
 
+from m523_transport_diagnostics import service_snapshot
+
 ROOT = Path(__file__).resolve().parents[1]
 STAGES = ('intent_persisted', 'typed_archive', 'catalog_index', 'target_habitat',
           'life_profile', 'old_habitat_detached', 'outbox_enqueued',
@@ -39,11 +41,16 @@ def run(phase: str, checkpoint: str, store: Path, godot: str) -> dict:
     command = [godot, '--headless', '--path', str(ROOT / 'app'),
                '--script', 'res://tests/m523_recovery_matrix.gd']
     connection.unlink(missing_ok=True)  # ephemeral service credentials only
+    service_log = store / 'service-start.log'
+    service_log.touch(mode=0o600)
+    service_log.chmod(0o600)
+    service_output = service_log.open('wb')
     service = subprocess.Popen([sys.executable, '-m', 'bean_ai', 'serve',
                                 '--data-dir', str(service_data), '--model-dir', str(models),
                                 '--connection-file', str(connection)],
-                               cwd=ROOT, env=env, stdout=subprocess.DEVNULL,
+                               cwd=ROOT, env=env, stdout=service_output,
                                stderr=subprocess.STDOUT)
+    service_output.close()
     owner = None
     try:
         deadline = time.monotonic() + 90
@@ -78,6 +85,7 @@ def run(phase: str, checkpoint: str, store: Path, godot: str) -> dict:
         states = []
         trace = []
         for attempt in range(2):
+            before_service = service_snapshot(service.pid, connection, service_log)
             result = subprocess.run(command, cwd=ROOT, env=dict(env, M523_MATRIX_PHASE='inspect', M523_ACK_TRACE='1'),
                                     capture_output=True, text=True, timeout=110)
             if result.returncode or 'M523 MATRIX ROW: ' not in result.stdout:
@@ -92,7 +100,10 @@ def run(phase: str, checkpoint: str, store: Path, godot: str) -> dict:
                                   (recorded['event_id'],)).fetchall()
                 integrity = db.execute('PRAGMA integrity_check').fetchone()[0]
             trace.append({'attempt': attempt + 1, 'stages': lines[:80], 'receiver_events': rows,
-                          'receiver_count': len(rows), 'sqlite_integrity': integrity, 'state': state})
+                          'receiver_count': len(rows), 'sqlite_integrity': integrity, 'state': state,
+                          'service_before': before_service,
+                          'service_after': service_snapshot(service.pid, connection, service_log),
+                          'service_process_returncode': service.poll()})
             # The private guest trace is separate from any credentials or raw payloads.
             report = store / 'ack-trace.json'
             report.write_text(json.dumps({'checkpoint': checkpoint, 'marker': recorded,
