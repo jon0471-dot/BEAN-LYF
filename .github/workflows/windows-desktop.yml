@@ -24,17 +24,11 @@ permissions:
   contents: read
 
 jobs:
-  hosted-runner-diagnostic:
-    name: Minimal Ubuntu runner dispatch probe
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    steps:
-      - name: Confirm GitHub-hosted runner allocation
-        run: echo "HOSTED_RUNNER_DISPATCH_OK"
-
   windows-x64:
-    name: Rust, Python worker and NSIS package
-    runs-on: windows-2022
+    name: Rust, Python worker and NSIS package (self-hosted Windows)
+    # Self-hosted runners do not consume the GitHub-hosted included compute allowance.
+    # Register a Windows x64 runner in Repository Settings > Actions > Runners.
+    runs-on: [self-hosted, Windows, X64]
     timeout-minutes: 75
     steps:
       - name: Check out source
@@ -44,8 +38,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: app/package-lock.json
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -55,22 +47,47 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Prepare MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Verify Windows build prerequisites
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          foreach ($tool in @("node", "npm", "python", "cargo", "rustc", "cl")) {
+            if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
+              throw "Required Windows build tool '$tool' is missing. Install Node.js 22, Python 3.12, Rust stable, and Visual Studio Build Tools with the C++ workload."
+            }
+          }
+
       - name: Install Python worker packager
         run: python -m pip install --upgrade pip "pyinstaller==6.16.0"
 
-      - name: Install NSIS
+      - name: Install NSIS if needed
         shell: pwsh
         run: |
-          $nsisDir = Join-Path ([Environment]::GetFolderPath("ProgramFilesX86")) "NSIS"
-          if (-not (Get-Command makensis -ErrorAction SilentlyContinue) -and
-              -not (Test-Path (Join-Path $nsisDir "makensis.exe"))) {
-            choco install nsis --yes --no-progress
+          $ErrorActionPreference = "Stop"
+          $nsis = Get-Command makensis -ErrorAction SilentlyContinue
+          if (-not $nsis) {
+            if (Get-Command choco -ErrorAction SilentlyContinue) {
+              choco install nsis --yes --no-progress
+            } elseif (Get-Command winget -ErrorAction SilentlyContinue) {
+              winget install --id NSIS.NSIS --exact --silent --accept-package-agreements --accept-source-agreements
+            } else {
+              throw "Install NSIS, then make makensis.exe available on PATH."
+            }
           }
-          if (Test-Path (Join-Path $nsisDir "makensis.exe")) {
-            $nsisDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $candidates = @(
+            (Join-Path ${env:ProgramFiles(x86)} "NSIS"),
+            (Join-Path $env:ProgramFiles "NSIS")
+          )
+          foreach ($candidate in $candidates) {
+            if (Test-Path (Join-Path $candidate "makensis.exe")) {
+              $candidate | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            }
           }
           if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
-            throw "NSIS (makensis.exe) is required for the configured Windows installer."
+            throw "NSIS is required; makensis.exe was not found after installation."
           }
 
       - name: Compile Python sources
