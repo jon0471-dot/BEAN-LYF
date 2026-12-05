@@ -20,6 +20,10 @@ on:
       - "pyproject.toml"
       - ".github/workflows/windows-desktop.yml"
 
+concurrency:
+  group: windows-acceptance-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
