@@ -195,6 +195,8 @@ static func save_creature(
 	)
 	if not problem.is_empty():
 		return {"error": problem}
+	if _deletion_pending(str(blueprint.id)):
+		return {"error": "Creature deletion appeared during save; preserve conflicting archive for repair."}
 	var found := false
 	for entry in catalog.creatures:
 		if str(entry.id) == str(blueprint.id):
@@ -233,6 +235,8 @@ static func ensure_index(creature_id: String) -> String:
 		if str(row.id) == creature_id:
 			return "" if str(row.name) == name else "Catalog name conflicts with the canonical archive."
 	catalog.creatures.append({"id": creature_id, "name": name})
+	if _deletion_pending(creature_id):
+		return "Creature deletion appeared during catalog repair; preserve for review."
 	var path := CATALOG + ".tmp"
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null:

@@ -225,6 +225,8 @@ func save_draft(draft_id: String, blueprint: Dictionary, prompt: String, expecte
 	var checked := _read_snapshot(temporary)
 	if not checked.get("error", "").is_empty() or int(checked.get("snapshot", {}).get("revision", -1)) != next_revision or str(checked.get("snapshot", {}).get("draft_id", "")) != draft_id:
 		return {"error": "Draft temporary failed complete blueprint/history validation; preserve for repair."}
+	if _deletion_pending(draft_id):
+		return {"error": "Draft deletion appeared during save; preserve temporary for repair."}
 	# Godot 4.7.2 flush is only fflush. The dedicated draft operation checks
 	# exact bytes/identity, syncs file data, promotes atomically and syncs POSIX
 	# parent/ancestor metadata, then reopens the installed revision. Windows

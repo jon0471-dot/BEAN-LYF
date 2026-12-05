@@ -186,6 +186,10 @@ func _run() -> void:
 	var migrated: Dictionary = legacy_store.load_latest(legacy_id)
 	check(migrated.get("error", "") == "" and int(migrated.profile.schema) == 3, "legacy life profile schema v1 migrates in memory to v3")
 	check(migrated.profile.simulation.creature_id == legacy_id and migrated.profile.memory.entries[0].text == "old event", "migration preserves identity and prior memory")
+	var reread: Dictionary = legacy_store.load_latest(legacy_id)
+	check(reread.get("error", "").is_empty() and str(reread.profile.memory.entries[0].id) == str(migrated.profile.memory.entries[0].id), "legacy memory identity is deterministic across independent loads")
+	var repeated: Dictionary = LifeCore.migrate_profile(migrated.profile)
+	check(str(repeated.memory.entries[0].id) == str(migrated.profile.memory.entries[0].id), "repeated migration preserves the assigned memory ID")
 	var migrated_save: Dictionary = legacy_store.save(migrated.profile, int(migrated.revision))
 	check(migrated_save.get("error", "") == "" and int(migrated_save.revision) == 2, "migrated v1 profile writes a new v3 snapshot without overwriting history")
 
