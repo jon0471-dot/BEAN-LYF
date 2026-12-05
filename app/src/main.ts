@@ -351,16 +351,6 @@ async function renderCompanionWindow(): Promise<void> {
       if (isDesktop) await invoke("open_main_window");
     });
   });
-  const bubble = appRoot.querySelector<HTMLElement>("#companion-bubble");
-  const creature = appRoot.querySelector<HTMLElement>("#floating-creature");
-  const hello = () => {
-    if (bubble) bubble.textContent = "Interaction received. Open BEAN LYF to talk with RIISHE.";
-    creature?.classList.remove("bounce");
-    void creature?.offsetWidth;
-    creature?.classList.add("bounce");
-  };
-  appRoot.querySelector("[data-pet]")?.addEventListener("click", hello);
-  creature?.addEventListener("click", hello);
   if (active) {
     document.title = `${active.name} · BEAN LYF`;
   }

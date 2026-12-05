@@ -192,9 +192,9 @@ fn active_companion(state: State<'_, AppState>) -> Result<Option<Companion>, Str
                     is_active: row.get::<_, i64>(6)? == 1,
                     created_at: row.get(7)?,
                     updated_at: row.get(8)?,
-                resting: row.get::<_, i64>(9)? == 1,
-                interaction_count: row.get::<_, i64>(10)? as u64,
-                last_interacted_at: row.get(11)?,
+                    resting: row.get::<_, i64>(9)? == 1,
+                    interaction_count: row.get::<_, i64>(10)? as u64,
+                    last_interacted_at: row.get(11)?,
                 })
             },
         )
@@ -563,6 +563,7 @@ mod tests {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, 'now', 'now')",
             params!["state-test", "Miso", "A tiny fox", "Curious", "Keep company", "#c99b52"],
         ).unwrap();
+        set_resting_state(&mut connection, "state-test", true).unwrap();
         set_resting_state(&mut connection, "state-test", true).unwrap();
         drop(connection);
 
