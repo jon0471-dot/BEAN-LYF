@@ -1,3 +1,9 @@
-# Autonomy and safety — requirements only
+# Autonomy and safety
 
-Treat every AI proposal as untrusted. Only the deterministic policy engine can authorize finite, schema-validated, scoped, quota-limited actions; default-deny host file access, shell, network, code execution, permission changes and other entities' private memories. Policy must not be bypassable by model output or prompts. Per-creature pause, global emergency stop and safe shutdown must not depend on a model. Include rejection reasons in auditable records and test hostile commands and cross-entity isolation. None of these protections is implemented or verified yet.
+AI output is untrusted data, never authority.
+
+Every proposed action must use a finite typed schema and deterministic policy validation. The policy layer must default-deny shell execution, arbitrary code, arbitrary filesystem access, network access, software installation, permission changes and cross-companion private memory access. Only explicitly permitted, bounded and auditable actions may execute.
+
+RIISHE coordinates work. GIFTZ may propose behavior or code, but its output must be validated before it can influence the application. The runtime must use a constrained action interpreter, not unrestricted evaluation or generated host scripts.
+
+Pause, safe shutdown and user control must function independently of AI inference. Every completed or rejected action must retain an auditable result. Production policy enforcement and security review remain unfinished acceptance work.

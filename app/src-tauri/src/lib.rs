@@ -1,0 +1,429 @@
+use std::{
+    fs,
+    io::Write,
+    path::PathBuf,
+    sync::Mutex,
+};
+
+use chrono::{SecondsFormat, Utc};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use tauri::{
+    webview::WebviewWindowBuilder,
+    AppHandle, Manager, State, WebviewUrl,
+};
+use uuid::Uuid;
+
+struct AppState {
+    connection: Mutex<Connection>,
+    data_dir: PathBuf,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Companion {
+    id: String,
+    name: String,
+    appearance: String,
+    personality: String,
+    purpose: String,
+    accent: String,
+    is_active: bool,
+    created_at: String,
+    updated_at: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CompanionDraft {
+    name: String,
+    appearance: String,
+    personality: String,
+    purpose: String,
+    accent: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LocalStatus {
+    app_version: &'static str,
+    data_directory: String,
+    database_file: String,
+    companion_count: usize,
+}
+
+fn timestamp() -> String {
+    Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+fn bounded_text(value: String, field: &str, max_chars: usize) -> Result<String, String> {
+    let value = value.trim().to_string();
+    if value.is_empty() {
+        return Err(format!("{field} cannot be empty"));
+    }
+    if value.chars().count() > max_chars {
+        return Err(format!("{field} is too long (maximum {max_chars} characters)"));
+    }
+    Ok(value)
+}
+
+fn validate_accent(value: String) -> Result<String, String> {
+    let value = value.trim();
+    let bytes = value.as_bytes();
+    if bytes.len() != 7 || bytes[0] != b'#' || !bytes[1..].iter().all(u8::is_ascii_hexdigit) {
+        return Err("accent must be a six-digit hex colour".to_string());
+    }
+    Ok(value.to_ascii_lowercase())
+}
+
+fn open_database(data_dir: &PathBuf) -> Result<Connection, Box<dyn std::error::Error>> {
+    fs::create_dir_all(data_dir)?;
+    let database_path = data_dir.join("bean-lyf.sqlite3");
+    let connection = Connection::open(database_path)?;
+    let schema_version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if schema_version > 1 {
+        return Err(format!("Database schema {schema_version} is newer than this app supports").into());
+    }
+    connection.execute_batch(
+        "
+        PRAGMA foreign_keys = ON;
+        PRAGMA journal_mode = WAL;
+        CREATE TABLE IF NOT EXISTS companions (
+            id TEXT PRIMARY KEY NOT NULL,
+            name TEXT NOT NULL,
+            appearance TEXT NOT NULL,
+            personality TEXT NOT NULL,
+            purpose TEXT NOT NULL,
+            accent TEXT NOT NULL,
+            is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1)),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS one_active_companion
+          ON companions(is_active) WHERE is_active = 1;
+        CREATE TABLE IF NOT EXISTS activity (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            companion_id TEXT,
+            kind TEXT NOT NULL,
+            summary TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (companion_id) REFERENCES companions(id) ON DELETE SET NULL
+        );
+        CREATE TABLE IF NOT EXISTS settings (
+            key TEXT PRIMARY KEY NOT NULL,
+            value TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        "
+    )?;
+    if schema_version == 0 {
+        connection.execute_batch("PRAGMA user_version = 1;")?;
+    }
+    Ok(connection)
+}
+
+fn read_companions(connection: &Connection) -> Result<Vec<Companion>, String> {
+    let mut statement = connection
+        .prepare(
+            "SELECT id, name, appearance, personality, purpose, accent, is_active, created_at, updated_at
+             FROM companions ORDER BY is_active DESC, updated_at DESC"
+        )
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok(Companion {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                appearance: row.get(2)?,
+                personality: row.get(3)?,
+                purpose: row.get(4)?,
+                accent: row.get(5)?,
+                is_active: row.get::<_, i64>(6)? == 1,
+                created_at: row.get(7)?,
+                updated_at: row.get(8)?,
+            })
+        })
+        .map_err(|error| error.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn list_companions(state: State<'_, AppState>) -> Result<Vec<Companion>, String> {
+    let connection = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    read_companions(&connection)
+}
+
+#[tauri::command]
+fn active_companion(state: State<'_, AppState>) -> Result<Option<Companion>, String> {
+    let connection = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    connection
+        .query_row(
+            "SELECT id, name, appearance, personality, purpose, accent, is_active, created_at, updated_at
+             FROM companions WHERE is_active = 1 LIMIT 1",
+            [],
+            |row| {
+                Ok(Companion {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    appearance: row.get(2)?,
+                    personality: row.get(3)?,
+                    purpose: row.get(4)?,
+                    accent: row.get(5)?,
+                    is_active: row.get::<_, i64>(6)? == 1,
+                    created_at: row.get(7)?,
+                    updated_at: row.get(8)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn save_companion(draft: CompanionDraft, state: State<'_, AppState>) -> Result<Companion, String> {
+    let name = bounded_text(draft.name, "name", 48)?;
+    let appearance = bounded_text(draft.appearance, "appearance", 1200)?;
+    let personality = bounded_text(draft.personality, "personality", 500)?;
+    let purpose = bounded_text(draft.purpose, "purpose", 500)?;
+    let accent = validate_accent(draft.accent)?;
+    let id = Uuid::new_v4().to_string();
+    let now = timestamp();
+
+    let mut connection = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    let transaction = connection.transaction().map_err(|error| error.to_string())?;
+    let existing: i64 = transaction
+        .query_row("SELECT COUNT(*) FROM companions", [], |row| row.get(0))
+        .map_err(|error| error.to_string())?;
+    let is_active = existing == 0;
+    transaction
+        .execute(
+            "INSERT INTO companions
+             (id, name, appearance, personality, purpose, accent, is_active, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
+            params![id, name, appearance, personality, purpose, accent, (if is_active { 1_i64 } else { 0_i64 }), now],
+        )
+        .map_err(|error| error.to_string())?;
+    transaction
+        .execute(
+            "INSERT INTO activity (companion_id, kind, summary, created_at)
+             VALUES (?1, 'companion.created', ?2, ?3)",
+            params![id, format!("{name} was added to your companion library"), now],
+        )
+        .map_err(|error| error.to_string())?;
+    transaction.commit().map_err(|error| error.to_string())?;
+
+    Ok(Companion {
+        id,
+        name,
+        appearance,
+        personality,
+        purpose,
+        accent,
+        is_active,
+        created_at: now.clone(),
+        updated_at: now,
+    })
+}
+
+#[tauri::command]
+fn set_active_companion(id: String, state: State<'_, AppState>) -> Result<(), String> {
+    let mut connection = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    let transaction = connection.transaction().map_err(|error| error.to_string())?;
+    let exists: bool = transaction
+        .query_row("SELECT EXISTS(SELECT 1 FROM companions WHERE id = ?1)", params![id], |row| row.get(0))
+        .map_err(|error| error.to_string())?;
+    if !exists {
+        return Err("companion not found".to_string());
+    }
+    transaction
+        .execute("UPDATE companions SET is_active = 0", [])
+        .map_err(|error| error.to_string())?;
+    transaction
+        .execute(
+            "UPDATE companions SET is_active = 1, updated_at = ?1 WHERE id = ?2",
+            params![timestamp(), id],
+        )
+        .map_err(|error| error.to_string())?;
+    transaction.commit().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn local_status(state: State<'_, AppState>) -> Result<LocalStatus, String> {
+    let companions = {
+        let connection = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+        read_companions(&connection)?
+    };
+    Ok(LocalStatus {
+        app_version: env!("CARGO_PKG_VERSION"),
+        data_directory: state.data_dir.to_string_lossy().into_owned(),
+        database_file: "bean-lyf.sqlite3".to_string(),
+        companion_count: companions.len(),
+    })
+}
+
+#[tauri::command]
+fn create_companion_backup(state: State<'_, AppState>) -> Result<String, String> {
+    let companions = {
+        let connection = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+        read_companions(&connection)?
+    };
+    let backup_dir = state.data_dir.join("backups");
+    fs::create_dir_all(&backup_dir).map_err(|error| error.to_string())?;
+    let stamp = Utc::now().format("%Y%m%d-%H%M%S-%f");
+    let path = backup_dir.join(format!("companions-{stamp}.json"));
+    let package = serde_json::json!({
+        "format": "bean-lyf-companions",
+        "version": 1,
+        "createdAt": timestamp(),
+        "companions": companions
+    });
+    let bytes = serde_json::to_vec_pretty(&package).map_err(|error| error.to_string())?;
+    let temporary = path.with_extension("json.tmp");
+    {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+            .map_err(|error| error.to_string())?;
+        file.write_all(&bytes).map_err(|error| error.to_string())?;
+        file.sync_all().map_err(|error| error.to_string())?;
+    }
+    fs::rename(&temporary, &path).map_err(|error| error.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+async fn open_companion_window(app: AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("companion") {
+        window.show().map_err(|error| error.to_string())?;
+        window.set_always_on_top(true).map_err(|error| error.to_string())?;
+        window.set_focus().map_err(|error| error.to_string())?;
+        window.eval("window.location.reload()").map_err(|error| error.to_string())?;
+        return Ok(());
+    }
+    WebviewWindowBuilder::new(
+        &app,
+        "companion",
+        WebviewUrl::App("companion.html".into()),
+    )
+    .title("BEAN LYF Companion")
+    .inner_size(340.0, 390.0)
+    .min_inner_size(280.0, 320.0)
+    .resizable(true)
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .shadow(false)
+    .build()
+    .map(|_| ())
+    .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn open_main_window(app: AppHandle) -> Result<(), String> {
+    let window = app.get_webview_window("main").ok_or_else(|| "main window not found".to_string())?;
+    window.show().map_err(|error| error.to_string())?;
+    window.set_focus().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn close_companion_window(app: AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("companion") {
+        window.close().map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let data_dir = app.path().app_data_dir()?;
+            let connection = open_database(&data_dir)?;
+            app.manage(AppState {
+                connection: Mutex::new(connection),
+                data_dir,
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            list_companions,
+            active_companion,
+            save_companion,
+            set_active_companion,
+            local_status,
+            create_companion_backup,
+            open_companion_window,
+            open_main_window,
+            close_companion_window
+        ])
+        .run(tauri::generate_context!())
+        .expect("BEAN LYF desktop runtime failed");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{bounded_text, validate_accent};
+
+    #[test]
+    fn rejects_blank_companion_fields() {
+        assert!(bounded_text("  ".to_string(), "name", 48).is_err());
+    }
+
+    #[test]
+    fn rejects_oversized_companion_fields() {
+        assert!(bounded_text("x".repeat(49), "name", 48).is_err());
+    }
+
+    #[test]
+    fn accepts_hex_accent() {
+        assert_eq!(validate_accent("#C99B52".to_string()).unwrap(), "#c99b52");
+    }
+
+    #[test]
+    fn rejects_non_hex_accent() {
+        assert!(validate_accent("gold".to_string()).is_err());
+    }
+
+    #[test]
+    fn sqlite_schema_and_companion_survive_reopen() {
+        use rusqlite::params;
+        use std::fs;
+
+        let directory = std::env::temp_dir().join(format!("bean-lyf-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&directory).unwrap();
+
+        let connection = super::open_database(&directory).unwrap();
+        connection.execute(
+            "INSERT INTO companions (id, name, appearance, personality, purpose, accent, is_active, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, 'now', 'now')",
+            params!["test-id", "Miso", "A tiny fox", "Curious", "Keep company", "#c99b52"],
+        ).unwrap();
+        drop(connection);
+
+        let reopened = super::open_database(&directory).unwrap();
+        let count: i64 = reopened.query_row("SELECT COUNT(*) FROM companions WHERE id = 'test-id'", [], |row| row.get(0)).unwrap();
+        let version: i64 = reopened.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(version, 1);
+
+        drop(reopened);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn refuses_to_downgrade_a_newer_schema() {
+        use std::fs;
+        use rusqlite::Connection;
+
+        let directory = std::env::temp_dir().join(format!("bean-lyf-future-db-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("bean-lyf.sqlite3");
+        let connection = Connection::open(&path).unwrap();
+        connection.pragma_update(None, "user_version", 77).unwrap();
+        drop(connection);
+
+        assert!(super::open_database(&directory).is_err());
+        fs::remove_dir_all(directory).unwrap();
+    }
+}

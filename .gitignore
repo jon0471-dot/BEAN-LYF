@@ -1,32 +1,29 @@
-# Godot 4.2+ specific ignores
-~*.dll
+# JavaScript desktop app
+app/node_modules/
+app/dist/
+app/.vite/
+app/src-tauri/target/
+app/src-tauri/gen/
 
-# Godot 4+ specific ignores
-.godot/
-.nomedia
-
-# Godot-specific ignores
-.import/
-export.cfg
-export_credentials.cfg
+# Local package/environment data
+.env
+.env.*
+!.env.example
+*.log
 *.tmp
-
-# Imported translations (automatically generated from CSV files)
-*.translation
-
-# Mono-specific ignores
-.mono/
-data_*/
-mono_crash.*.json
-
-# Export outputs
-*.exe
-# Uncomment if your project does not version PCK files as runtime dependencies.
-# *.pck
 
 # Python development/test artifacts
 __pycache__/
 *.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
 
-# Local engineering-skills reference clone (not vendored; see docs/M2_CREATURE_FORGE.md)
-references/
+# Rust build artifacts
+target/
+
+# Local development files
+.DS_Store
+Thumbs.db

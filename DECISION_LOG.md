@@ -1,22 +1,22 @@
 # Decision log
 
-## 2026-11-28 — M0.2 evidence and unresolved decisions
+## 2026-12-05 — standalone companion application
 
-- Preserve the master's modular-monolith, offline/local-first, model-optional architecture. Godot 4.7.2 standard/GDScript and Compatibility renderer remain **candidates**, not a validated stack freeze; see [evaluation](TECH_STACK_AND_LICENSES.md).
-- SQLite remains the intended authoritative database. No binding selected and no flat-file replacement approved.
-- The master directive is the later authorized implementation direction where its milestone sequencing differs from the earlier M0.1 proposal: e.g. autonomous behaviour M6, optional model M9, packaging M10. This is sequencing, not removal of a product requirement.
-- Actual authenticated account/repository are `jon0471-dot` / `jon0471-dot/BEAN-LYF` (private), whereas the directive names `Ebin0471/BEAN-LYF`. An unauthenticated/unauthorized lookup cannot establish whether that repository exists privately. Do not create or modify the named repository; request owner clarification of intended destination. No architecture change is implied.
-- The exit gate requires Windows launch and hardware evidence or a documented **owner-approved** exception. No such exception has been granted. An incomplete review PR would require pushing before the directive's milestone gate; do not push without an explicit owner exception to that rule.
+The owner explicitly clarified that BEAN LYF is **not a game, game engine, 3D editor, modelling application or creative-software platform**. It is a conventional local-first Windows desktop application centered on a personal 2D creature companion that can live in an optional floating desktop window.
 
-## 2026-11-28 — owner repository correction (continuation)
+The active stack is Tauri 2 + TypeScript/Vite + Rust + SQLite. The existing `bean_ai/` Python package remains the independent local AI foundation. No BEAN-hosted server, mandatory cloud inference, public local HTTP listener, telemetry or external creative applications are part of the desktop user experience.
 
-The owner explicitly identifies `jon0471-dot/BEAN-LYF` as authoritative. The current `origin` already points there and no remote change is required. This supersedes the earlier request for repository identity clarification; it does not authorize creation of another repository or publication before the M0.2 gates pass. The owner explicitly declined an exception to the no-commit/no-push rule for incomplete work. Main protection remains a separate unresolved administrative issue.
+The prior engine-specific source, tests, CI, feasibility project and documentation have been removed from the active branch. They remain recoverable from earlier Git commits; the app no longer contains an engine archive or engine build instructions. Existing user data is never removed by the source migration.
 
-## 2026-11-28 — in-progress publication authorization
+## Specialist ownership
 
-The owner explicitly authorized committing and publishing the existing incomplete M0.2 snapshot for review, superseding the earlier publication restriction for this snapshot. This is not approval of the M0.2 exit gate or an exception to its technical requirements. Keep the PR unmerged. Arena requires using the existing `arena/d8173e66-bean-lyf` branch, rather than creating or renaming it. Updated source documents mentioned by the owner were not supplied in the available workspace; obtain them and reconcile their requirements before further implementation.
+- RIISHE — conversation and orchestration.
+- GIFTZ — coding and safely validated behavior proposals.
+- LAXII — image generation and artwork.
+- JAZMII — video, animation and motion graphics.
+- NIIKI — VFX and compositing only.
+- GANGZII — sound and voice.
 
+## Acceptance
 
-## 2026-11-28 — owner-authorized M1 provisional start
-
-The [M1 Start Authorization](docs/source/BEAN_LYF_M1_Start_Authorization.md) supersedes earlier instructions requiring the M0.2 gate to pass before M1 begins. The gate itself remains **not passed**; Godot version, renderer, SQLite binding, Windows packaging, offline and hardware evidence remain provisional. M2 and later milestones, a root project license, public release and PR merge remain unauthorized. Preserve all source revisions and historical reports. This M1 foundation uses local preference snapshots only, not a replacement for the intended entity database.
+The first desktop implementation is a source foundation, not a release. It requires strict UI type-checking, production frontend build, Rust tests, a real Windows package and graphical launch, companion-window interaction, SQLite restart persistence, installer verification, offline/network testing, dependency/license review and separate real local inference evidence. No unrun test or unavailable inference may be reported as complete.

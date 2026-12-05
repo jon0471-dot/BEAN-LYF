@@ -1,7 +1,29 @@
-# Testing strategy and current gate
+# Desktop verification strategy
 
-M0.2 must validate the actual candidate engine and renderer through minimal benchmark scenes, fixed-step physics and animation transition tests, SQLite binding, Windows export and clean launch, network-disconnected use with connection monitoring, and packaged-build measurements on the specified reference machines. See [Windows protocol](docs/WINDOWS_VERIFICATION.md). A separate feasibility project has been added; see the [continuation report](docs/reports/M0.2-continuation.md) for exact test results and limitations. Renderer, SQLite, Windows, offline and hardware gates remain open; a headless run is not proof of graphical output. No screenshot has been captured.
+## Automated source checks
 
-The development-only frame summarizer is covered with deterministic synthetic input tests, including CLI and validation; those are arithmetic tests, not benchmark results. Re-run with `python3 -m unittest discover -s tests -v`. The future product needs the unit, integration, fuzz, recovery, physics, animation, security, privacy, offline, performance and packaging coverage in master directive §14, with actual commands and evidence recorded for each gate.
+- TypeScript strict type-check and Vite production build.
+- Rust formatting, unit tests and dependency audit.
+- Python AI platform tests, specialist ownership tests, model-manifest validation, local inference adapter tests and persistence recovery tests.
+- Validate backup integrity and restore only into disposable profiles.
 
-Exit gate remains blocked: a passing utility test or this research is not evidence of Windows feasibility or application quality. Record failures, skipped work, test environment, commit SHA and actual artifacts; do not extrapolate Linux results to Windows.
+## Windows desktop checks
+
+- Generate and review npm and Cargo lockfiles, then build the NSIS installer on a clean Windows x64 runner.
+- Install into a clean Windows profile and launch the application.
+- Create companion profiles using normal, boundary-length and invalid inputs.
+- Confirm SQLite persistence and active-companion uniqueness.
+- Open, move, resize, hide and reopen the transparent companion window.
+- Test pointer reactions and reduced-motion behavior.
+- Close and restart the app; verify identities and active selection remain unchanged.
+- Create a portable backup and restore it into a disposable profile.
+- Test while offline and monitor unexpected outbound traffic and local listeners.
+- Check idle CPU/memory use and animation smoothness on integrated graphics.
+
+## AI acceptance
+
+For each specialist, record model source, license, exact version, SHA-256, compatible runtime and actual inference result. File hash verification alone is not inference evidence. Imported assets, authored fallback artwork and AI-generated outputs must be visibly and internally distinguished.
+
+## Evidence rules
+
+A source tree, static parser, type-check or headless unit test does not demonstrate a desktop launch. Preserve exact command output, Windows version, screenshots and restart observations. Mark unrun checks as pending.
