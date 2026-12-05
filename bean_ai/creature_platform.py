@@ -193,12 +193,23 @@ class CreaturePlatform:
             self._db.execute("BEGIN IMMEDIATE")
             try:
                 duplicate = self._db.execute(
-                    "SELECT payload_digest,response_json FROM creature_events WHERE owner_id=? AND creature_id=? AND event_id=?",
+                    "SELECT payload_digest,response_json,sequence FROM creature_events WHERE owner_id=? AND creature_id=? AND event_id=?",
                     (self.owner_id, creature_id, event_id)).fetchone()
                 if duplicate is not None:
                     if duplicate["payload_digest"] != digest:
                         raise CreaturePlatformError("event ID was reused with different content")
-                    response = json.loads(duplicate["response_json"])
+                    try:
+                        response = json.loads(duplicate["response_json"])
+                    except (ValueError, TypeError) as exc:
+                        raise CreaturePlatformError("stored event receipt is corrupt; preserve for repair") from exc
+                    cursor = self._brain_row(creature_id)
+                    if (not isinstance(response, dict) or type(response.get("contract_version")) is not int
+                            or response["contract_version"] != EVENT_SCHEMA
+                            or response.get("event_id") != event_id or response.get("creature_id") != creature_id
+                            or type(response.get("sequence")) is not int or response["sequence"] != duplicate["sequence"]
+                            or response["sequence"] != sequence or cursor is None
+                            or cursor["last_sequence"] < sequence):
+                        raise CreaturePlatformError("stored event receipt conflicts with brain cursor; preserve for repair")
                     self._db.execute("COMMIT")
                     return {**response, "duplicate": True}
                 row = self._brain_row(creature_id)

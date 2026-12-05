@@ -149,6 +149,7 @@ def main():
                 'res://tests/living_creature_checks.gd', 'res://tests/imagination_studio_checks.gd',
                 'res://tests/approval_journal_checks.gd', 'res://tests/m523_claim_namespace_checks.gd',
                 'res://tests/m523_draft_publication_checks.gd', 'res://tests/approval_recovery_checks.gd',
+                'res://tests/phase2_catalog_checks.gd',
             )],
             base + ['--script', 'res://tests/foundation_checks.gd'],
             base + ['--script', 'res://tests/forge_checks.gd'],
