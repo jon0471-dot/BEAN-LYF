@@ -50,7 +50,10 @@ function attachLivingBehaviour(): void {
     petButton.setAttribute("aria-label", sleeping ? "Wake companion" : "Say hello to companion");
     const napButton = actions.querySelector<HTMLButtonElement>("[data-mood-toggle]");
     napButton?.setAttribute("aria-pressed", String(sleeping));
-    if (napButton) napButton.textContent = sleeping ? "Wake" : "Nap";
+    if (napButton) {
+      napButton.textContent = sleeping ? "Wake" : "Nap";
+      napButton.setAttribute("aria-label", sleeping ? "Wake companion" : "Put companion to sleep");
+    }
   };
 
   const persistResting = async (resting: boolean): Promise<void> => {
@@ -108,6 +111,7 @@ function attachLivingBehaviour(): void {
   napButton.setAttribute("aria-pressed", "false");
   petButton.insertAdjacentElement("afterend", napButton);
   setMood(mood);
+  setBubble(mood === "sleeping" ? "Taking a quiet little nap. Wake me when you need me." : "Tap me for a little hello.");
 
   petButton.addEventListener("click", () => { void react(); });
   creature.addEventListener("click", () => { void react(); });
