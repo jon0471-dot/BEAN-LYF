@@ -1540,9 +1540,9 @@ func _approve_imagination_creature(raw_blueprint: Dictionary, requested_habitat_
 			CreatureTypedCatalog.save_creature(old_typed.blueprint, old_life.profile, int(saved_typed.revision))
 			repo.save_creature(old_forge.blueprint, int(saved_forge.revision))
 		else:
-			CreatureTypedCatalog.delete_creature(str(candidate.id), true)
+			pass # Retain canonical archive for owner repair; rollback must not create a permanent deletion tombstone.
 			repo.trash_creature(str(candidate.id))
-		return {"error": "Habitat placement failed: " + str(saved_environment.error) + ". Best-effort profile/Forge rollback was attempted."}
+		return {"error": "Habitat placement failed: " + str(saved_environment.error) + ". Best-effort Forge rollback was attempted; new canonical archive was retained for owner repair."}
 	var saved_previous_environment: Dictionary = {}
 	if moving_existing:
 		saved_previous_environment = repo.environments.save(previous_environment, previous_environment_revision)
@@ -1562,9 +1562,9 @@ func _approve_imagination_creature(raw_blueprint: Dictionary, requested_habitat_
 			CreatureTypedCatalog.save_creature(old_typed.blueprint, old_life.profile, int(saved_typed.revision))
 			repo.save_creature(old_forge.blueprint, int(saved_forge.revision))
 		else:
-			CreatureTypedCatalog.delete_creature(str(candidate.id), true)
+			pass # Retain canonical archive for owner repair; rollback must not create a permanent deletion tombstone.
 			repo.trash_creature(str(candidate.id))
-		return {"error": "Life Core state failed to persist: " + str(saved_life.error) + ". Habitat rollback: " + str(target_restore_after_life_failure.get("error", "restored")) + "; previous habitat rollback: " + str(old_habitat_restore.get("error", "restored")) + ". Canonical/Forge rollback was attempted."}
+		return {"error": "Life Core state failed to persist: " + str(saved_life.error) + ". Habitat rollback: " + str(target_restore_after_life_failure.get("error", "restored")) + "; previous habitat rollback: " + str(old_habitat_restore.get("error", "restored")) + ". Existing canonical/Forge rollback was attempted; a new canonical archive is retained for owner repair."}
 	if creature_brain_client != null:
 		var queued: Dictionary = creature_brain_client.queue_snapshot(profile, int(saved_life.revision))
 		if queued.get("status") == "queued":
