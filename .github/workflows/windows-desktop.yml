@@ -24,6 +24,14 @@ permissions:
   contents: read
 
 jobs:
+  hosted-runner-diagnostic:
+    name: Minimal Ubuntu runner dispatch probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Confirm GitHub-hosted runner allocation
+        run: echo "HOSTED_RUNNER_DISPATCH_OK"
+
   windows-x64:
     name: Rust, Python worker and NSIS package
     runs-on: windows-2022
