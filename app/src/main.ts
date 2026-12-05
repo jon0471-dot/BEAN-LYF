@@ -13,6 +13,9 @@ interface Companion {
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
+  resting: boolean;
+  interactionCount: number;
+  lastInteractedAt: string | null;
 }
 
 interface CompanionDraft {
@@ -87,7 +90,13 @@ async function refreshData(): Promise<void> {
     return;
   }
   try {
-    companions = JSON.parse(localStorage.getItem("bean-lyf-companions") ?? "[]") as Companion[];
+    const saved = JSON.parse(localStorage.getItem("bean-lyf-companions") ?? "[]") as Companion[];
+    companions = Array.isArray(saved) ? saved.map((item) => ({
+      ...item,
+      resting: item.resting === true,
+      interactionCount: Number.isSafeInteger(item.interactionCount) && item.interactionCount >= 0 ? item.interactionCount : 0,
+      lastInteractedAt: typeof item.lastInteractedAt === "string" ? item.lastInteractedAt : null,
+    })) : [];
   } catch {
     companions = [];
   }
@@ -155,7 +164,7 @@ function homePageMarkup(active: Companion | undefined): string {
   return `
     <div class="welcome-row compact"><div><div class="eyebrow">YOUR LITTLE UNIVERSE</div><h1>Good to see you <em>again.</em></h1><p class="lead">A little company makes the day better.</p></div><div class="welcome-stamp">LYF<br><span>01</span></div></div>
     <div class="companion-hero-card">
-      <div class="companion-copy"><div class="eyebrow">YOUR ACTIVE COMPANION</div><div class="companion-name-row"><h2>${escapeHtml(active.name)}</h2><span class="active-pill">AT HOME</span></div><p>${escapeHtml(active.personality)}</p><div class="companion-meta"><span>✧ ${escapeHtml(active.purpose)}</span><span>◉ Saved on this device</span></div><div class="hero-actions"><button class="primary-button" data-action="open-companion">Bring ${escapeHtml(active.name)} to desktop <span>↗</span></button><button class="quiet-button" data-page="companions">View identity</button></div></div>
+      <div class="companion-copy"><div class="eyebrow">YOUR ACTIVE COMPANION</div><div class="companion-name-row"><h2>${escapeHtml(active.name)}</h2><span class="active-pill">${active.resting ? "RESTING" : "AT HOME"}</span></div><p>${escapeHtml(active.personality)}</p><div class="companion-meta"><span>✧ ${escapeHtml(active.purpose)}</span><span>♡ ${active.interactionCount} little hello${active.interactionCount === 1 ? "" : "s"}</span><span>◉ Saved on this device</span></div><div class="hero-actions"><button class="primary-button" data-action="open-companion">Bring ${escapeHtml(active.name)} to desktop <span>↗</span></button><button class="quiet-button" data-page="companions">View identity</button></div></div>
       <div class="hero-art" style="--creature-accent:${safeAccent(active.accent)}">${avatarMarkup(active.accent, "hero")}<div class="hero-art-caption"><span class="online-dot"></span> YOUR COMPANION</div></div>
     </div>
     <div class="dashboard-grid"><article class="dashboard-card"><div class="card-kicker">IDENTITY</div><h3>One of a kind.</h3><p>${escapeHtml(active.appearance)}</p><button class="text-button" data-page="companions">Open companion profile →</button></article><article class="dashboard-card"><div class="card-kicker">AI TEAM</div><h3>Creation is a team effort.</h3><p>RIISHE coordinates your ideas with the BEAN specialist systems.</p><button class="text-button" data-page="ai-team">Explore the team →</button></article><article class="dashboard-card"><div class="card-kicker">YOUR LIBRARY</div><h3>${companions.length} companion ${companions.length === 1 ? "identity" : "identities"}</h3><p>Your saved companions and their portable identity packages.</p><button class="text-button" data-page="library">Open library →</button></article></div>`;
@@ -283,7 +292,7 @@ function bindCreateForm(): void {
         await invoke<Companion>("save_companion", { draft });
       } else {
         const now = new Date().toISOString();
-        const next: Companion = { ...draft, id: crypto.randomUUID(), isActive: companions.length === 0, createdAt: now, updatedAt: now };
+        const next: Companion = { ...draft, id: crypto.randomUUID(), isActive: companions.length === 0, createdAt: now, updatedAt: now, resting: false, interactionCount: 0, lastInteractedAt: null };
         companions = [next, ...companions.map((item) => ({ ...item, isActive: false }))];
         localStorage.setItem("bean-lyf-companions", JSON.stringify(companions));
       }
@@ -324,7 +333,7 @@ function renderShell(): void {
 
 function companionWindowMarkup(active: Companion | undefined): string {
   if (!active) return `<div class="companion-window empty-companion"><div class="companion-window-top"><span>BEAN LYF</span><button data-close aria-label="Close">×</button></div><div class="empty-symbol">✳</div><h2>Your companion is waiting.</h2><button class="companion-pill" data-open-main>Create a companion</button></div>`;
-  return `<div class="companion-window" style="--creature-accent:${safeAccent(active.accent)}"><div class="companion-window-top" data-tauri-drag-region><span>BEAN <b>LYF</b></span><div class="window-controls"><button data-open-main title="Open BEAN LYF">↗</button><button data-close title="Close companion">×</button></div></div><div class="companion-bubble" id="companion-bubble">RIISHE replies will appear here after a completed chat turn.</div><button class="floating-creature-button" id="floating-creature" aria-label="Pet ${escapeHtml(active.name)}">${avatarMarkup(active.accent, "floating")}</button><div class="companion-window-name">${escapeHtml(active.name)}</div><div class="companion-window-caption">${escapeHtml(active.personality)}</div><div class="companion-window-actions"><button class="companion-pill" data-pet>♡ Say hello</button><button class="companion-icon-button" data-open-main title="Open BEAN LYF">✧</button></div></div>`;
+  return `<div class="companion-window" data-companion-id="${escapeHtml(active.id)}" data-resting="${active.resting ? "true" : "false"}" data-interaction-count="${active.interactionCount}" style="--creature-accent:${safeAccent(active.accent)}"><div class="companion-window-top" data-tauri-drag-region><span>BEAN <b>LYF</b></span><div class="window-controls"><button data-open-main title="Open BEAN LYF">↗</button><button data-close title="Close companion">×</button></div></div><div class="companion-bubble" id="companion-bubble">RIISHE replies will appear here after a completed chat turn.</div><button class="floating-creature-button" id="floating-creature" aria-label="Pet ${escapeHtml(active.name)}">${avatarMarkup(active.accent, "floating")}</button><div class="companion-window-name">${escapeHtml(active.name)}</div><div class="companion-window-caption">${escapeHtml(active.personality)}</div><div class="companion-window-actions"><button class="companion-pill" data-pet>♡ Say hello</button><button class="companion-icon-button" data-open-main title="Open BEAN LYF">✧</button></div></div>`;
 }
 
 async function renderCompanionWindow(): Promise<void> {
@@ -342,16 +351,6 @@ async function renderCompanionWindow(): Promise<void> {
       if (isDesktop) await invoke("open_main_window");
     });
   });
-  const bubble = appRoot.querySelector<HTMLElement>("#companion-bubble");
-  const creature = appRoot.querySelector<HTMLElement>("#floating-creature");
-  const hello = () => {
-    if (bubble) bubble.textContent = "Interaction received. Open BEAN LYF to talk with RIISHE.";
-    creature?.classList.remove("bounce");
-    void creature?.offsetWidth;
-    creature?.classList.add("bounce");
-  };
-  appRoot.querySelector("[data-pet]")?.addEventListener("click", hello);
-  creature?.addEventListener("click", hello);
   if (active) {
     document.title = `${active.name} · BEAN LYF`;
   }
