@@ -28,6 +28,14 @@ static func _normalize_integer_field(target: Dictionary, key: String) -> void:
 		target[key] = int(value)
 
 
+static func _stored_integer(value: Variant, expected: int = -1) -> bool:
+	if typeof(value) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(float(value)):
+		return false
+	if float(value) < 0.0 or float(value) >= 2147483648.0 or floorf(float(value)) != float(value):
+		return false
+	return expected < 0 or int(value) == expected
+
+
 static func load_catalog() -> Dictionary:
 	var problem := ensure_root()
 	if not problem.is_empty():
@@ -40,6 +48,7 @@ static func load_catalog() -> Dictionary:
 	var parsed: Variant = JSON.parse_string(file.get_as_text())
 	if (
 		typeof(parsed) != TYPE_DICTIONARY
+		or not _stored_integer(parsed.get("schema"), 1)
 		or not parsed.has("creatures")
 		or typeof(parsed.creatures) != TYPE_ARRAY
 	):
@@ -70,8 +79,10 @@ static func load_creature(creature_id: String) -> Dictionary:
 	if file == null:
 		return {"error": "Could not read creature."}
 	var parsed: Variant = JSON.parse_string(file.get_as_text())
-	if typeof(parsed) != TYPE_DICTIONARY or not parsed.has_all(["blueprint", "life_profile"]):
-		return {"error": "Creature record is invalid."}
+	if (typeof(parsed) != TYPE_DICTIONARY or not parsed.has_all(["blueprint", "life_profile"])
+			or not _stored_integer(parsed.get("schema"), 1)
+			or not _stored_integer(parsed.get("revision")) or int(parsed.revision) <= 0):
+		return {"error": "Creature record is invalid or has an unsupported schema/revision."}
 	var bp: Dictionary = TypedBlueprint.migrate(parsed.blueprint)
 	_normalize_integer_field(bp, "schema")
 	_normalize_integer_field(bp, "appearance_schema")
@@ -152,6 +163,10 @@ static func save_creature(
 		return {"error": "Existing creature snapshot cannot be read; refusing to replace it."}
 	elif expected_revision > 0:
 		return {"error": "Creature snapshot disappeared since it was loaded."}
+	# A corrupt catalog is not an empty index. Fail before publishing the archive.
+	var catalog := load_catalog()
+	if not catalog.error.is_empty():
+		return {"error": catalog.error}
 	var revision := int(current.get("revision", 0)) + 1
 	problem = _write_atomic(
 		_path(str(blueprint.id)),
@@ -159,9 +174,6 @@ static func save_creature(
 	)
 	if not problem.is_empty():
 		return {"error": problem}
-	var catalog := load_catalog()
-	if not catalog.error.is_empty():
-		return {"error": catalog.error}
 	var found := false
 	for entry in catalog.creatures:
 		if str(entry.id) == str(blueprint.id):
@@ -236,26 +248,33 @@ static func create_life_profile(blueprint: Dictionary) -> Dictionary:
 static func delete_creature(creature_id: String, owner_confirmed: bool) -> String:
 	if not owner_confirmed:
 		return "Owner confirmation is required before deleting a creature."
+	# A malformed catalog must never be interpreted as an empty replacement.
+	var catalog := load_catalog()
+	if not catalog.error.is_empty():
+		return catalog.error
 	var loaded := load_creature(creature_id)
 	if not loaded.error.is_empty():
 		return loaded.error
 	var dir := DirAccess.open(ROOT)
 	if dir == null:
 		return "Could not access creature storage."
-	var error := dir.remove(creature_id + ".json")
-	if error != OK:
-		return "Could not delete creature snapshot (%d)." % error
-	var catalog := load_catalog()
 	for i in range(catalog.creatures.size() - 1, -1, -1):
 		if str(catalog.creatures[i].id) == creature_id:
 			catalog.creatures.remove_at(i)
 	var temp_path := CATALOG + ".tmp"
 	var file := FileAccess.open(temp_path, FileAccess.WRITE)
 	if file == null:
-		return "Creature deleted but catalog update failed."
+		return "Could not stage catalog deletion; creature retained."
 	file.store_string(JSON.stringify({"schema": 1, "creatures": catalog.creatures}, "\t"))
 	file.flush()
+	var write_error := file.get_error()
 	file.close()
+	if write_error != OK:
+		return "Could not flush catalog deletion; creature retained."
 	if dir.rename(temp_path.get_file(), CATALOG.get_file()) != OK:
-		return "Creature deleted but catalog update failed."
+		return "Could not publish catalog deletion; creature retained."
+	# If removal fails or the process stops here, the unlisted archive remains
+	# available for inspection and a same-ID retry. No other index is removed.
+	if dir.remove(creature_id + ".json") != OK:
+		return "Catalog updated but creature archive remains; retry deletion."
 	return ""
