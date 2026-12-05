@@ -37,7 +37,7 @@ def main() -> int:
                 },
             },
         ]
-        payload = "".join(json.dumps(frame) + "\\n" for frame in frames)
+        payload = "".join(json.dumps(frame) + "\n" for frame in frames)
         process = subprocess.run(
             [
                 str(worker),
