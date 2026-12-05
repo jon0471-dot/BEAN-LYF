@@ -24,6 +24,21 @@ func _draft_dir(draft_id: String) -> String:
 	return directory.path_join(draft_id)
 
 
+func _deletion_pending(draft_id: String) -> bool:
+	if FileAccess.file_exists(directory.path_join("delete_" + draft_id + ".json")):
+		return true
+	var dir := DirAccess.open(directory)
+	if dir == null:
+		return false
+	for name in dir.get_files():
+		if name.begins_with(".delete_" + draft_id + ".json.pending-"):
+			return true
+	for name in dir.get_directories():
+		if name == "delete_" + draft_id + ".json" or name.begins_with(".delete_" + draft_id + ".json.pending-"):
+			return true
+	return DirAccess.dir_exists_absolute(ProjectSettings.globalize_path(directory.path_join(".delete_" + draft_id + ".quarantine")))
+
+
 func _normalize_blueprint_numbers(value: Dictionary) -> void:
 	for key in ["schema", "appearance_schema", "appearance_version"]:
 		_normalize_int(value, key)
@@ -112,6 +127,8 @@ func list_drafts() -> Array[Dictionary]:
 func load_latest(draft_id: String) -> Dictionary:
 	if not _valid_draft_id(draft_id):
 		return {"error": "Draft ID is invalid."}
+	if _deletion_pending(draft_id):
+		return {"error": "Draft deletion pending; preserve tombstone and revision evidence."}
 	var path := _draft_dir(draft_id)
 	var dir := DirAccess.open(path)
 	if dir == null:
@@ -144,6 +161,8 @@ func save_draft(draft_id: String, blueprint: Dictionary, prompt: String, expecte
 		return {"error": "Linked approved creature ID is invalid."}
 	if not _ensure():
 		return {"error": "Draft storage is unavailable."}
+	if _deletion_pending(draft_id):
+		return {"error": "Draft deletion pending; refusing to save."}
 	var current := load_latest(draft_id)
 	var next_revision := 1
 	var history: Array = []
@@ -266,15 +285,11 @@ func delete_draft(draft_id: String, owner_confirmed: bool) -> String:
 		return "Owner confirmation is required before deleting a draft."
 	if not _valid_draft_id(draft_id):
 		return "Draft ID is invalid."
-	var path := ProjectSettings.globalize_path(_draft_dir(draft_id))
-	if not DirAccess.dir_exists_absolute(path):
-		return "Draft not found."
-	var dir := DirAccess.open(path)
-	if dir == null:
-		return "Draft folder cannot be opened."
-	for file in dir.get_files():
-		if dir.remove(file) != OK:
-			return "Draft deletion stopped; remaining files are retained."
-	if DirAccess.remove_absolute(path) != OK:
-		return "Draft files removed but folder cleanup failed."
-	return ""
+	if not _ensure():
+		return "Draft storage is unavailable."
+	var helper := ProjectSettings.globalize_path("res://../tools/phase2_delete.py")
+	var output: Array = []
+	var executable := "python.exe" if OS.has_feature("windows") else "python3"
+	var code := OS.execute(executable, [helper, "draft", ProjectSettings.globalize_path(directory), draft_id,
+		ProjectSettings.globalize_path("user://approval_operations")], output, true)
+	return "" if code == 0 else "Draft deletion needs repair; preserve tombstone and quarantine. " + str(output)

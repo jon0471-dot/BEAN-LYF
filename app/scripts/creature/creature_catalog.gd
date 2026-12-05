@@ -22,6 +22,23 @@ static func _path(creature_id: String) -> String:
 	return ROOT.path_join(creature_id + ".json")
 
 
+## An indelible owner-local tombstone also blocks index repair and approval
+## replay. Interrupted publication evidence blocks writes until inspected.
+static func _deletion_pending(creature_id: String) -> bool:
+	if FileAccess.file_exists(ROOT.path_join("delete_" + creature_id + ".json")):
+		return true
+	var dir := DirAccess.open(ROOT)
+	if dir == null:
+		return false
+	for name in dir.get_files():
+		if name.begins_with(".delete_" + creature_id + ".json.pending-"):
+			return true
+	for name in dir.get_directories():
+		if name == "delete_" + creature_id + ".json" or name.begins_with(".delete_" + creature_id + ".json.pending-"):
+			return true
+	return DirAccess.dir_exists_absolute(ProjectSettings.globalize_path(ROOT.path_join(".delete_" + creature_id + ".quarantine")))
+
+
 static func _normalize_integer_field(target: Dictionary, key: String) -> void:
 	var value: Variant = target.get(key)
 	if typeof(value) == TYPE_FLOAT and is_finite(float(value)) and floorf(float(value)) == float(value):
@@ -73,6 +90,8 @@ static func load_creature(creature_id: String) -> Dictionary:
 	var problem := ensure_root()
 	if not problem.is_empty():
 		return {"error": problem}
+	if _deletion_pending(creature_id):
+		return {"error": "Creature deletion is pending; preserve tombstone and archive evidence."}
 	if not FileAccess.file_exists(_path(creature_id)):
 		return {"error": "Creature not found."}
 	var file := FileAccess.open(_path(creature_id), FileAccess.READ)
@@ -143,6 +162,8 @@ static func save_creature(
 	var problem := ensure_root()
 	if not problem.is_empty():
 		return {"error": problem}
+	if _deletion_pending(str(blueprint.get("id", ""))):
+		return {"error": "Creature deletion is pending; refusing to save."}
 	problem = TypedBlueprint.validate(blueprint)
 	if not problem.is_empty():
 		return {"error": problem}
@@ -199,6 +220,8 @@ static func save_creature(
 ## Repair a missing catalog index entry only after validating the already-saved
 ## per-creature archive. This does not create another typed revision.
 static func ensure_index(creature_id: String) -> String:
+	if _deletion_pending(creature_id):
+		return "Creature deletion is pending; refusing catalog rebuild."
 	var saved := load_creature(creature_id)
 	if not saved.get("error", "").is_empty():
 		return "Cannot index a missing or invalid canonical creature: " + str(saved.error)
@@ -248,33 +271,13 @@ static func create_life_profile(blueprint: Dictionary) -> Dictionary:
 static func delete_creature(creature_id: String, owner_confirmed: bool) -> String:
 	if not owner_confirmed:
 		return "Owner confirmation is required before deleting a creature."
-	# A malformed catalog must never be interpreted as an empty replacement.
-	var catalog := load_catalog()
-	if not catalog.error.is_empty():
-		return catalog.error
-	var loaded := load_creature(creature_id)
-	if not loaded.error.is_empty():
-		return loaded.error
-	var dir := DirAccess.open(ROOT)
-	if dir == null:
-		return "Could not access creature storage."
-	for i in range(catalog.creatures.size() - 1, -1, -1):
-		if str(catalog.creatures[i].id) == creature_id:
-			catalog.creatures.remove_at(i)
-	var temp_path := CATALOG + ".tmp"
-	var file := FileAccess.open(temp_path, FileAccess.WRITE)
-	if file == null:
-		return "Could not stage catalog deletion; creature retained."
-	file.store_string(JSON.stringify({"schema": 1, "creatures": catalog.creatures}, "\t"))
-	file.flush()
-	var write_error := file.get_error()
-	file.close()
-	if write_error != OK:
-		return "Could not flush catalog deletion; creature retained."
-	if dir.rename(temp_path.get_file(), CATALOG.get_file()) != OK:
-		return "Could not publish catalog deletion; creature retained."
-	# If removal fails or the process stops here, the unlisted archive remains
-	# available for inspection and a same-ID retry. No other index is removed.
-	if dir.remove(creature_id + ".json") != OK:
-		return "Catalog updated but creature archive remains; retry deletion."
-	return ""
+	if not Blueprint.valid_id(creature_id):
+		return "Creature ID is invalid."
+	if not ensure_root().is_empty():
+		return "Creature storage is unavailable."
+	var helper := ProjectSettings.globalize_path("res://../tools/phase2_delete.py")
+	var output: Array = []
+	var executable := "python.exe" if OS.has_feature("windows") else "python3"
+	var code := OS.execute(executable, [helper, "creature", ProjectSettings.globalize_path(ROOT), creature_id,
+		ProjectSettings.globalize_path("user://approval_operations")], output, true)
+	return "" if code == 0 else "Creature deletion needs repair; preserve tombstone and quarantine. " + str(output)
