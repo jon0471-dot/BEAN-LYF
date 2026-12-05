@@ -1,7 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import "./styles.css";
 
-type Page = "home" | "create" | "companions" | "ai-team" | "library" | "settings";
+type Page = "home" | "riishe" | "create" | "companions" | "ai-team" | "library" | "settings";
 
 interface Companion {
   id: string;
@@ -41,6 +41,7 @@ const companionSurface = document.body.dataset.surface === "companion" || new UR
 const navItems: Array<{ id: Page; label: string; icon: string }> = [
   { id: "home", label: "Home", icon: "⌂" },
   { id: "create", label: "Create a companion", icon: "✳" },
+  { id: "riishe", label: "RIISHE chat", icon: "✧" },
   { id: "companions", label: "My companions", icon: "◉" },
   { id: "ai-team", label: "AI team", icon: "✧" },
   { id: "library", label: "Library", icon: "▤" },
@@ -145,6 +146,7 @@ function shellMarkup(): string {
 function pageMarkup(active: Companion | undefined): string {
   switch (currentPage) {
     case "create": return createPageMarkup();
+    case "riishe": return chatPageMarkup();
     case "companions": return companionsPageMarkup();
     case "ai-team": return aiTeamPageMarkup();
     case "library": return libraryPageMarkup();
@@ -198,6 +200,135 @@ function aiTeamPageMarkup(): string {
     ["GANGZII", "Sound and voice", "Creates speech, sound effects and audio assets.", "♫"],
   ];
   return `<div class="page-intro"><div class="eyebrow">THE CREATIVE TEAM</div><h1>Meet the <em>AI team.</em></h1><p class="lead">Each specialist has a focused role in bringing your companion to life.</p></div><div class="team-grid">${team.map(([name, role, description, icon]) => `<article class="team-card"><div class="team-icon">${icon}</div><div class="team-card-top"><span class="eyebrow">BEAN SPECIALIST</span><span class="team-state">ROLE DEFINED</span></div><h2>${name}</h2><h3>${role}</h3><p>${description}</p></article>`).join("")}</div><div class="honesty-note"><span>✧</span><p>AI-generated artwork, behaviour and audio are only presented as completed when a compatible local model has actually produced and validated the result. This screen does not simulate specialist output.</p></div>`;
+}
+
+interface ChatReply { status: string; error?: string; reason?: string; available?: boolean;
+  operational?: boolean; request_id?: string; events?: Array<{kind: string; text: string; model_id?: string; memory_persisted?: boolean}>;
+  has_more?: boolean; messages?: Array<{role: string; content: string}>;
+  conversations?: Array<{conversation_id: string; message_count: number}>; }
+let conversationId: string = crypto.randomUUID();
+let activeChatId = "";
+let chatMessages: Array<{role: string; content: string}> = [];
+let chatConsent = false;
+
+async function riishe(method: string, params: Record<string, unknown>): Promise<ChatReply> {
+  if (!isDesktop) return { status: "unavailable", error: "Local AI requires the installed desktop application." };
+  return invoke<ChatReply>("riishe_request", { method, params });
+}
+
+function chatPageMarkup(): string {
+  return `<div class="page-intro"><div class="eyebrow">PRIVATE LOCAL CONVERSATION</div><h1>Talk with <em>RIISHE.</em></h1><p class="lead">Replies only appear after an installed local model actually generates them.</p></div>
+    <div class="chat-panel"><p id="chat-readiness" role="status">Checking local AI…</p>
+    <label><input type="checkbox" id="chat-consent" ${chatConsent ? "checked" : ""}> Save and read this conversation on this device</label>
+    <div><button class="secondary-button" id="chat-history">Read saved conversation</button> <button class="secondary-button" id="chat-list">Saved conversations</button> <button class="secondary-button" id="chat-new">New conversation</button></div>
+    <div id="chat-saved" aria-label="Saved local conversations"></div>
+    <div class="chat-messages" id="chat-messages" aria-live="polite"></div>
+    <form id="chat-form"><label for="chat-prompt">Your message</label><textarea id="chat-prompt" maxlength="60000" required placeholder="Tell RIISHE about your companion…"></textarea><div class="chat-actions"><button class="primary-button" type="submit" id="chat-send">Send</button><button class="secondary-button" type="button" id="chat-stop">Stop</button></div></form></div>`;
+}
+
+function renderChatMessages(): void {
+  const panel = appRoot?.querySelector<HTMLElement>("#chat-messages");
+  if (!panel) return;
+  panel.replaceChildren();
+  for (const item of chatMessages) {
+    const message = document.createElement("p");
+    message.className = `chat-message ${item.role === "user" ? "user" : "assistant"}`;
+    message.textContent = `${item.role === "user" ? "You" : "RIISHE"}: ${item.content}`;
+    panel.append(message);
+  }
+  panel.scrollTop = panel.scrollHeight;
+}
+
+function bindChat(): void {
+  const panel = appRoot?.querySelector<HTMLFormElement>("#chat-form");
+  if (!panel) return;
+  renderChatMessages();
+  const indicator = appRoot?.querySelector<HTMLElement>("#chat-readiness");
+  void riishe("status", {}).then((result) => {
+    if (indicator) indicator.textContent = result.available
+      ? result.operational ? "Local model verified by a successful generation." : "Local model configured; inference not yet proven."
+      : result.reason ?? result.error ?? "Local AI is unavailable.";
+  }).catch((error: unknown) => { if (indicator) indicator.textContent = String(error); });
+  appRoot?.querySelector<HTMLInputElement>("#chat-consent")?.addEventListener("change", (event) => {
+    chatConsent = (event.target as HTMLInputElement).checked;
+  });
+  appRoot?.querySelector<HTMLElement>("#chat-new")?.addEventListener("click", () => {
+    if (activeChatId) { toast("Stop this generation before starting another conversation."); return; }
+    conversationId = crypto.randomUUID(); chatMessages = []; renderChatMessages();
+  });
+  appRoot?.querySelector<HTMLElement>("#chat-list")?.addEventListener("click", async () => {
+    if (!chatConsent) { toast("Enable local history consent first."); return; }
+    try {
+      const result = await riishe("history.list", {history_consent: true});
+      if (result.status !== "success") { toast(result.error ?? "History unavailable"); return; }
+      const saved = appRoot?.querySelector<HTMLElement>("#chat-saved");
+      if (!saved) return;
+      saved.replaceChildren();
+      for (const entry of result.conversations ?? []) {
+        const button = document.createElement("button");
+        button.className = "secondary-button";
+        button.textContent = `Conversation · ${entry.message_count} messages`;
+        button.addEventListener("click", async () => {
+          if (activeChatId) return;
+          conversationId = entry.conversation_id;
+          const history = await riishe("history.get", {conversation_id: conversationId, history_consent: true});
+          if (history.status === "success") {
+            chatMessages = (history.messages ?? []).filter((m) => m.role === "user" || m.role === "assistant");
+            renderChatMessages();
+          } else toast(history.error ?? "History unavailable");
+        });
+        saved.append(button);
+      }
+    } catch (error) { toast(`History unavailable: ${String(error)}`); }
+  });
+  appRoot?.querySelector<HTMLElement>("#chat-history")?.addEventListener("click", async () => {
+    if (!chatConsent) { toast("Enable local history consent first."); return; }
+    try {
+      const result = await riishe("history.get", { conversation_id: conversationId, history_consent: true });
+      if (result.status !== "success") { toast(result.error ?? "History unavailable"); return; }
+      chatMessages = (result.messages ?? []).filter((m) => m.role === "user" || m.role === "assistant");
+      renderChatMessages();
+    } catch (error) { toast(`History unavailable: ${String(error)}`); }
+  });
+  appRoot?.querySelector<HTMLElement>("#chat-stop")?.addEventListener("click", async () => {
+    if (activeChatId) await riishe("chat.cancel", { request_id: activeChatId });
+  });
+  panel.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (activeChatId) return;
+    const promptInput = appRoot?.querySelector<HTMLTextAreaElement>("#chat-prompt");
+    const prompt = promptInput?.value.trim() ?? "";
+    if (!prompt || prompt.length > 60000) return;
+    const send = appRoot?.querySelector<HTMLButtonElement>("#chat-send");
+    if (send) send.disabled = true;
+    try {
+      const started = await riishe("chat.start", { conversation_id: conversationId, prompt, history_consent: chatConsent });
+      if (started.status !== "accepted" || !started.request_id) { toast(started.error ?? "Local model is unavailable"); return; }
+      activeChatId = started.request_id;
+      chatMessages.push({role: "user", content: prompt}, {role: "assistant", content: ""});
+      if (promptInput) promptInput.value = "";
+      renderChatMessages();
+      for (let count = 0; count < 1800 && activeChatId; count++) {
+        const result = await riishe("chat.poll", {request_id: activeChatId});
+        for (const evt of result.events ?? []) if (evt.kind === "token") {
+          chatMessages[chatMessages.length - 1].content += evt.text;
+          renderChatMessages();
+        }
+        if (result.status !== "running" && !result.has_more) {
+          if (result.status !== "completed") toast(result.error ?? `Generation ${result.status}`);
+          break;
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, 250));
+      }
+    } catch (error) { toast(`RIISHE unavailable: ${String(error)}`); }
+    finally {
+      if (activeChatId) {
+        try { await riishe("chat.close", {request_id: activeChatId}); } catch { /* worker may have exited */ }
+        activeChatId = "";
+      }
+      if (send) send.disabled = false;
+    }
+  });
 }
 
 function libraryPageMarkup(): string {
@@ -257,6 +388,7 @@ function bindShellEvents(): void {
     });
   });
   bindCreateForm();
+  bindChat();
 }
 
 function bindCreateForm(): void {

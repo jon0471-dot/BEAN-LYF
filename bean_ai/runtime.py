@@ -133,8 +133,12 @@ class LlamaCppCliBackend:
         if request.model_id != manifest.model_id:
             raise InferenceError("Request model ID does not match its verified manifest.")
         executable = self._resolve_executable()
+        # CLI takes one prompt; include the consent-gated conversation assembled
+        # by RiiSheConversationService rather than silently dropping its history.
+        prompt = ("\n".join(f"{message['role']}: {message['content']}" for message in request.messages)
+                  if request.messages else request.prompt)
         argv = [
-            executable, "--model", str(registered.model_path), "--prompt", request.prompt,
+            executable, "--model", str(registered.model_path), "--prompt", prompt,
             "--n-predict", str(request.max_tokens), "--temp", str(request.temperature),
             "--simple-io", "--no-display-prompt",
         ]

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import shutil
 import threading
 import uuid
@@ -14,31 +15,31 @@ from .agents import AgentRuntime
 from .api import LocalRPCServer
 from .conversation import RiiSheConversationService
 from .core import AppConfig, EventBus, LifecycleState
+from .creature_platform import CreaturePlatform, CreaturePlatformError
 from .hardware import HardwareSnapshot, detect_hardware
 from .llama_server import LlamaCppServerBackend, LlamaCppServerConfig
 from .memory import MemoryStore
-from .creature_platform import CreaturePlatform, CreaturePlatformError
 from .models import ModelError, ModelRegistry
 from .ngram_backend import NGramBackend
+from .providers import (
+    MAX_REMOTE_PROMPT_BYTES,
+    InferenceProvider,
+    LocalRuntimeProvider,
+    OVHCloudProviderError,
+    OVHCloudQwenProvider,
+    ProviderReadiness,
+    select_provider_from_environment,
+)
 from .resources import ResourceManager
 from .runtime import (
+    InferenceCancelled,
     InferenceRequest,
     InferenceRuntime,
     LlamaCppCliBackend,
-    InferenceCancelled,
     RuntimeEvent,
 )
 from .specialists import SPECIALISTS, SpecialistRouter
 from .tools import ToolRegistry
-from .providers import (
-    InferenceProvider,
-    LocalRuntimeProvider,
-    OVHCloudQwenProvider,
-    OVHCloudProviderError,
-    MAX_REMOTE_PROMPT_BYTES,
-    ProviderReadiness,
-    select_provider_from_environment,
-)
 
 
 async def _set_cancel_event(event: asyncio.Event) -> None:
@@ -208,12 +209,13 @@ class LocalAIPlatform:
                 "usage": self.riishe_provider.usage_metadata(),
             }
         route = self.router.resolve("RIISHE", self.registry, self.runtime._backends.keys())
-        backend = self.runtime._backends.get("llama.cpp-server")
+        runtime_name = "llama.cpp-server" if self.llama_server_config is not None else "llama.cpp-cli"
+        backend = self.runtime._backends.get(runtime_name)
         candidates = [
             item for item in self.registry.list_models()
             if "RIISHE" in item.manifest.capabilities
             and "text" in item.manifest.modalities
-            and item.manifest.runtime == "llama.cpp-server"
+            and item.manifest.runtime == runtime_name
         ]
         model_verified = bool(
             len(candidates) == 1
@@ -229,9 +231,9 @@ class LocalAIPlatform:
             model_install_state = "missing"
         runtime_binary_present = False
         if backend is not None:
-            requested = str(backend.config.executable)
+            requested = str(backend.config.executable) if runtime_name == "llama.cpp-server" else str(backend.executable)
             resolved = shutil.which(requested) if not Path(requested).is_absolute() else requested
-            runtime_binary_present = bool(resolved and Path(resolved).is_file())
+            runtime_binary_present = bool(resolved and Path(resolved).is_file() and os.access(resolved, os.X_OK))
         process = getattr(backend, "_process", None)
         process_running = process is not None and process.returncode is None
         loaded = bool(getattr(backend, "_loaded_key", None)) and process_running
@@ -253,9 +255,9 @@ class LocalAIPlatform:
         elif model_install_state == "ambiguous":
             reason = "More than one compatible RIISHE model is registered; remove ambiguity before generation."
         elif backend is None:
-            reason = "No local llama.cpp server runtime is configured for the installed RIISHE model."
+            reason = "No local compatible llama.cpp runtime is configured for the installed RIISHE model."
         elif not runtime_binary_present:
-            reason = "The configured pinned llama-server executable is missing."
+            reason = "The configured llama.cpp executable is missing."
         else:
             reason = route.reason
         return {
