@@ -2,6 +2,19 @@
 
 BEAN LYF is a Windows-first, local-first digital-life platform in development. Its intended center is a creature and its persistent life—not a generic chatbot. The project remains incomplete and unreleased; local care and deterministic simulation do not require model inference, cloud AI, or an account.
 
+## Playable meadow (new first-launch experience; graphical verification pending)
+
+The project now opens into a **2D meadow** with creature naming, appearance/trait choices, live Life Core simulation, tap-to-guide movement, feed/play/rest/water/greeting interactions, and local checkpoint saves. The older Forge, Studio, 3D viewer and other existing tools remain accessible through **Open Studio**. This is an implementation candidate, **not** a Windows build or a verified gameplay acceptance result: this sandbox cannot download the checksum-verified Godot 4.7.2 release asset, and Windows/graphics validation must still be performed by the owner.
+
+On Windows, unpack the official Godot 4.7.2 standard editor, open `app/project.godot`, then press F6 to run the currently selected scene or F5 to run the project (default `res://scenes/playable.tscn`). With the Godot executable on PATH, from the repository root:
+
+```powershell
+Godot_v4.7.2-stable_win64.exe --path app
+python app/run_checks.py C:\path\to\Godot_v4.7.2-stable_win64.exe
+```
+
+Choose a name, colour, personality and shape, then select **Welcome to the meadow**. Click the habitat to guide your creature; use the care actions on the right. **Save progress**, close and reopen, and choose the creature in **My creatures**. Data remains in the existing Godot `user://` stores; the optional Python cognitive service is not required for this deterministic first-play loop. Test with disposable user-data on development systems; do not move or delete an owner's `user://` directory. A graphical launch/restart test and screenshots have **not** been run in this environment.
+
 ## Current status: M5.2.3 Imagination Studio in progress; headless Godot verification passed; visual acceptance pending
 
 The Godot app includes the earlier M5.2 creature-care slice and M5.2.2 persistent living-creature work. M5.2.3 integrates typed imagination drafts, structured editing, bounded anatomy, synchronized Forge/3D previews, draft history and explicit approval. The built-in parser is deterministic and offline; it is not model inference, and no configured natural-language provider is claimed. Official Godot 4.7.2 headless verification and the Windows/Pester/Python workflow passed on the current branch (run `46576508213`). Headless verification exercises the 3D meshes, but its framebuffer is unavailable: six screenshot captures were skipped, so graphical UI review and visual sign-off remain pending. A separate graphical run and full restart acceptance are also outstanding. This is not a release or Windows-readiness claim. See the [M5.2.3 Studio report](docs/M5_2_3_IMAGINATION_STUDIO.md), [M5.2.2 living-creature report](docs/M5_2_2_LIVING_CREATURES.md), [M5.2 implementation report](docs/M5_2_CREATURE_CENTRIC_PLATFORM.md), [RIISHE boundary report](docs/RIISHE_WORKING_REPORT.md), [SQLite evaluation](docs/SQLITE_EVALUATION.md), and [renderer architecture](docs/RENDERER_ARCHITECTURE.md).
