@@ -676,7 +676,8 @@ class LocalAIPlatform:
                           cancel: asyncio.Event | None = None,
                           queue_timeout: float | None = None,
                           remote_consent: bool = False,
-                          context_messages: tuple[dict[str, str], ...] | None = None) -> AsyncIterator[RuntimeEvent]:
+                          context_messages: tuple[dict[str, str], ...] | None = None,
+                          active_context_messages: tuple[dict[str, str], ...] | None = None) -> AsyncIterator[RuntimeEvent]:
         """Stream one RIISHE turn through the explicitly selected provider only."""
         self._require_running()
         assert self.registry is not None and self.runtime is not None
@@ -686,6 +687,13 @@ class LocalAIPlatform:
         if self.provider_id == "local":
             if remote_consent or context_messages is not None:
                 raise RuntimeError("Remote processing is disabled while BEAN_RIISHE_PROVIDER=local.")
+            if active_context_messages is not None:
+                if (not isinstance(active_context_messages, tuple) or len(active_context_messages) > 32
+                        or any(not isinstance(item, dict) or set(item) != {"role", "content"}
+                               or item.get("role") not in {"user", "assistant"}
+                               or not isinstance(item.get("content"), str) for item in active_context_messages)
+                        or sum(len(item["content"].encode("utf-8")) for item in active_context_messages) > 64 * 1024):
+                    raise ValueError("Invalid bounded active desktop conversation context")
             route = self.router.resolve("RIISHE", self.registry, self.runtime._backends.keys())
             if route.model is None or route.status not in {"configured_unverified", "operational"}:
                 raise RuntimeError(f"RIISHE route unavailable: {route.reason}")
@@ -696,6 +704,8 @@ class LocalAIPlatform:
             self.riishe_provider.model_id = selected_model
             callback = self.riishe_provider.stream
         else:
+            if active_context_messages is not None:
+                raise RuntimeError("Desktop active context is local-only and cannot be sent remotely")
             if remote_consent is not True:
                 raise OVHCloudProviderError(
                     "consent_required", "Explicit remote-processing consent is required before sending this conversation to OVHcloud.",
@@ -715,7 +725,8 @@ class LocalAIPlatform:
             max_tokens=max_tokens, temperature=temperature, top_p=top_p, stop=stop,
             seed=seed, system_prompt=system_prompt,
             user_approved_history=user_approved_history, cancel=cancel,
-            queue_timeout=queue_timeout, context_messages=provider_context,
+            queue_timeout=queue_timeout,
+            context_messages=active_context_messages if self.provider_id == "local" else provider_context,
             stream_callback=callback,
         ):
             yield event
