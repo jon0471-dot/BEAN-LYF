@@ -77,17 +77,8 @@ jobs:
       - name: Build Windows worker and Tauri NSIS installer
         run: npm run build:windows --prefix app
 
-      - name: Smoke-test packaged worker entry point
-        shell: pwsh
-        run: |
-          $worker = "app/src-tauri/resources/riishe-worker.exe"
-          if (-not (Test-Path $worker)) {
-            throw "The packaged RIISHE worker was not produced."
-          }
-          & $worker --help
-          if ($LASTEXITCODE -ne 0) {
-            throw "The packaged RIISHE worker could not start."
-          }
+      - name: Smoke-test packaged worker protocol without a model
+        run: python tools/smoke_riishe_worker.py app/src-tauri/resources/riishe-worker.exe
 
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4
