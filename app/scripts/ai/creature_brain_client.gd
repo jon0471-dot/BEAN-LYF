@@ -167,10 +167,11 @@ func _enqueue(creature_id: String, kind: String, payload: Dictionary, stable_eve
 	return {"status": "queued", "sequence": sequence, "event_id": event.event_id}
 
 func _read_outbox(path: String, creature_id: String) -> Dictionary:
-	var backup := path + ".bak"
-	if not FileAccess.file_exists(path) and FileAccess.file_exists(backup):
-		if DirAccess.rename_absolute(ProjectSettings.globalize_path(backup), ProjectSettings.globalize_path(path)) != OK:
-			return {"error": "Main outbox is missing and recovery backup could not be restored."}
+	var helper := ProjectSettings.globalize_path("res://../tools/phase2_outbox.py")
+	var output: Array = []
+	var executable := "python.exe" if OS.has_feature("windows") else "python3"
+	if OS.execute(executable, [helper, "recover", ProjectSettings.globalize_path(path), creature_id], output, true) != 0:
+		return {"error": "Outbox recovery requires owner review; all copies preserved. " + str(output)}
 	if not FileAccess.file_exists(path):
 		return {"creature_id": creature_id, "next_sequence": 1, "events": []}
 	var file := FileAccess.open(path, FileAccess.READ)
@@ -205,35 +206,32 @@ static func _integer(value: Variant) -> Variant:
 
 func _write_outbox(path: String, outbox: Dictionary) -> bool:
 	var temporary := path + ".tmp"
-	var backup := path + ".bak"
-	var file := FileAccess.open(temporary, FileAccess.WRITE)
-	if file == null:
-		_ack_trace("outbox_write_failed", {"boundary": "open_temp"})
-		return false
-	file.store_string(JSON.stringify({"schema": 1, "creature_id": outbox.creature_id,
-		"next_sequence": outbox.next_sequence, "events": outbox.events}))
-	file.flush()
-	file.close()
-	var absolute_tmp := ProjectSettings.globalize_path(temporary)
-	var absolute_path := ProjectSettings.globalize_path(path)
-	var absolute_backup := ProjectSettings.globalize_path(backup)
-	if FileAccess.file_exists(path):
-		if FileAccess.file_exists(backup) and DirAccess.remove_absolute(absolute_backup) != OK:
-			_ack_trace("outbox_write_failed", {"boundary": "old_backup"})
+	var requested := JSON.stringify({"schema": 1, "creature_id": outbox.creature_id,
+		"next_sequence": outbox.next_sequence, "events": outbox.events})
+	# An interrupted temporary may be the sole copy of a queued event. Never
+	# overwrite it; an identical retry can finish the same publication.
+	if FileAccess.file_exists(temporary):
+		var staged := FileAccess.open(temporary, FileAccess.READ)
+		if staged == null or staged.get_as_text() != requested:
 			return false
-		if DirAccess.rename_absolute(absolute_path, absolute_backup) != OK:
-			_ack_trace("outbox_write_failed", {"boundary": "backup_rename"})
+	else:
+		var file := FileAccess.open(temporary, FileAccess.WRITE)
+		if file == null:
+			_ack_trace("outbox_write_failed", {"boundary": "open_temp"})
 			return false
-	if DirAccess.rename_absolute(absolute_tmp, absolute_path) != OK:
-		var restored := false
-		if FileAccess.file_exists(backup):
-			restored = DirAccess.rename_absolute(absolute_backup, absolute_path) == OK
-		_ack_trace("outbox_write_failed", {"boundary": "promote", "backup_restored": restored})
-		return false
-	if FileAccess.file_exists(backup):
-		var removed := DirAccess.remove_absolute(absolute_backup) == OK
-		_ack_trace("outbox_backup_cleanup", {"ok": removed})
-	return true
+		file.store_string(requested)
+		file.flush()
+		var error := file.get_error()
+		file.close()
+		if error != OK:
+			return false
+	var output: Array = []
+	var helper := ProjectSettings.globalize_path("res://../tools/phase2_outbox.py")
+	var executable := "python.exe" if OS.has_feature("windows") else "python3"
+	var result := OS.execute(executable, [helper, "publish", ProjectSettings.globalize_path(path), str(outbox.creature_id)], output, true)
+	if result != 0:
+		_ack_trace("outbox_write_failed", {"boundary": "publish", "error_sha256": str(output).sha256_text()})
+	return result == 0
 
 func _outbox_path(creature_id: String) -> String:
 	var directory := "user://ai/creature-outbox"

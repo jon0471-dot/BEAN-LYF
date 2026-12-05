@@ -327,9 +327,15 @@ static func migrate_profile(profile: Dictionary) -> Dictionary:
 		result.skills = []
 	if not result.has("agent_tasks"):
 		result.agent_tasks = []
-	for memory_entry in result.memory.get("entries", []):
+	var legacy_entries: Array = result.memory.get("entries", [])
+	for index in range(legacy_entries.size()):
+		var memory_entry: Variant = legacy_entries[index]
 		if typeof(memory_entry) == TYPE_DICTIONARY and not memory_entry.has("id"):
-			memory_entry.id = Blueprint.uuid()
+			# Stable across re-reading the same legacy snapshot; index separates
+			# identical entries. Preserve all existing IDs unchanged.
+			var seed := "bean.life.memory.v1|" + str(result.get("creature_id", "")) + "|" + str(index) + "|" + JSON.stringify(memory_entry)
+			var hex := seed.sha256_text()
+			memory_entry.id = "%s-%s-5%s-8%s-%s" % [hex.substr(0, 8), hex.substr(8, 4), hex.substr(13, 3), hex.substr(17, 3), hex.substr(20, 12)]
 			memory_entry.provenance = "legacy_life_memory"
 	return result
 
