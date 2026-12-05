@@ -120,7 +120,7 @@ class CreaturePlatform:
         creature_id = _uuid(creature_id, "creature_id")
         if type(life_revision) is not int or life_revision < 0:
             raise CreaturePlatformError("life_revision must be a non-negative integer")
-        if profile_schema != LIFE_PROFILE_SCHEMA:
+        if type(profile_schema) is not int or profile_schema != LIFE_PROFILE_SCHEMA:
             raise CreaturePlatformError("unsupported Life Core profile schema")
         return {
             "contract": IDENTITY_CONTRACT, "schema_version": IDENTITY_SCHEMA,
@@ -175,7 +175,7 @@ class CreaturePlatform:
             identity = event["payload"].get("identity")
             if isinstance(identity, dict):
                 _normalize_integer_fields(identity, ("schema_version", "profile_schema", "life_revision"))
-        if event.get("schema_version") != EVENT_SCHEMA:
+        if type(event.get("schema_version")) is not int or event["schema_version"] != EVENT_SCHEMA:
             raise CreaturePlatformError("unsupported or malformed creature event contract")
         event_id = _uuid(event["event_id"], "event_id")
         creature_id = _uuid(event["creature_id"], "creature_id")
@@ -257,12 +257,17 @@ class CreaturePlatform:
             if not isinstance(identity, dict) or not isinstance(physical, dict):
                 raise CreaturePlatformError("Life Core snapshot requires identity and physical state")
             expected = {"contract", "schema_version", "creature_id", "profile_schema", "life_revision", "name", "description"}
-            if set(identity) != expected or identity.get("contract") != IDENTITY_CONTRACT or identity.get("schema_version") != IDENTITY_SCHEMA or identity.get("creature_id") != creature_id:
+            if (set(identity) != expected or identity.get("contract") != IDENTITY_CONTRACT
+                    or type(identity.get("schema_version")) is not int
+                    or identity["schema_version"] != IDENTITY_SCHEMA
+                    or identity.get("creature_id") != creature_id):
                 raise CreaturePlatformError("shared creature identity contract mismatch")
             # Normalize only finite integral JSON revisions; fractions,
             # booleans, and negative values remain invalid.
             _normalize_integer_fields(identity, ("schema_version", "profile_schema", "life_revision"))
-            if identity.get("profile_schema") != LIFE_PROFILE_SCHEMA or type(identity.get("life_revision")) is not int or identity["life_revision"] < 0:
+            if (type(identity.get("profile_schema")) is not int
+                    or identity["profile_schema"] != LIFE_PROFILE_SCHEMA
+                    or type(identity.get("life_revision")) is not int or identity["life_revision"] < 0):
                 raise CreaturePlatformError("Life Core profile version or revision is stale/unsupported")
             if not all(isinstance(identity.get(key), str) for key in ("name", "description")):
                 raise CreaturePlatformError("shared creature identity text is invalid")
@@ -457,10 +462,14 @@ class CreaturePlatform:
         expected = {"contract", "schema_version", "creature_id", "profile_schema", "life_revision", "name", "description"}
         if not isinstance(identity, dict) or set(identity) != expected or identity.get("contract") != IDENTITY_CONTRACT:
             raise CreaturePlatformError("shared creature identity contract is malformed")
-        if identity.get("creature_id") != creature_id or identity.get("schema_version") != IDENTITY_SCHEMA:
+        if (identity.get("creature_id") != creature_id
+                or type(identity.get("schema_version")) is not int
+                or identity["schema_version"] != IDENTITY_SCHEMA):
             raise CreaturePlatformError("shared creature identity mismatch")
         _normalize_integer_fields(identity, ("schema_version", "profile_schema", "life_revision"))
-        if identity.get("profile_schema") != LIFE_PROFILE_SCHEMA or type(identity.get("life_revision")) is not int:
+        if (type(identity.get("profile_schema")) is not int
+                or identity["profile_schema"] != LIFE_PROFILE_SCHEMA
+                or type(identity.get("life_revision")) is not int):
             raise CreaturePlatformError("Life Core profile version is unsupported")
         if identity["life_revision"] < stored_revision:
             raise CreaturePlatformError("decision request has stale Life Core state")

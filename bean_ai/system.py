@@ -541,7 +541,8 @@ class LocalAIPlatform:
 
     @staticmethod
     def _creature_params(params: dict[str, Any], expected: set[str]) -> None:
-        if set(params) != expected or params.get("contract_version") != 1:
+        if (set(params) != expected or type(params.get("contract_version")) is not int
+                or params["contract_version"] != 1):
             raise CreaturePlatformError("creature RPC contract version or fields are invalid")
 
     @staticmethod

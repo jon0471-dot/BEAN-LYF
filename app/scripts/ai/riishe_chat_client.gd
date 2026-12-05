@@ -64,14 +64,30 @@ func _rpc(method: String, params: Dictionary = {}) -> Dictionary:
 		JSON.stringify({"id": call_id, "method": method, "params": params})
 	)
 	if error != OK:
+		if method == "creature.sync.apply" and OS.get_environment("M523_ACK_TRACE") == "1":
+			print("M523 RPC TRANSPORT: " + JSON.stringify({"request_error": int(error),
+				"endpoint_host": "127.0.0.1", "endpoint_port": _endpoint.get_slice(":", 2).to_int(),
+				"error_text": "Could not contact the local RIISHE service.",
+				"error_sha256": "Could not contact the local RIISHE service.".sha256_text()}))
 		http.queue_free()
 		return {"status": "error", "error": "Could not contact the local RIISHE service."}
 	var completed: Array = await http.request_completed
 	http.queue_free()
 	if method == "creature.sync.apply" and OS.get_environment("M523_ACK_TRACE") == "1":
-		print("M523 RPC TRANSPORT: " + JSON.stringify({"result_code": int(completed[0]) if completed.size() > 0 else -1,
-			"http_status": int(completed[1]) if completed.size() > 1 else -1,
-			"response_bytes": PackedByteArray(completed[3]).size() if completed.size() > 3 else 0}))
+		var result_code_trace := int(completed[0]) if completed.size() > 0 else -1
+		var status_trace := int(completed[1]) if completed.size() > 1 else -1
+		var error_trace := ""
+		if completed.size() != 4:
+			error_trace = "The local RIISHE service returned an incomplete response."
+		elif result_code_trace != HTTPRequest.RESULT_SUCCESS:
+			error_trace = "Local service connection failed. Check that it is running."
+		elif status_trace < 200 or status_trace >= 300:
+			error_trace = "The local service rejected the request (HTTP %d)." % status_trace
+		print("M523 RPC TRANSPORT: " + JSON.stringify({"result_code": result_code_trace,
+			"http_status": status_trace,
+			"response_bytes": PackedByteArray(completed[3]).size() if completed.size() > 3 else 0,
+			"endpoint_host": "127.0.0.1", "endpoint_port": _endpoint.get_slice(":", 2).to_int(),
+			"error_text": error_trace, "error_sha256": error_trace.sha256_text()}))
 	if completed.size() != 4:
 		return {"status": "error", "error": "The local RIISHE service returned an incomplete response."}
 	var result_code := int(completed[0])
