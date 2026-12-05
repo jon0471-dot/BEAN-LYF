@@ -1,0 +1,46 @@
+.companion-window .creature-avatar.floating {
+  animation: lyf-companion-idle 3.8s ease-in-out infinite;
+  transform-origin: 50% 85%;
+}
+.companion-window .creature-eye {
+  transition: translate 120ms ease, opacity 180ms ease;
+}
+.companion-window[data-mood="happy"] .creature-body {
+  filter: drop-shadow(0 0 13px color-mix(in srgb, var(--creature-accent) 65%, transparent));
+}
+.companion-window[data-mood="sleeping"] .creature-avatar.floating {
+  animation-play-state: paused;
+  translate: 0 5px;
+  opacity: .88;
+}
+.companion-window[data-mood="sleeping"] .creature-eye {
+  scale: 1 .12;
+  opacity: .72;
+}
+.companion-window .living-mood-toggle {
+  min-width: 58px;
+}
+.companion-window .living-mood-toggle[aria-pressed="true"] {
+  border-color: var(--creature-accent);
+  background: color-mix(in srgb, var(--creature-accent) 18%, transparent);
+}
+.companion-window .companion-bubble.bubble-pop {
+  animation: lyf-bubble-pop 240ms ease-out;
+}
+@keyframes lyf-companion-idle {
+  0%, 100% { translate: 0 0; rotate: -1deg; }
+  50% { translate: 0 -7px; rotate: 1deg; }
+}
+@keyframes lyf-bubble-pop {
+  0% { opacity: .55; scale: .97; }
+  100% { opacity: 1; scale: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .companion-window .creature-avatar.floating,
+  .companion-window .companion-bubble.bubble-pop {
+    animation: none;
+  }
+  .companion-window .creature-eye {
+    transition: none;
+  }
+}
