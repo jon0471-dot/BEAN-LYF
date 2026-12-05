@@ -1,8 +1,10 @@
 use std::{
     fs,
-    io::Write,
+    io::{BufRead, BufReader, Read, Write},
     path::PathBuf,
-    sync::Mutex,
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::{mpsc, Arc, Mutex},
+    time::Duration,
 };
 
 use chrono::{SecondsFormat, Utc};
@@ -13,6 +15,122 @@ use tauri::{
     AppHandle, Manager, State, WebviewUrl,
 };
 use uuid::Uuid;
+
+// The only bridge is a private child pipe. Never bind a desktop HTTP listener.
+const AI_MAX_LINE: u64 = 65536;
+struct AiChild {
+    child: Child,
+    input: Option<ChildStdin>,
+    output: mpsc::Receiver<Vec<u8>>,
+    first_response: bool,
+}
+impl Drop for AiChild {
+    fn drop(&mut self) {
+        // EOF asks Python to cancel inference and close the shared runtime.
+        self.input.take();
+        for _ in 0..50 {
+            if matches!(self.child.try_wait(), Ok(Some(_))) { return; }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+struct AiState {
+    worker: Arc<Mutex<Option<AiChild>>>,
+}
+
+fn launch_ai_worker(app: &AppHandle, data_dir: &PathBuf) -> Result<AiChild, String> {
+    let ai_dir = data_dir.join("ai");
+    fs::create_dir_all(ai_dir.join("models")).map_err(|e| e.to_string())?;
+    let resource_dir = app.path().resource_dir().map_err(|e| e.to_string())?;
+    let bundled = resource_dir.join("riishe-worker.exe");
+    // Development override is deliberately unavailable in release builds.
+    #[cfg(debug_assertions)]
+    let executable = std::env::var_os("BEAN_RIISHE_DEV_PYTHON").map(PathBuf::from).unwrap_or(bundled);
+    #[cfg(not(debug_assertions))]
+    let executable = bundled;
+    if !executable.is_file() {
+        return Err("Install the local RIISHE worker before enabling chat".to_string());
+    }
+    let log_path = ai_dir.join("worker-stderr.log");
+    let stderr = fs::OpenOptions::new().create(true).append(true).open(log_path)
+        .map_err(|e| e.to_string())?;
+    let mut cmd = Command::new(executable);
+    // Do not leak cloud keys, API credentials or arbitrary Python startup hooks.
+    cmd.env_clear();
+    for key in ["PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "HOME", "LANG"] {
+        if let Some(value) = std::env::var_os(key) { cmd.env(key, value); }
+    }
+    cmd.env("PYTHONNOUSERSITE", "1");
+    #[cfg(debug_assertions)]
+    if std::env::var_os("BEAN_RIISHE_DEV_PYTHON").is_some() {
+        cmd.arg("-m").arg("bean_ai.desktop_ipc");
+        cmd.current_dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
+    }
+    cmd.arg("--data-dir").arg(ai_dir.join("platform"))
+        .arg("--model-dir").arg(ai_dir.join("models"));
+    let cli = ai_dir.join("runtime").join("llama-cli.exe");
+    if cli.is_file() { cmd.arg("--llama-cli").arg(cli); }
+    cmd.env("BEAN_RIISHE_PROVIDER", "local")
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::from(stderr));
+    let mut child = cmd.spawn().map_err(|_| "Could not start the local RIISHE worker".to_string())?;
+    let input = child.stdin.take().ok_or("Worker stdin unavailable")?;
+    let stdout = child.stdout.take().ok_or("Worker stdout unavailable")?;
+    let (sender, output) = mpsc::sync_channel(2);
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(stdout);
+        loop {
+            let mut line = Vec::new();
+            let read = reader.by_ref().take(AI_MAX_LINE + 1).read_until(b'\n', &mut line);
+            match read {
+                Ok(0) | Err(_) => break,
+                Ok(size) => {
+                    if sender.send(line).is_err() || size as u64 > AI_MAX_LINE { break; }
+                }
+            }
+        }
+    });
+    Ok(AiChild { child, input: Some(input), output, first_response: true })
+}
+
+#[tauri::command]
+async fn riishe_request(method: String, params: serde_json::Value,
+                        state: State<'_, AiState>) -> Result<serde_json::Value, String> {
+    const ALLOWED: &[&str] = &["status", "chat.start", "chat.poll", "chat.cancel", "chat.close",
+        "history.list", "history.get", "history.delete"];
+    if !ALLOWED.contains(&method.as_str()) || !params.is_object() {
+        return Err("Unsupported RIISHE request".into());
+    }
+    let worker = state.worker.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = worker.lock().map_err(|_| "Worker lock unavailable".to_string())?;
+        let current = guard.as_mut().ok_or("Local RIISHE worker is not installed".to_string())?;
+        let id = Uuid::new_v4().to_string();
+        let frame = serde_json::json!({"id": id, "method": method, "params": params});
+        let encoded = serde_json::to_vec(&frame).map_err(|_| "Invalid request".to_string())?;
+        if encoded.len() >= AI_MAX_LINE as usize { return Err("RIISHE request too large".into()); }
+        let input = current.input.as_mut().ok_or("Worker input closed")?;
+        input.write_all(&encoded).and_then(|_| input.write_all(b"\n"))
+            .and_then(|_| input.flush()).map_err(|_| "Worker disconnected".to_string())?;
+        let wait = if current.first_response { Duration::from_secs(120) } else { Duration::from_secs(15) };
+        let line = current.output.recv_timeout(wait).map_err(|_| {
+            let _ = current.child.kill();
+            "Worker timed out or disconnected".to_string()
+        })?;
+        current.first_response = false;
+        if line.len() as u64 > AI_MAX_LINE || line.last() != Some(&b'\n') {
+            let _ = current.child.kill();
+            return Err("Worker protocol limit or disconnect".into());
+        }
+        let reply: serde_json::Value = serde_json::from_slice(&line)
+            .map_err(|_| "Worker response was invalid".to_string())?;
+        if reply.get("id").and_then(|v| v.as_str()) != Some(id.as_str()) {
+            return Err("Worker response ID mismatch".into());
+        }
+        reply.get("result").cloned().ok_or("Worker response missing result".into())
+    }).await.map_err(|_| "Worker request interrupted".to_string())?
+}
 
 struct AppState {
     connection: Mutex<Connection>,
@@ -435,6 +553,8 @@ pub fn run() {
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             let connection = open_database(&data_dir)?;
+            let ai_worker = launch_ai_worker(app.handle(), &data_dir).ok();
+            app.manage(AiState { worker: Arc::new(Mutex::new(ai_worker)) });
             app.manage(AppState {
                 connection: Mutex::new(connection),
                 data_dir,
@@ -452,7 +572,8 @@ pub fn run() {
             create_companion_backup,
             open_companion_window,
             open_main_window,
-            close_companion_window
+            close_companion_window,
+            riishe_request
         ])
         .run(tauri::generate_context!())
         .expect("BEAN LYF desktop runtime failed");

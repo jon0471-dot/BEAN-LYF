@@ -41,6 +41,9 @@
     },
     "icon": [
       "icons/icon.ico"
-    ]
+    ],
+    "resources": {
+      "resources/riishe-worker.exe": "riishe-worker.exe"
+    }
   }
 }

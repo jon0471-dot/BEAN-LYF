@@ -65,3 +65,7 @@ The desktop database is stored in the operating-system application data director
 ## Status
 
 Active desktop migration foundation; not yet a release. TypeScript and native build checks, Windows launch, floating-window testing, restart persistence, installer validation, security review and real local AI inference evidence remain acceptance requirements.
+
+## M6 RIISHE desktop bridge (candidate)
+
+The active Tauri app now has a private JSON Lines Python child bridge and a chat page. The bridge uses the existing `LocalAIPlatform` and consent-gated conversation service; it does not start an application HTTP listener. Model-backed inference remains unproven without a verified local GGUF model and llama-cli runtime. Windows worker/installer packaging is described in [app/README.md](app/README.md); it has not been run here. The UI never labels missing model responses as generated text.

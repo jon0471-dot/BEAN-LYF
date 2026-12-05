@@ -27,3 +27,7 @@ target/
 # Local development files
 .DS_Store
 Thumbs.db
+
+# Locally packaged Windows worker and model/runtime artifacts
+app/src-tauri/resources/riishe-worker.exe
+app/src-tauri/target/pyinstaller/

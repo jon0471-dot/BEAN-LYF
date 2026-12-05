@@ -7,7 +7,10 @@
     "dev": "vite --host 127.0.0.1 --port 1420 --strictPort",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1 --port 1420 --strictPort",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "build:worker": "python ../tools/build_riishe_worker.py",
+    "build:windows": "npm run build:worker && npm run tauri -- build",
+    "dev:desktop": "tauri dev --config src-tauri/tauri.dev.conf.json"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0"
