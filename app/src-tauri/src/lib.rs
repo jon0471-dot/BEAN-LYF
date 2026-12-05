@@ -31,6 +31,9 @@ struct Companion {
     is_active: bool,
     created_at: String,
     updated_at: String,
+    resting: bool,
+    interaction_count: u64,
+    last_interacted_at: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -81,7 +84,7 @@ fn open_database(data_dir: &PathBuf) -> Result<Connection, Box<dyn std::error::E
     let database_path = data_dir.join("bean-lyf.sqlite3");
     let connection = Connection::open(database_path)?;
     let schema_version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    if schema_version > 1 {
+    if schema_version > 2 {
         return Err(format!("Database schema {schema_version} is newer than this app supports").into());
     }
     connection.execute_batch(
@@ -114,10 +117,18 @@ fn open_database(data_dir: &PathBuf) -> Result<Connection, Box<dyn std::error::E
             value TEXT NOT NULL,
             updated_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS companion_state (
+            companion_id TEXT PRIMARY KEY NOT NULL,
+            resting INTEGER NOT NULL DEFAULT 0 CHECK (resting IN (0, 1)),
+            interaction_count INTEGER NOT NULL DEFAULT 0 CHECK (interaction_count >= 0),
+            last_interacted_at TEXT,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY (companion_id) REFERENCES companions(id) ON DELETE CASCADE
+        );
         "
     )?;
-    if schema_version == 0 {
-        connection.execute_batch("PRAGMA user_version = 1;")?;
+    if schema_version < 2 {
+        connection.execute_batch("PRAGMA user_version = 2;")?;
     }
     Ok(connection)
 }
@@ -125,8 +136,11 @@ fn open_database(data_dir: &PathBuf) -> Result<Connection, Box<dyn std::error::E
 fn read_companions(connection: &Connection) -> Result<Vec<Companion>, String> {
     let mut statement = connection
         .prepare(
-            "SELECT id, name, appearance, personality, purpose, accent, is_active, created_at, updated_at
-             FROM companions ORDER BY is_active DESC, updated_at DESC"
+            "SELECT c.id, c.name, c.appearance, c.personality, c.purpose, c.accent, c.is_active,
+                    c.created_at, c.updated_at, COALESCE(s.resting, 0), COALESCE(s.interaction_count, 0),
+                    s.last_interacted_at
+             FROM companions c LEFT JOIN companion_state s ON s.companion_id = c.id
+             ORDER BY c.is_active DESC, c.updated_at DESC"
         )
         .map_err(|error| error.to_string())?;
     let rows = statement
@@ -141,6 +155,9 @@ fn read_companions(connection: &Connection) -> Result<Vec<Companion>, String> {
                 is_active: row.get::<_, i64>(6)? == 1,
                 created_at: row.get(7)?,
                 updated_at: row.get(8)?,
+                resting: row.get::<_, i64>(9)? == 1,
+                interaction_count: row.get::<_, i64>(10)? as u64,
+                last_interacted_at: row.get(11)?,
             })
         })
         .map_err(|error| error.to_string())?;
@@ -158,8 +175,11 @@ fn active_companion(state: State<'_, AppState>) -> Result<Option<Companion>, Str
     let connection = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
     connection
         .query_row(
-            "SELECT id, name, appearance, personality, purpose, accent, is_active, created_at, updated_at
-             FROM companions WHERE is_active = 1 LIMIT 1",
+            "SELECT c.id, c.name, c.appearance, c.personality, c.purpose, c.accent, c.is_active,
+                    c.created_at, c.updated_at, COALESCE(s.resting, 0), COALESCE(s.interaction_count, 0),
+                    s.last_interacted_at
+             FROM companions c LEFT JOIN companion_state s ON s.companion_id = c.id
+             WHERE c.is_active = 1 LIMIT 1",
             [],
             |row| {
                 Ok(Companion {
@@ -172,6 +192,9 @@ fn active_companion(state: State<'_, AppState>) -> Result<Option<Companion>, Str
                     is_active: row.get::<_, i64>(6)? == 1,
                     created_at: row.get(7)?,
                     updated_at: row.get(8)?,
+                resting: row.get::<_, i64>(9)? == 1,
+                interaction_count: row.get::<_, i64>(10)? as u64,
+                last_interacted_at: row.get(11)?,
                 })
             },
         )
@@ -222,7 +245,79 @@ fn save_companion(draft: CompanionDraft, state: State<'_, AppState>) -> Result<C
         is_active,
         created_at: now.clone(),
         updated_at: now,
+        resting: false,
+        interaction_count: 0,
+        last_interacted_at: None,
     })
+}
+
+
+fn set_resting_state(connection: &mut Connection, id: &str, resting: bool) -> Result<(), String> {
+    let transaction = connection.transaction().map_err(|error| error.to_string())?;
+    let exists: bool = transaction
+        .query_row("SELECT EXISTS(SELECT 1 FROM companions WHERE id = ?1)", params![id], |row| row.get(0))
+        .map_err(|error| error.to_string())?;
+    if !exists {
+        return Err("companion not found".to_string());
+    }
+    let previous: Option<i64> = transaction
+        .query_row("SELECT resting FROM companion_state WHERE companion_id = ?1", params![id], |row| row.get(0))
+        .optional()
+        .map_err(|error| error.to_string())?;
+    let was_resting = previous.unwrap_or(0) == 1;
+    let now = timestamp();
+    transaction.execute(
+        "INSERT INTO companion_state (companion_id, resting, interaction_count, last_interacted_at, updated_at)
+         VALUES (?1, ?2, 0, NULL, ?3)
+         ON CONFLICT(companion_id) DO UPDATE SET resting = excluded.resting, updated_at = excluded.updated_at",
+        params![id, if resting { 1_i64 } else { 0_i64 }, now],
+    ).map_err(|error| error.to_string())?;
+    if was_resting != resting {
+        let summary = if resting { "Companion entered rest mode" } else { "Companion left rest mode" };
+        transaction.execute(
+            "INSERT INTO activity (companion_id, kind, summary, created_at) VALUES (?1, 'companion.resting', ?2, ?3)",
+            params![id, summary, now],
+        ).map_err(|error| error.to_string())?;
+    }
+    transaction.commit().map_err(|error| error.to_string())
+}
+
+fn record_interaction_state(connection: &mut Connection, id: &str) -> Result<(), String> {
+    let transaction = connection.transaction().map_err(|error| error.to_string())?;
+    let exists: bool = transaction
+        .query_row("SELECT EXISTS(SELECT 1 FROM companions WHERE id = ?1)", params![id], |row| row.get(0))
+        .map_err(|error| error.to_string())?;
+    if !exists {
+        return Err("companion not found".to_string());
+    }
+    let now = timestamp();
+    transaction.execute(
+        "INSERT INTO companion_state (companion_id, resting, interaction_count, last_interacted_at, updated_at)
+         VALUES (?1, 0, 1, ?2, ?2)
+         ON CONFLICT(companion_id) DO UPDATE SET
+           resting = 0,
+           interaction_count = companion_state.interaction_count + 1,
+           last_interacted_at = excluded.last_interacted_at,
+           updated_at = excluded.updated_at",
+        params![id, now],
+    ).map_err(|error| error.to_string())?;
+    transaction.execute(
+        "INSERT INTO activity (companion_id, kind, summary, created_at) VALUES (?1, 'companion.interaction', 'Companion received a hello or pet interaction', ?2)",
+        params![id, now],
+    ).map_err(|error| error.to_string())?;
+    transaction.commit().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn set_companion_resting(id: String, resting: bool, state: State<'_, AppState>) -> Result<(), String> {
+    let mut connection = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    set_resting_state(&mut connection, &id, resting)
+}
+
+#[tauri::command]
+fn record_companion_interaction(id: String, state: State<'_, AppState>) -> Result<(), String> {
+    let mut connection = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    record_interaction_state(&mut connection, &id)
 }
 
 #[tauri::command]
@@ -351,6 +446,8 @@ pub fn run() {
             active_companion,
             save_companion,
             set_active_companion,
+            set_companion_resting,
+            record_companion_interaction,
             local_status,
             create_companion_backup,
             open_companion_window,
@@ -363,7 +460,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{bounded_text, validate_accent};
+    use super::{bounded_text, record_interaction_state, set_resting_state, validate_accent};
 
     #[test]
     fn rejects_blank_companion_fields() {
@@ -405,9 +502,99 @@ mod tests {
         let count: i64 = reopened.query_row("SELECT COUNT(*) FROM companions WHERE id = 'test-id'", [], |row| row.get(0)).unwrap();
         let version: i64 = reopened.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
         assert_eq!(count, 1);
-        assert_eq!(version, 1);
+        assert_eq!(version, 2);
 
         drop(reopened);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+
+    #[test]
+    fn version_one_database_migrates_without_losing_companions() {
+        use rusqlite::{params, Connection};
+        use std::fs;
+
+        let directory = std::env::temp_dir().join(format!("bean-lyf-v1-migration-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("bean-lyf.sqlite3");
+        let legacy = Connection::open(&path).unwrap();
+        legacy.execute_batch(
+            "CREATE TABLE companions (
+                id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, appearance TEXT NOT NULL,
+                personality TEXT NOT NULL, purpose TEXT NOT NULL, accent TEXT NOT NULL,
+                is_active INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+            );
+            CREATE TABLE activity (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, companion_id TEXT, kind TEXT NOT NULL,
+                summary TEXT NOT NULL, created_at TEXT NOT NULL
+            );
+            CREATE TABLE settings (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL);
+            PRAGMA user_version = 1;"
+        ).unwrap();
+        legacy.execute(
+            "INSERT INTO companions VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, 'created', 'updated')",
+            params!["legacy-id", "Miso", "A tiny fox", "Curious", "Keep company", "#c99b52"],
+        ).unwrap();
+        drop(legacy);
+
+        let migrated = super::open_database(&directory).unwrap();
+        let companion = super::read_companions(&migrated).unwrap().remove(0);
+        let version: i64 = migrated.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+        assert_eq!(version, 2);
+        assert_eq!(companion.id, "legacy-id");
+        assert_eq!(companion.name, "Miso");
+        assert!(!companion.resting);
+        assert_eq!(companion.interaction_count, 0);
+        assert_eq!(companion.last_interacted_at, None);
+        drop(migrated);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn companion_state_survives_reopen_and_records_interactions() {
+        use rusqlite::params;
+        use std::fs;
+
+        let directory = std::env::temp_dir().join(format!("bean-lyf-state-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&directory).unwrap();
+        let mut connection = super::open_database(&directory).unwrap();
+        connection.execute(
+            "INSERT INTO companions (id, name, appearance, personality, purpose, accent, is_active, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, 'now', 'now')",
+            params!["state-test", "Miso", "A tiny fox", "Curious", "Keep company", "#c99b52"],
+        ).unwrap();
+        set_resting_state(&mut connection, "state-test", true).unwrap();
+        drop(connection);
+
+        let mut reopened = super::open_database(&directory).unwrap();
+        let resting = super::read_companions(&reopened).unwrap().remove(0);
+        assert!(resting.resting);
+        assert_eq!(resting.interaction_count, 0);
+        record_interaction_state(&mut reopened, "state-test").unwrap();
+        drop(reopened);
+
+        let final_connection = super::open_database(&directory).unwrap();
+        let companion = super::read_companions(&final_connection).unwrap().remove(0);
+        assert!(!companion.resting);
+        assert_eq!(companion.interaction_count, 1);
+        assert!(companion.last_interacted_at.is_some());
+        let activity_count: i64 = final_connection.query_row(
+            "SELECT COUNT(*) FROM activity WHERE companion_id = 'state-test'", [], |row| row.get(0)
+        ).unwrap();
+        assert_eq!(activity_count, 2);
+        drop(final_connection);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn companion_state_commands_reject_unknown_ids() {
+        use std::fs;
+        let directory = std::env::temp_dir().join(format!("bean-lyf-state-missing-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&directory).unwrap();
+        let mut connection = super::open_database(&directory).unwrap();
+        assert!(set_resting_state(&mut connection, "missing", true).is_err());
+        assert!(record_interaction_state(&mut connection, "missing").is_err());
+        drop(connection);
         fs::remove_dir_all(directory).unwrap();
     }
 
