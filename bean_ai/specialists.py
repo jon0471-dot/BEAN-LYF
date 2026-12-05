@@ -26,8 +26,8 @@ SPECIALISTS: tuple[Specialist, ...] = (
                ("image_generation", "image_editing", "visual_creation")),
     Specialist("JAZMII", "video generation, editing and motion graphics", ("video",),
                ("video_generation", "video_editing", "motion_graphics")),
-    Specialist("NIIKI", "3D modelling, VFX, rigging and animation", ("3d",),
-               ("3d_modeling", "vfx", "rigging", "animation")),
+    Specialist("NIIKI", "visual effects and compositing", ("image", "video"),
+               ("vfx", "compositing")),
     Specialist("GANGZII", "sound generation, speech, sound design and audio processing", ("audio",),
                ("sound_generation", "speech", "sound_design", "audio_processing")),
 )

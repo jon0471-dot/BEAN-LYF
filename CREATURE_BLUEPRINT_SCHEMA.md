@@ -1,5 +1,14 @@
-# Creature blueprint — provisional v2, not frozen
+# Companion identity schema v1
 
-An eventual versioned, validated blueprint should cover stable UUID, creator-defined name/description/purpose, extensible visual components, motion, personality, goals, capabilities, memory/learning policy, autonomy, permissions and habitat needs. No fixed species or humanoid skeleton is required. Description-assisted generation must disclose unsupported fields, be editable and preserve manual edits unless explicitly replaced. Manual creation works without a model. `.lyfpack` import is untrusted: specify size, path, type, checksum and schema validation, and never execute package content.
+The active desktop companion identity is stored in SQLite. Its fields are:
 
-The current provisional contract (`app/scripts/forge/blueprint.gd`) is schema 2 with legacy schema 1 readable via in-memory migration (UUIDs preserved): stable UUID, name, description, up to 64 hierarchical components (`parent_id`, `rotation`), up to 64 custom properties, and up to 32 editable animations with keyframed tracks. See [M2 Creature Forge](docs/M2_CREATURE_FORGE.md). The complete schema, relational store and `.lyfpack` package are not implemented or frozen; see M0.1 §§7 and 15.
+- `id`: stable UUID.
+- `name`: required, maximum 48 characters.
+- `appearance`: required user-authored description, maximum 1,200 characters.
+- `personality`: required description, maximum 500 characters.
+- `purpose`: required description, maximum 500 characters.
+- `accent`: validated six-digit hexadecimal color.
+- `is_active`: boolean with at most one active companion.
+- `created_at`, `updated_at`: UTC timestamps.
+
+This is an identity record, not generated artwork, executable code or a complete creature brain. Future visual and behavior assets must use separately versioned, validated asset and action schemas. Never execute imported package contents.

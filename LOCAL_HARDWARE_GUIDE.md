@@ -1,3 +1,16 @@
-# Hardware targets — unverified
+# Local hardware and performance targets
 
-The proposed baseline is Windows x64, 8 GB RAM, a modern 4-core CPU, integrated graphics and SSD. The recommended reference is 16 GB RAM and a modern Ryzen 5/Core i5 class CPU with integrated or dedicated graphics. Neither is a compatibility promise. Initial 2D targets are 30 FPS baseline and 60 FPS recommended at 1280×720 with three lightweight active entities in a defined habitat. No Windows hardware has been measured. See [protocol](docs/WINDOWS_VERIFICATION.md); record exact GPU, driver, CPU, RAM, settings, scene, software and raw measurements.
+BEAN LYF is a lightweight Windows desktop companion application. Its primary experience is a conventional UI plus a small 2D transparent floating window. A dedicated GPU is not required for routine UI, local identity storage or deterministic companion presentation.
+
+Optional AI inference depends on the specific installed model and runtime. Model selection and resource allocation remain internal; normal UI must not expose hardware tiers or imply that a task succeeded when local inference did not occur.
+
+## Performance goals (not yet measured)
+
+- Responsive application shell on integrated graphics.
+- Low idle CPU and memory consumption.
+- Lightweight 2D animation with pause/reduced-motion support.
+- No continuous high-frequency inference loop.
+- Bounded concurrency and memory budgets for optional local models.
+- Keep the desktop companion responsive while background creative jobs run.
+
+No Windows hardware compatibility or frame-rate result is claimed. Record exact hardware, Windows build, runtime/model, workload and raw measurements during acceptance testing.

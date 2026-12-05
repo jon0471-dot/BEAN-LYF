@@ -1,3 +1,15 @@
-# Physics and animation — requirements only
+# 2D companion presentation and animation
 
-Use engine physics where suitable; define collision masks and test walls, floors, slopes, obstacles, moving bodies, boundaries, multi-body interactions, tunnelling and jitter. Animation is state-driven with valid transitions and no deadlocks or snapping in supported cases, separate from authoritative state. Test pause/step and reduced-cost modes. The M0.2 spike has not yet been built; proposed test execution and evidence are in [Windows verification](docs/WINDOWS_VERIFICATION.md).
+The active product is a lightweight 2D desktop companion, not a game world or game-engine project.
+
+The desktop companion renders a stable identity-backed visual with a small, state-driven animation set:
+
+- idle and breathing;
+- attention and looking toward pointer/input;
+- happy, curious and surprised reactions;
+- sleeping/resting;
+- speaking/listening indicators when backed by actual conversation events.
+
+Rendering state is presentation-only. It must not mutate authoritative identity, memory or behavior state. Reduced-motion and pause controls are required. Keep animation bounded and efficient on integrated graphics.
+
+Future LAXII and JAZMII assets are imported through validated asset references. AI output must never be claimed when the UI is displaying an authored fallback illustration.

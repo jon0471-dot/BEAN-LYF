@@ -1,4 +1,4 @@
-"""Authenticated Godot-to-Python creature brain RPC integration contract."""
+"""Authenticated local Python runtime creature brain RPC integration contract."""
 from __future__ import annotations
 
 import asyncio

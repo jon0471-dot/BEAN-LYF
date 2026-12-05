@@ -424,6 +424,12 @@ class TrainingAndInferenceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(SPECIALISTS[3].specialist_id, "JAZMII")
             self.assertEqual(SPECIALISTS[4].specialist_id, "NIIKI")
             self.assertEqual(SPECIALISTS[5].specialist_id, "GANGZII")
+            niiki = next(item for item in SPECIALISTS if item.specialist_id == "NIIKI")
+            self.assertEqual(niiki.responsibility, "visual effects and compositing")
+            self.assertEqual(niiki.modalities, ("image", "video"))
+            self.assertEqual(set(niiki.tasks), {"vfx", "compositing"})
+            self.assertIsNone(SpecialistRouter.role_for_task("3d_modeling"))
+            self.assertIs(SpecialistRouter.role_for_task("compositing"), niiki)
 
     async def test_request_validation_rejects_invalid_bounds_and_boolean_numbers(self):
         for request in (

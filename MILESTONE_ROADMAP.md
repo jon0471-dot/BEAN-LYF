@@ -1,13 +1,47 @@
-# Roadmap
+# BEAN LYF standalone desktop roadmap
 
-The authorized implementation sequence and exit gates are in [master directive §13](docs/source/BEAN_LYF_MASTER_BUILD_DIRECTIVE.md). M0.2 is **in progress and blocked**, not passed. Subsequent work must not be bundled into it.
+The current owner-approved direction is a conventional Windows desktop companion app. This roadmap supersedes older game/engine-oriented sequences in historical specifications. No Godot, game-engine, 3D editor or external modelling workflow is part of the active product.
 
-M1 foundation/shell; M2 Forge; M3 Life Engine foundation; M4 memory/adaptation; M5 2D habitat/physics; M6 autonomy; M7 multi-entity interaction; M8 lightweight 3D; M9 optional local model; M10 Windows packaging/release candidate. Each requires implementation and its own evidence and gates. M0.1's earlier sequencing is superseded by the later master directive where they differ; see the decision log.
+## 1. Standalone desktop foundation
 
-## M5.2 implementation update (2026-11-29)
+Tauri 2 desktop shell, TypeScript UI, Rust native command layer, SQLite persistence, connected Home/Create/My Companions/AI Team/Library/Settings surfaces, transparent floating 2D companion window, local identity backup and a Windows build.
 
-A creature-centric vertical slice is implemented in the existing application: typed draft review/manual correction, creature instantiation into versioned habitat data, persistent care state, owner-consented knowledge and behavioral skill records, and safe audited deterministic actions. The Python model-independent foundation has an independent SQLite-backed creature service. Python test suites pass; Godot engine/runtime checks remain pending because an engine binary was unavailable in the sandbox. This update is not a release gate sign-off and does not change the roadmap's outstanding Windows, graphical, runtime or inference acceptance requirements. See [M5.2 report](docs/M5_2_CREATURE_CENTRIC_PLATFORM.md).
+**Acceptance:** type-check, production UI build, native tests, Windows package, real launch, create/select companion, open/move/close floating window and restart-persistence verification.
 
-## M5.2.3 implementation update (2026-11-29)
+## 2. Real RIISHE conversation and creation orchestration
 
-Imagination Studio integration remains in progress on the active feature branch. It adds an offline deterministic parser boundary, typed/manual anatomy and personality editing, local revisioned drafts, existing Forge and procedural 3D previews, and explicit approval into the current creature/Life Core/habitat paths. Official Godot 4.7.2 headless project verification and the Windows/Pester/Python workflow passed on run `46576508213`; local Python regressions also pass. Six screenshot captures were explicitly skipped because the headless runner has no rendered framebuffer. Interactive graphical review, visual sign-off and separate full-process restart acceptance remain pending. It is not accepted or a release gate. See [M5.2.3 report](docs/M5_2_3_IMAGINATION_STUDIO.md).
+Connect the existing local Python AI foundation to the desktop application over a private, bounded process protocol. RIISHE must interpret the user brief, request structured creative work and report only completed actions.
+
+**Acceptance:** real local inference with verified model provenance, bounded task records, cancellation, errors and evidence. No mock output presented as production inference.
+
+## 3. Real creature artwork and identity assembly
+
+Connect LAXII to verified local image-generation models. Validate outputs, store asset hashes, link portraits to identity and retain owner-imported artwork distinctly from generated work.
+
+**Acceptance:** real inference output, validated image file, integrity check and restart persistence.
+
+## 4. Living desktop companion
+
+Add polished lightweight 2D states, idle/attention/sleep/reaction animations, pointer and click interactions, speech bubbles, position/size preferences, tray/menu controls, startup preferences and accessible pause/quiet controls.
+
+**Acceptance:** real desktop behavior, low-resource checks, persistence after restart and manual Windows interaction evidence.
+
+## 5. Behaviour, safety and memory
+
+Connect GIFTZ to propose behaviour specifications and code only within a restricted schema. Implement the policy validator, user consent, safe action executor, event history, private per-companion memory and recovery.
+
+**Acceptance:** hostile-output tests, permission tests, cross-companion isolation, restart recovery and verified behavior execution. No arbitrary shell or unrestricted host code.
+
+## 6. Creative specialist expansion
+
+Connect JAZMII for motion/video, NIIKI for VFX/compositing, and GANGZII for sound/voice. Work is carried out by the AI team behind the scenes; users do not operate creative software.
+
+**Acceptance:** each specialist has a compatible local model and runtime, real output and validated persisted assets.
+
+## 7. Distribution and product readiness
+
+Installer, upgrade and uninstall behavior, data preservation, backup/restore, offline testing, accessibility, performance on low-spec Windows devices, dependency/license audit and release evidence.
+
+**Acceptance:** clean Windows installation and upgrade, no unexpected network access, verified backup restore, security review and owner approval.
+
+No future stage should be represented as complete based on source files or parser checks alone. Keep the original local user-data directory intact throughout migration.

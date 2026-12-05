@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Capture and validate one consistent cognitive SQLite snapshot.
+"""Capture and validate one consistent local SQLite database snapshot.
 
-Does NOT snapshot Godot physical state or establish a cross-store barrier.
-Caller must quiesce Godot writers before separately copying user:// data.
+The caller must quiesce writers before snapshotting a live database. This
+utility protects the SQLite file only; it does not claim a cross-store
+transaction or application-level restore test.
 """
 from __future__ import annotations
 import argparse
@@ -40,28 +41,26 @@ def snapshot(source: Path, output: Path) -> None:
                 raise SnapshotError('SQLite snapshot integrity failed')
         with pending.open('rb') as f:
             os.fsync(f.fileno())
-        boundary('before_publish')
-        os.link(pending, output)
-        boundary('after_publish')
-        with sqlite3.connect(f'file:{output.resolve().as_posix()}?mode=ro', uri=True) as installed:
-            if installed.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
-                raise SnapshotError('published SQLite snapshot failed read-back')
-        pending.unlink()
+    boundary('before_publish')
+    # Hard-link publication fails if another actor created the destination.
+    os.link(pending, output)
+    pending.unlink()
+    boundary('after_publish')
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('database', type=Path)
-    parser.add_argument('snapshot', type=Path)
+    parser.add_argument('source', type=Path)
+    parser.add_argument('output', type=Path)
     args = parser.parse_args()
     try:
-        snapshot(args.database, args.snapshot)
-        print('SQLITE SNAPSHOT VERIFIED (COGNITIVE STORE ONLY)')
-        return 0
-    except (OSError, sqlite3.Error, SnapshotError) as exc:
-        print('SNAPSHOT REPAIR REQUIRED:', exc, file=sys.stderr)
+        snapshot(args.source, args.output)
+    except (OSError, SnapshotError, sqlite3.Error) as exc:
+        print(f'ERROR: {exc}', file=sys.stderr)
         return 1
+    print('SNAPSHOT VERIFIED')
+    return 0
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    raise SystemExit(main())
