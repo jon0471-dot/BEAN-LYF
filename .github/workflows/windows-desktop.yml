@@ -77,8 +77,9 @@ jobs:
               throw "Install NSIS, then make makensis.exe available on PATH."
             }
           }
+          $programFilesX86 = [Environment]::GetFolderPath("ProgramFilesX86")
           $candidates = @(
-            (Join-Path ${env:ProgramFiles(x86)} "NSIS"),
+            (Join-Path $programFilesX86 "NSIS"),
             (Join-Path $env:ProgramFiles "NSIS")
           )
           foreach ($candidate in $candidates) {
