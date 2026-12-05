@@ -30,6 +30,8 @@ permissions:
 jobs:
   windows-x64:
     name: Rust, Python worker and NSIS package (self-hosted Windows)
+    # Only run trusted same-repository PRs authored by the repository owner on this persistent machine.
+    if: github.event_name != 'pull_request' || (github.event.pull_request.user.login == 'jon0471-dot' && github.event.pull_request.head.repo.full_name == github.repository)
     # Self-hosted runners do not consume the GitHub-hosted included compute allowance.
     # Register a Windows x64 runner in Repository Settings > Actions > Runners.
     runs-on: [self-hosted, Windows, X64]
