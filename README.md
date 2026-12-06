@@ -69,3 +69,8 @@ Active desktop migration foundation; not yet a release. TypeScript and native bu
 ## M6 RIISHE desktop bridge (candidate)
 
 The active Tauri app now has a private JSON Lines Python child bridge and a chat page. The bridge uses the existing `LocalAIPlatform` and consent-gated conversation service; it does not start an application HTTP listener. Model-backed inference remains unproven without a verified local GGUF model and llama-cli runtime. Windows worker/installer packaging is described in [app/README.md](app/README.md); it has not been run here. The UI never labels missing model responses as generated text.
+
+
+## Universal Creation System 1.0
+
+BEAN LYF is expanding into a cross-platform character creation studio for animals, original fictional characters and user-owned human avatars. See the [Universal Creation System 1.0](UNIVERSAL_CREATION_SYSTEM_1_0.md), [creator data contract](CREATOR_DATA_CONTRACT.md), and [platform and GitHub distribution plan](PLATFORM_DISTRIBUTION.md). These documents define the next implementation stages; they do not claim that image/video generation or mobile builds are already complete.
