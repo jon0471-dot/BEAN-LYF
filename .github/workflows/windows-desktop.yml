@@ -152,6 +152,7 @@ jobs:
           )
           foreach ($candidate in $candidates) {
             if (Test-Path (Join-Path $candidate "makensis.exe")) {
+              $env:PATH = "$candidate;$env:PATH"
               $candidate | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
             }
           }
