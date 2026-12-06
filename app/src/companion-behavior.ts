@@ -1,7 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import "./companion-behavior.css";
-
-type CompanionMood = "idle" | "happy" | "sleeping";
+import { initialLivingState, transitionLiving, moodMessage } from "./living-state";
 
 const app = document.querySelector<HTMLElement>("#app");
 if (!app) throw new Error("BEAN LYF companion root is missing");
@@ -30,7 +29,9 @@ function attachLivingBehaviour(): void {
   const companionId = surface.dataset.companionId;
   if (!bubble || !creature || !petButton || !actions || !companionId) return;
 
-  let mood: CompanionMood = surface.dataset.resting === "true" ? "sleeping" : "idle";
+  const personality = surface.dataset.personality ?? "";
+  const name = surface.dataset.name ?? "Companion";
+  let living = initialLivingState(surface.dataset.resting === "true");
   let moodReset: number | undefined;
   const eyes = Array.from(creature.querySelectorAll<HTMLElement>(".creature-eye"));
 
@@ -41,11 +42,11 @@ function attachLivingBehaviour(): void {
     bubble.classList.add("bubble-pop");
   };
 
-  const setMood = (next: CompanionMood): void => {
-    mood = next;
-    surface.dataset.mood = mood;
-    surface.dataset.resting = String(mood === "sleeping");
-    const sleeping = mood === "sleeping";
+  const setMood = (next: typeof living.mood): void => {
+    living = { ...living, mood: next };
+    surface.dataset.mood = next;
+    surface.dataset.resting = String(next === "sleeping");
+    const sleeping = next === "sleeping";
     petButton.textContent = sleeping ? "♡ Wake up" : "♡ Say hello";
     petButton.setAttribute("aria-label", sleeping ? "Wake companion" : "Say hello to companion");
     const napButton = actions.querySelector<HTMLButtonElement>("[data-mood-toggle]");
@@ -84,19 +85,17 @@ function attachLivingBehaviour(): void {
     window.clearTimeout(moodReset);
     try {
       await recordInteraction();
-      if (mood === "sleeping") {
-        setMood("idle");
-        setBubble("I'm awake. Hello again!");
-        return;
+      if (living.mood === "sleeping") {
+        living = transitionLiving(living, "wake", personality);
+      } else {
+        living = transitionLiving(living, "pet", personality);
       }
-      setMood("happy");
-      setBubble("A tiny bounce, just for you.");
-      creature.classList.remove("bounce");
-      void creature.offsetWidth;
-      creature.classList.add("bounce");
+      setMood(living.mood);
+      setBubble(moodMessage(living.mood, name));
       moodReset = window.setTimeout(() => {
-        if (mood === "happy") setMood("idle");
-      }, 1500);
+        living = transitionLiving(living, "settle", personality);
+        setMood(living.mood);
+      }, 1700);
     } catch {
       setBubble("I couldn't save that interaction. Please try again.");
     }
@@ -110,25 +109,26 @@ function attachLivingBehaviour(): void {
   napButton.setAttribute("aria-label", "Put companion to sleep");
   napButton.setAttribute("aria-pressed", "false");
   petButton.insertAdjacentElement("afterend", napButton);
-  setMood(mood);
-  setBubble(mood === "sleeping" ? "Taking a quiet little nap. Wake me when you need me." : "Tap me for a little hello.");
+  setMood(living.mood);
+  setBubble(living.mood === "sleeping" ? moodMessage("sleeping", name) : "Tap to pet or say hello.");
 
   petButton.addEventListener("click", () => { void react(); });
   creature.addEventListener("click", () => { void react(); });
   napButton.addEventListener("click", async () => {
     window.clearTimeout(moodReset);
-    const resting = mood !== "sleeping";
+    const resting = living.mood !== "sleeping";
     try {
       await persistResting(resting);
-      setMood(resting ? "sleeping" : "idle");
-      setBubble(resting ? "Taking a quiet little nap. Wake me when you need me." : "Rest time is over. I'm here!");
+      living = transitionLiving(living, resting ? "nap" : "wake", personality);
+      setMood(living.mood);
+      setBubble(moodMessage(living.mood, name));
     } catch {
       setBubble("I couldn't save that change. Please try again.");
     }
   });
 
   surface.addEventListener("pointermove", (event: PointerEvent) => {
-    if (mood === "sleeping" || eyes.length === 0) return;
+    if (living.mood === "sleeping" || eyes.length === 0) return;
     const bounds = creature.getBoundingClientRect();
     if (bounds.width <= 0 || bounds.height <= 0) return;
     const centerX = bounds.left + bounds.width / 2;
@@ -143,6 +143,23 @@ function attachLivingBehaviour(): void {
   surface.addEventListener("pointerleave", () => {
     for (const eye of eyes) eye.style.translate = "0 0";
   });
+
+  // Only this window's visibility is observed; no global input hooks or background tracking.
+  // Paused when hidden, sleeping or reduced-motion is requested.
+  const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+  let attentionTick = 0;
+  const idleTimer = window.setInterval(() => {
+    if (!surface.isConnected) { window.clearInterval(idleTimer); return; }
+    if (document.hidden || reducedMotion?.matches || living.mood !== "idle") return;
+    attentionTick += 1;
+    if (attentionTick % 3 !== 0) return;
+    living = transitionLiving(living, "attention", personality);
+    setMood(living.mood);
+    moodReset = window.setTimeout(() => {
+      living = transitionLiving(living, "settle", personality);
+      setMood(living.mood);
+    }, 1100);
+  }, 4200);
 }
 
 const observer = new MutationObserver(attachLivingBehaviour);

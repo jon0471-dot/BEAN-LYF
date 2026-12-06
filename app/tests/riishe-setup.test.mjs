@@ -37,5 +37,12 @@ test('missing locked RIISHE model displays local setup without HTML injection or
   assert.match(setup.textContent, /Qwen3.5-9B-Q4_K_M.gguf/);
   assert.equal(setup.querySelector('img'), null);
   assert.equal(calls.filter(x => x === 'riishe_request').length, 1);
+  const selector = dom.window.document.querySelector('#chat-specialist');
+  selector.value = 'LAXII'; selector.dispatchEvent(new dom.window.Event('change'));
+  assert.equal(dom.window.document.querySelector('#chat-send').disabled, true);
+  dom.window.document.querySelector('#chat-prompt').value = 'make an image';
+  dom.window.document.querySelector('#chat-form').dispatchEvent(new dom.window.Event('submit', { cancelable: true }));
+  await tick();
+  assert.equal(calls.filter(x => x === 'riishe_request').length, 1, 'unavailable specialist never routes through RIISHE');
   dom.window.close();
 });
