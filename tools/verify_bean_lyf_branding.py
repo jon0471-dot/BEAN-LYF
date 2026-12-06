@@ -12,7 +12,7 @@ EXPECTED = {
     "bean-lyf-logo-light.png": (435, 132),
     "bean-lyf-app-icon.png": (512, 512),
 }
-PNG_SIGNATURE = b"\\x89PNG\\r\\n\\x1a\\n"
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
 def dimensions(path: Path) -> tuple[int, int]:
@@ -41,7 +41,7 @@ def main() -> int:
         else:
             print(f"OK {name}: {actual[0]}x{actual[1]} ({path.stat().st_size} bytes)")
     if problems:
-        print("\\n".join(problems), file=sys.stderr)
+        print("\n".join(problems), file=sys.stderr)
         return 1
     print("All original BEAN LYF branding masters verified.")
     return 0
