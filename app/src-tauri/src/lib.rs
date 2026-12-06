@@ -716,6 +716,91 @@ mod tests {
     }
 
     #[test]
+    fn legacy_v2_migration_preserves_identity_activity_state_settings_and_ai_memory() {
+        use rusqlite::{params, Connection};
+        use std::fs;
+        let root = std::env::temp_dir().join(format!("bean-lyf-m83-legacy-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(root.join("ai/platform")).unwrap();
+        let ai_memory = root.join("ai/platform/bean-ai.sqlite3");
+        let memory = Connection::open(&ai_memory).unwrap();
+        memory.execute_batch("CREATE TABLE memory_records (owner_id TEXT, content TEXT);
+            INSERT INTO memory_records VALUES ('legacy-1','private old memory');").unwrap();
+        drop(memory);
+        let memory_bytes = fs::read(&ai_memory).unwrap();
+        let old = Connection::open(root.join("bean-lyf.sqlite3")).unwrap();
+        old.execute_batch("CREATE TABLE companions (
+            id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, appearance TEXT NOT NULL,
+            personality TEXT NOT NULL, purpose TEXT NOT NULL, accent TEXT NOT NULL,
+            is_active INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        ); CREATE TABLE activity (id INTEGER PRIMARY KEY AUTOINCREMENT, companion_id TEXT,
+            kind TEXT NOT NULL, summary TEXT NOT NULL, created_at TEXT NOT NULL);
+        CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL);
+        CREATE TABLE companion_state (companion_id TEXT PRIMARY KEY, resting INTEGER NOT NULL,
+            interaction_count INTEGER NOT NULL, last_interacted_at TEXT, updated_at TEXT NOT NULL);
+        PRAGMA user_version = 2;").unwrap();
+        old.execute("INSERT INTO companions VALUES (?1,?2,?3,?4,?5,?6,1,?7,?8)",
+            params!["legacy-1","Miso","cloud fox","gentle","company","#c99b52","created-before","updated-before"]).unwrap();
+        old.execute("INSERT INTO companion_state VALUES ('legacy-1',1,7,'last-before','state-before')", []).unwrap();
+        old.execute("INSERT INTO activity(companion_id,kind,summary,created_at) VALUES ('legacy-1','pet','hello','activity-before')", []).unwrap();
+        old.execute("INSERT INTO settings VALUES ('theme','night','settings-before')", []).unwrap();
+        drop(old);
+        for _ in 0..2 {
+            let db = super::open_database(&root).unwrap();
+            let companions = super::read_companions(&db).unwrap();
+            assert_eq!(companions.len(), 1);
+            let c = &companions[0];
+            assert_eq!(c.id, "legacy-1");
+            assert_eq!(c.name, "Miso");
+            assert_eq!(c.appearance, "cloud fox");
+            assert_eq!(c.personality, "gentle");
+            assert_eq!(c.purpose, "company");
+            assert_eq!(c.accent, "#c99b52");
+            assert_eq!(c.created_at, "created-before");
+            assert_eq!(c.updated_at, "updated-before");
+            assert!(c.resting); assert_eq!(c.interaction_count, 7);
+            assert_eq!(c.last_interacted_at.as_deref(), Some("last-before"));
+            let count: i64 = db.query_row("SELECT COUNT(*) FROM activity",[],|r|r.get(0)).unwrap();
+            assert_eq!(count, 1);
+            let setting: String = db.query_row("SELECT value FROM settings WHERE key='theme'",[],|r|r.get(0)).unwrap();
+            assert_eq!(setting, "night");
+            for table in ["artwork_reviews","companion_portraits","portrait_history"] {
+                let exists: i64 = db.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
+                    [table],|r|r.get(0)).unwrap();
+                assert_eq!(exists, 1);
+            }
+            let version: i64 = db.query_row("PRAGMA user_version",[],|r|r.get(0)).unwrap();
+            assert_eq!(version, 3);
+            drop(db);
+            assert_eq!(fs::read(&ai_memory).unwrap(), memory_bytes);
+            let preserved = Connection::open(&ai_memory).unwrap();
+            let content: String = preserved.query_row("SELECT content FROM memory_records WHERE owner_id='legacy-1'",
+                [], |r| r.get(0)).unwrap();
+            assert_eq!(content, "private old memory");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn malformed_existing_artwork_table_rolls_back_v3_migration() {
+        use rusqlite::Connection;
+        use std::fs;
+        let root = std::env::temp_dir().join(format!("bean-lyf-m83-bad-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let file = root.join("bean-lyf.sqlite3");
+        let db = Connection::open(&file).unwrap();
+        db.execute_batch("CREATE TABLE artwork_reviews (wrong_column TEXT); PRAGMA user_version=2;").unwrap();
+        drop(db);
+        assert!(super::open_database(&root).is_err());
+        let unchanged = Connection::open(&file).unwrap();
+        let version: i64 = unchanged.query_row("PRAGMA user_version",[],|r|r.get(0)).unwrap();
+        assert_eq!(version, 2);
+        let new_table: i64 = unchanged.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name='portrait_history'",[],|r|r.get(0)).unwrap();
+        assert_eq!(new_table, 0);
+        drop(unchanged);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn companion_state_survives_reopen_and_records_interactions() {
         use rusqlite::params;
         use std::fs;
