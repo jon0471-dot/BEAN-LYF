@@ -262,6 +262,7 @@ struct LocalStatus {
     data_directory: String,
     database_file: String,
     companion_count: usize,
+    companion_always_on_top: bool,
 }
 
 fn timestamp() -> String {
@@ -726,6 +727,12 @@ fn local_status(state: State<'_, AppState>) -> Result<LocalStatus, String> {
         data_directory: state.data_dir.to_string_lossy().into_owned(),
         database_file: "bean-lyf.sqlite3".to_string(),
         companion_count: companions.len(),
+        companion_always_on_top: companion_on_top(
+            &state
+                .connection
+                .lock()
+                .map_err(|_| "database lock poisoned".to_string())?,
+        ),
     })
 }
 
@@ -763,12 +770,73 @@ fn create_companion_backup(state: State<'_, AppState>) -> Result<String, String>
     Ok(path.to_string_lossy().into_owned())
 }
 
+const COMPANION_POSITION: &str = "companion.window.position";
+const COMPANION_TOP: &str = "companion.window.always_on_top";
+
+fn companion_position(db: &Connection) -> Option<(i32, i32)> {
+    let value: String = db
+        .query_row(
+            "SELECT value FROM settings WHERE key=?1",
+            [COMPANION_POSITION],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()??;
+    let [x, y]: [i32; 2] = serde_json::from_str(&value).ok()?;
+    ((-20000..=20000).contains(&x) && (-20000..=20000).contains(&y)).then_some((x, y))
+}
+
+fn companion_on_top(db: &Connection) -> bool {
+    db.query_row(
+        "SELECT value FROM settings WHERE key=?1",
+        [COMPANION_TOP],
+        |r| r.get::<_, String>(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .as_deref()
+        != Some("false")
+}
+
 #[tauri::command]
-async fn open_companion_window(app: AppHandle) -> Result<(), String> {
+fn set_companion_always_on_top(
+    enabled: bool,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let window = app
+        .get_webview_window("companion")
+        .ok_or("Companion window is not open")?;
+    window
+        .set_always_on_top(enabled)
+        .map_err(|e| e.to_string())?;
+    state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?
+        .execute(
+            "INSERT INTO settings(key,value,updated_at) VALUES (?1,?2,?3)
+            ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
+            params![COMPANION_TOP, enabled.to_string(), timestamp()],
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn open_companion_window(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let (position, on_top) = {
+        let db = state
+            .connection
+            .lock()
+            .map_err(|_| "database lock poisoned".to_string())?;
+        (companion_position(&db), companion_on_top(&db))
+    };
     if let Some(window) = app.get_webview_window("companion") {
         window.show().map_err(|error| error.to_string())?;
         window
-            .set_always_on_top(true)
+            .set_always_on_top(on_top)
             .map_err(|error| error.to_string())?;
         window.set_focus().map_err(|error| error.to_string())?;
         window
@@ -776,28 +844,43 @@ async fn open_companion_window(app: AppHandle) -> Result<(), String> {
             .map_err(|error| error.to_string())?;
         return Ok(());
     }
-    WebviewWindowBuilder::new(&app, "companion", WebviewUrl::App("companion.html".into()))
-        .title("BEAN LYF Companion")
-        .inner_size(340.0, 390.0)
-        .min_inner_size(280.0, 320.0)
-        .resizable(true)
-        .decorations(false)
-        .transparent(true)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .shadow(false)
+    let mut builder =
+        WebviewWindowBuilder::new(&app, "companion", WebviewUrl::App("companion.html".into()))
+            .title("BEAN LYF Companion")
+            .inner_size(340.0, 390.0)
+            .min_inner_size(280.0, 320.0)
+            .resizable(true)
+            .decorations(false)
+            .transparent(true)
+            .always_on_top(on_top)
+            .skip_taskbar(true)
+            .shadow(false);
+    if let Some((x, y)) = position {
+        builder = builder.position(x as f64, y as f64);
+    }
+    builder
         .build()
         .map(|_| ())
         .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-fn open_main_window(app: AppHandle) -> Result<(), String> {
+fn open_main_window(app: AppHandle, page: Option<String>) -> Result<(), String> {
     let window = app
         .get_webview_window("main")
         .ok_or_else(|| "main window not found".to_string())?;
     window.show().map_err(|error| error.to_string())?;
-    window.set_focus().map_err(|error| error.to_string())
+    window.set_focus().map_err(|error| error.to_string())?;
+    // Only fixed built-in navigation is allowed; no page string becomes executable JS.
+    let event = match page.as_deref() {
+        Some("riishe") => Some("window.dispatchEvent(new Event('bean-open-riishe'))"),
+        Some("settings") => Some("window.dispatchEvent(new Event('bean-open-settings'))"),
+        _ => None,
+    };
+    if let Some(script) = event {
+        window.eval(script).map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -835,6 +918,7 @@ pub fn run() {
             open_companion_window,
             open_main_window,
             close_companion_window,
+            set_companion_always_on_top,
             riishe_request,
             artwork_state,
             artwork_preview,
@@ -843,6 +927,21 @@ pub fn run() {
             reject_artwork,
             restore_previous_portrait
         ])
+        .on_window_event(|window, event| {
+            if window.label() != "companion" { return; }
+            if let tauri::WindowEvent::Moved(position) = event {
+                if !(-20000..=20000).contains(&position.x) || !(-20000..=20000).contains(&position.y) { return; }
+                if let Some(state) = window.app_handle().try_state::<AppState>() {
+                    if let Ok(db) = state.connection.lock() {
+                        let value = serde_json::json!([position.x, position.y]).to_string();
+                        let _ = db.execute("INSERT INTO settings(key,value,updated_at) VALUES (?1,?2,?3)
+                            ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at
+                            WHERE settings.value <> excluded.value",
+                            params![COMPANION_POSITION, value, timestamp()]);
+                    }
+                }
+            }
+        })
         .run(tauri::generate_context!())
         .expect("BEAN LYF desktop runtime failed");
 }
@@ -850,6 +949,39 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{bounded_text, record_interaction_state, set_resting_state, validate_accent};
+
+    #[test]
+    fn companion_window_settings_survive_reopen_without_changing_identity() {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().to_path_buf();
+        let db = super::open_database(&data).unwrap();
+        db.execute("INSERT INTO companions(id,name,appearance,personality,purpose,accent,is_active,created_at,updated_at)
+            VALUES ('one','Miso','fox','gentle','company','#c99b52',1,'now','now')", []).unwrap();
+        assert_eq!(super::companion_position(&db), None);
+        assert!(super::companion_on_top(&db));
+        db.execute(
+            "INSERT INTO settings(key,value,updated_at) VALUES (?1,?2,'now')",
+            rusqlite::params![super::COMPANION_POSITION, "[240,180]"],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO settings(key,value,updated_at) VALUES (?1,?2,'now')",
+            rusqlite::params![super::COMPANION_TOP, "false"],
+        )
+        .unwrap();
+        drop(db);
+        let reopened = super::open_database(&data).unwrap();
+        assert_eq!(super::companion_position(&reopened), Some((240, 180)));
+        assert!(!super::companion_on_top(&reopened));
+        assert_eq!(super::read_companions(&reopened).unwrap()[0].name, "Miso");
+        reopened
+            .execute(
+                "UPDATE settings SET value='[2147483647,0]' WHERE key=?1",
+                [super::COMPANION_POSITION],
+            )
+            .unwrap();
+        assert_eq!(super::companion_position(&reopened), None);
+    }
 
     #[test]
     fn rejects_blank_companion_fields() {

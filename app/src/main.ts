@@ -36,6 +36,7 @@ interface LocalStatus {
   dataDirectory: string;
   databaseFile: string;
   companionCount: number;
+  companionAlwaysOnTop?: boolean;
 }
 
 const appRoot = document.querySelector<HTMLDivElement>("#app");
@@ -237,6 +238,14 @@ function chatPageMarkup(): string {
     <section id="chat-model-setup" aria-label="Local RIISHE model setup" hidden></section>
     <label><input type="checkbox" id="chat-consent" ${chatConsent ? "checked" : ""}> Save and read this conversation on this device</label>
     <div><button class="secondary-button" id="chat-history">Read saved conversation</button> <button class="secondary-button" id="chat-list">Saved conversations</button> <button class="secondary-button" id="chat-new">New conversation</button></div>
+    <label for="chat-specialist">AI team</label><select id="chat-specialist" aria-describedby="chat-specialist-status">
+      <option value="RIISHE">RIISHE · local conversation and coordination</option>
+      <option value="GIFTZ">GIFTZ · coding (runtime not installed)</option>
+      <option value="LAXII">LAXII · images (runtime not verified)</option>
+      <option value="JAZMII">JAZMII · motion (runtime not installed)</option>
+      <option value="NIIKI">NIIKI · effects (runtime not installed)</option>
+      <option value="GANGZII">GANGZII · audio (runtime not installed)</option>
+    </select><p id="chat-specialist-status" role="status">RIISHE handles local conversation when its approved model is installed. Other specialists cannot run until their verified local runtimes are integrated.</p>
     <div id="chat-saved" aria-label="Saved local conversations"></div>
     ${creationMode ? `<section class="creation-brief"><span class="eyebrow">EVOLVING BRIEF · IN THIS SESSION</span><p id="creation-brief-text"></p><div class="chat-actions"><button type="button" class="secondary-button" id="chat-propose">Prepare identity for review</button><button type="button" class="secondary-button" id="chat-reject">Reject proposal</button></div><div id="chat-proposal"></div></section>` : `<button class="secondary-button" type="button" id="chat-create">Create with RIISHE</button>`}
     <div class="chat-messages" id="chat-messages" aria-live="polite"></div>
@@ -388,9 +397,19 @@ function bindChat(): void {
   appRoot?.querySelector<HTMLElement>("#chat-stop")?.addEventListener("click", async () => {
     if (activeChatId) await riishe("chat.cancel", { request_id: activeChatId });
   });
+  const specialist = appRoot?.querySelector<HTMLSelectElement>("#chat-specialist");
+  specialist?.addEventListener("change", () => {
+    const enabled = specialist.value === "RIISHE";
+    const info = appRoot?.querySelector<HTMLElement>("#chat-specialist-status");
+    if (info) info.textContent = enabled
+      ? "RIISHE handles local conversation when its approved model is installed."
+      : `${specialist.value} is not connected to a verified local runtime. No request will be sent.`;
+    const send = appRoot?.querySelector<HTMLButtonElement>("#chat-send");
+    if (send) send.disabled = !enabled;
+  });
   panel.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (activeChatId) return;
+    if (activeChatId || specialist?.value !== "RIISHE") return;
     const promptInput = appRoot?.querySelector<HTMLTextAreaElement>("#chat-prompt");
     const prompt = promptInput?.value.trim() ?? "";
     if (!prompt || prompt.length > 60000) return;
@@ -693,7 +712,7 @@ function renderShell(): void {
 
 function companionWindowMarkup(active: Companion | undefined): string {
   if (!active) return `<div class="companion-window empty-companion"><div class="companion-window-top"><span>BEAN LYF</span><button data-close aria-label="Close">×</button></div><div class="empty-symbol">✳</div><h2>Your companion is waiting.</h2><button class="companion-pill" data-open-main>Create a companion</button></div>`;
-  return `<div class="companion-window" data-companion-id="${escapeHtml(active.id)}" data-resting="${active.resting ? "true" : "false"}" data-interaction-count="${active.interactionCount}" style="--creature-accent:${safeAccent(active.accent)}"><div class="companion-window-top" data-tauri-drag-region><span>BEAN <b>LYF</b></span><div class="window-controls"><button data-open-main title="Open BEAN LYF">↗</button><button data-close title="Close companion">×</button></div></div><div class="companion-bubble" id="companion-bubble">RIISHE replies will appear here after a completed chat turn.</div><button class="floating-creature-button" id="floating-creature" data-portrait="${escapeHtml(active.id)}" aria-label="Pet ${escapeHtml(active.name)}">${avatarMarkup(active.accent, "floating")}</button><div class="companion-window-name">${escapeHtml(active.name)}</div><div class="companion-window-caption">${escapeHtml(active.personality)}</div><div class="companion-window-actions"><button class="companion-pill" data-pet>♡ Say hello</button><button class="companion-icon-button" data-open-main title="Open BEAN LYF">✧</button></div></div>`;
+  return `<div class="companion-window" data-companion-id="${escapeHtml(active.id)}" data-name="${escapeHtml(active.name)}" data-personality="${escapeHtml(active.personality)}" data-resting="${active.resting ? "true" : "false"}" data-interaction-count="${active.interactionCount}" style="--creature-accent:${safeAccent(active.accent)}"><div class="companion-window-top" data-tauri-drag-region><span data-tauri-drag-region>BEAN <b>LYF</b> · drag here</span><div class="window-controls"><details class="companion-menu"><summary aria-label="Companion controls">⋯</summary><div class="companion-menu-items"><button data-open-section="riishe">Chat</button><button data-open-section="settings">Settings</button><button data-top-toggle aria-pressed="${localStatus?.companionAlwaysOnTop !== false}">Stay on top: ${localStatus?.companionAlwaysOnTop !== false ? "On" : "Off"}</button><button data-close>Hide companion</button></div></details><button data-open-main title="Open BEAN LYF">↗</button><button data-close title="Close companion">×</button></div></div><div class="companion-bubble" id="companion-bubble">RIISHE replies will appear here after a completed chat turn.</div><button class="floating-creature-button" id="floating-creature" data-portrait="${escapeHtml(active.id)}" aria-label="Pet ${escapeHtml(active.name)}">${avatarMarkup(active.accent, "floating")}</button><div class="companion-window-name">${escapeHtml(active.name)}</div><div class="companion-window-caption">${escapeHtml(active.personality)}</div><div class="companion-window-actions"><button class="companion-pill" data-pet>♡ Say hello</button><button class="companion-icon-button" data-open-main title="Open BEAN LYF">✧</button></div></div>`;
 }
 
 async function renderCompanionWindow(): Promise<void> {
@@ -711,6 +730,21 @@ async function renderCompanionWindow(): Promise<void> {
     button.addEventListener("click", async () => {
       if (isDesktop) await invoke("open_main_window");
     });
+  });
+  appRoot.querySelectorAll<HTMLButtonElement>("[data-open-section]").forEach((button) => {
+    button.addEventListener("click", () => {
+      if (isDesktop) void invoke("open_main_window", { page: button.dataset.openSection });
+    });
+  });
+  appRoot.querySelector<HTMLButtonElement>("[data-top-toggle]")?.addEventListener("click", async (event) => {
+    const button = event.currentTarget as HTMLButtonElement;
+    const enabled = button.getAttribute("aria-pressed") !== "true";
+    if (!isDesktop) return;
+    try {
+      await invoke("set_companion_always_on_top", { enabled });
+      button.setAttribute("aria-pressed", String(enabled));
+      button.textContent = `Stay on top: ${enabled ? "On" : "Off"}`;
+    } catch (error) { toast(`Couldn't save companion window setting: ${String(error)}`); }
   });
   if (active) {
     document.title = `${active.name} · BEAN LYF`;
@@ -730,4 +764,6 @@ async function start(): Promise<void> {
   renderShell();
 }
 
+window.addEventListener("bean-open-riishe", () => { if (!companionSurface) navigate("riishe"); });
+window.addEventListener("bean-open-settings", () => { if (!companionSurface) navigate("settings"); });
 void start();
