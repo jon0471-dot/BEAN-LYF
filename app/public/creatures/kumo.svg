@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Kumo fluffy cloud companion">
+<style>.eye{animation:blink 5.3s infinite;transform-box:fill-box;transform-origin:center}@keyframes blink{0%,92%,96%,100%{transform:scaleY(1)}93%,95%{transform:scaleY(.1)}}@media(prefers-reduced-motion:reduce){.eye{animation:none}}</style>
+<defs><linearGradient id="cloud" x2="0" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#c9dbe0"/></linearGradient></defs>
+<path d="M47 170c-24-8-27-42-7-57 9-7 20-9 30-7-2-26 17-48 43-49 19-28 57-25 75-3 12 13 13 29 9 42 27 0 45 21 42 46-2 19-14 33-34 38-23 5-46 4-57-2-12 15-29 23-47 17-15 10-37 9-54-3Z" fill="url(#cloud)" stroke="#9bb9c2" stroke-width="5"/>
+<path d="M41 169c-5 22-19 36-29 38 22 4 40-5 49-21" fill="#dbe9eb" stroke="#9bb9c2" stroke-width="4"/>
+<ellipse class="eye" cx="104" cy="130" rx="6" ry="8" fill="#435969"/><ellipse class="eye" cx="158" cy="130" rx="6" ry="8" fill="#435969"/>
+<path d="M122 153q10 8 20 0" fill="none" stroke="#63818a" stroke-width="4" stroke-linecap="round"/>
+<path d="M84 84c8-12 17-17 27-17" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round"/>
+</svg>

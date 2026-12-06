@@ -44,8 +44,10 @@ def snapshot(source: Path, output: Path) -> None:
     boundary('before_publish')
     # Hard-link publication fails if another actor created the destination.
     os.link(pending, output)
-    pending.unlink()
+    # Retain the pending inode until post-publication checks complete: an
+    # interruption must leave evidence for inspection, not silently succeed.
     boundary('after_publish')
+    pending.unlink()
 
 
 def main() -> int:

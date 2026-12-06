@@ -1,7 +1,11 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import "./styles.css";
 
-type Page = "home" | "riishe" | "create" | "companions" | "ai-team" | "library" | "settings";
+const beanLyfDarkLogo = new URL("./assets/bean-lyf-logo-dark.png", import.meta.url).href;
+const beanLyfLightLogo = new URL("./assets/bean-lyf-logo-light.png", import.meta.url).href;
+const beanLyfAppIcon = new URL("./assets/bean-lyf-app-icon.png", import.meta.url).href;
+
+type Page = "home" | "riishe" | "create" | "companions" | "collection" | "ai-team" | "library" | "settings";
 
 interface Companion {
   id: string;
@@ -24,6 +28,12 @@ interface CompanionDraft {
   personality: string;
   purpose: string;
   accent: string;
+}
+
+interface FreeCreature {
+  presetId: string; name: string; appearance: string; personality: string; purpose: string;
+  description: string; preferredInteraction: string; accent: string;
+  companionId: string | null; favorite: boolean; isActive: boolean;
 }
 
 interface ArtworkState { pending: Array<{assetId: string; status: string}>; currentAssetId: string | null;
@@ -49,6 +59,7 @@ const navItems: Array<{ id: Page; label: string; icon: string }> = [
   { id: "create", label: "Create a companion", icon: "✳" },
   { id: "riishe", label: "RIISHE chat", icon: "✧" },
   { id: "companions", label: "My companions", icon: "◉" },
+  { id: "collection", label: "Free creatures", icon: "✦" },
   { id: "ai-team", label: "AI team", icon: "✧" },
   { id: "library", label: "Library", icon: "▤" },
   { id: "settings", label: "Settings", icon: "⚙" },
@@ -60,6 +71,8 @@ let reviewRequest = 0;
 let companions: Companion[] = [];
 let localStatus: LocalStatus | null = null;
 let toastTimer: number | undefined;
+let freeCreatures: FreeCreature[] = [];
+let selectedPreset = "beryl";
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (char) => ({
@@ -117,7 +130,13 @@ async function refreshData(): Promise<void> {
   };
 }
 
-function avatarMarkup(accent: string, size = "large"): string {
+const builtInIds = new Set(["beryl", "kumo", "pip", "lumi", "moss", "nova"]);
+function builtInImage(presetId: string, name: string): string {
+  return builtInIds.has(presetId) ? '<img src="/creatures/' + presetId + '.svg" alt="Original 2D illustration of ' + escapeHtml(name) + '" draggable="false" />' : "";
+}
+function avatarMarkup(accent: string, size = "large", id = "", name = "companion"): string {
+  const presetId = freeCreatures.find((item) => item.companionId === id)?.presetId ?? "";
+  if (builtInIds.has(presetId)) return '<div class="creature-avatar ' + size + ' built-in-art" aria-label="' + escapeHtml(name) + ' illustration">' + builtInImage(presetId, name) + '</div>';
   const color = safeAccent(accent);
   return `<div class="creature-avatar ${size}" style="--creature-accent:${color}" aria-label="Illustrated companion preview">
     <span class="creature-ear ear-left"></span><span class="creature-ear ear-right"></span>
@@ -131,7 +150,7 @@ function shellMarkup(): string {
   return `
     <div class="app-shell">
       <aside class="sidebar">
-        <div class="brand-lockup"><div class="brand-mark">b.</div><div><div class="brand-name">BEAN <span>LYF</span></div><div class="brand-subtitle">YOUR LITTLE UNIVERSE</div></div></div>
+        <div class="brand-lockup"><picture><source srcset="' + beanLyfLightLogo + '" media="(prefers-color-scheme: light)" /><img class="brand-logo-image" src="' + beanLyfDarkLogo + '" alt="BEAN LYF — Your little universe" /></picture></div>
         <div class="sidebar-label">WORKSPACE</div>
         <nav class="nav-list" aria-label="Main navigation">
           ${navItems.map((item) => `<button class="nav-item ${currentPage === item.id ? "active" : ""}" data-page="${item.id}"><span class="nav-icon">${item.icon}</span><span>${item.label}</span>${item.id === "create" ? '<span class="nav-plus">+</span>' : ""}</button>`).join("")}
@@ -144,7 +163,7 @@ function shellMarkup(): string {
       <main class="main-area">
         <header class="topbar">
           <div class="breadcrumb"><span>BEAN LYF</span><i>/</i><strong>${navItems.find((item) => item.id === currentPage)?.label ?? "Home"}</strong></div>
-          <div class="topbar-right"><span class="local-indicator"><span></span> LOCAL SPACE</span><div class="profile-dot">B</div></div>
+          <div class="topbar-right"><span class="local-indicator"><span></span> LOCAL SPACE</span><div class="profile-dot"><img src="' + beanLyfAppIcon + '" alt="BEAN LYF" /></div></div>
         </header>
         <section class="page-content" id="page-content">${pageMarkup(active)}</section>
       </main>
@@ -156,6 +175,7 @@ function pageMarkup(active: Companion | undefined): string {
     case "create": return createPageMarkup();
     case "riishe": return chatPageMarkup();
     case "companions": return companionsPageMarkup();
+    case "collection": return freeCollectionPageMarkup();
     case "ai-team": return aiTeamPageMarkup();
     case "library": return libraryPageMarkup();
     case "settings": return settingsPageMarkup();
@@ -175,7 +195,7 @@ function homePageMarkup(active: Companion | undefined): string {
     <div class="welcome-row compact"><div><div class="eyebrow">YOUR LITTLE UNIVERSE</div><h1>Good to see you <em>again.</em></h1><p class="lead">A little company makes the day better.</p></div><div class="welcome-stamp">LYF<br><span>01</span></div></div>
     <div class="companion-hero-card">
       <div class="companion-copy"><div class="eyebrow">YOUR ACTIVE COMPANION</div><div class="companion-name-row"><h2>${escapeHtml(active.name)}</h2><span class="active-pill">${active.resting ? "RESTING" : "AT HOME"}</span></div><p>${escapeHtml(active.personality)}</p><div class="companion-meta"><span>✧ ${escapeHtml(active.purpose)}</span><span>♡ ${active.interactionCount} little hello${active.interactionCount === 1 ? "" : "s"}</span><span>◉ Saved on this device</span></div><div class="hero-actions"><button class="primary-button" data-action="open-companion">Bring ${escapeHtml(active.name)} to desktop <span>↗</span></button><button class="quiet-button" data-page="companions">View identity</button></div></div>
-      <div class="hero-art" style="--creature-accent:${safeAccent(active.accent)}"><div data-portrait="${escapeHtml(active.id)}">${avatarMarkup(active.accent, "hero")}</div><div class="hero-art-caption"><span class="online-dot"></span> YOUR COMPANION</div></div>
+      <div class="hero-art" style="--creature-accent:${safeAccent(active.accent)}"><div data-portrait="${escapeHtml(active.id)}">${avatarMarkup(active.accent, "hero", active.id, active.name)}</div><div class="hero-art-caption"><span class="online-dot"></span> YOUR COMPANION</div></div>
     </div>
     <div class="dashboard-grid"><article class="dashboard-card"><div class="card-kicker">IDENTITY</div><h3>One of a kind.</h3><p>${escapeHtml(active.appearance)}</p><button class="text-button" data-page="companions">Open companion profile →</button></article><article class="dashboard-card"><div class="card-kicker">AI TEAM</div><h3>Creation is a team effort.</h3><p>RIISHE coordinates your ideas with the BEAN specialist systems.</p><button class="text-button" data-page="ai-team">Explore the team →</button></article><article class="dashboard-card"><div class="card-kicker">YOUR LIBRARY</div><h3>${companions.length} companion ${companions.length === 1 ? "identity" : "identities"}</h3><p>Your saved companions and their portable identity packages.</p><button class="text-button" data-page="library">Open library →</button></article></div>`;
 }
@@ -197,7 +217,76 @@ function createPageMarkup(): string {
 
 function companionsPageMarkup(): string {
   if (!companions.length) return `<div class="page-intro"><div class="eyebrow">YOUR CREATURES</div><h1>My <em>companions.</em></h1><p class="lead">Every companion begins with an idea.</p></div><div class="empty-state"><div class="empty-symbol">◉</div><h2>No companions yet</h2><p>Create your first identity to see it here.</p><button class="primary-button" data-go="create">Create a companion →</button></div>`;
-  return `<div class="page-intro"><div class="eyebrow">YOUR CREATURES</div><h1>My <em>companions.</em></h1><p class="lead">The identities you have created and saved on this device.</p></div><div class="companion-list">${companions.map((item) => `<article class="companion-list-card"><div class="list-avatar" data-portrait="${escapeHtml(item.id)}">${avatarMarkup(item.accent, "small")}</div><div class="list-copy"><div class="list-title-row"><h2>${escapeHtml(item.name)}</h2>${item.isActive ? '<span class="active-pill">ACTIVE</span>' : ""}</div><p>${escapeHtml(item.personality)}</p><small>${escapeHtml(item.appearance)}</small></div><div class="list-actions"><button class="secondary-button" data-review="${escapeHtml(item.id)}" type="button" aria-label="Review artwork for ${escapeHtml(item.name)}">Review artwork</button>${item.isActive ? '<span class="current-label">CURRENT COMPANION</span>' : `<button class="secondary-button" data-activate="${item.id}">Make active</button>`}</div></article>`).join("")}</div><section id="artwork-review" class="artwork-review" aria-label="Companion artwork review" aria-live="polite"></section><button class="secondary-button add-another" data-go="create">+ Create another companion</button>`;
+  return `<div class="page-intro"><div class="eyebrow">YOUR CREATURES</div><h1>My <em>companions.</em></h1><p class="lead">The identities you have created and saved on this device.</p></div><div class="companion-list">${companions.map((item) => `<article class="companion-list-card"><div class="list-avatar" data-portrait="${escapeHtml(item.id)}">${avatarMarkup(item.accent, "small", item.id, item.name)}</div><div class="list-copy"><div class="list-title-row"><h2>${escapeHtml(item.name)}</h2>${item.isActive ? '<span class="active-pill">ACTIVE</span>' : ""}</div><p>${escapeHtml(item.personality)}</p><small>${escapeHtml(item.appearance)}</small></div><div class="list-actions"><button class="secondary-button" data-review="${escapeHtml(item.id)}" type="button" aria-label="Review artwork for ${escapeHtml(item.name)}">Review artwork</button>${item.isActive ? '<span class="current-label">CURRENT COMPANION</span>' : `<button class="secondary-button" data-activate="${item.id}">Make active</button>`}</div></article>`).join("")}</div><section id="artwork-review" class="artwork-review" aria-label="Companion artwork review" aria-live="polite"></section><button class="secondary-button add-another" data-go="create">+ Create another companion</button>`;
+}
+
+
+function freeCollectionPageMarkup(): string {
+  const chosen = freeCreatures.find((item) => item.presetId === selectedPreset) ?? freeCreatures[0];
+  const tiles = freeCreatures.map((item) =>
+    '<button class="free-creature-tile ' + (item.presetId === chosen?.presetId ? 'selected' : '') + '" type="button" data-preview-preset="' + escapeHtml(item.presetId) + '" aria-label="Preview ' + escapeHtml(item.name) + '">' +
+    builtInImage(item.presetId, item.name) + '<strong>' + escapeHtml(item.name) + '</strong><small>' +
+    (item.companionId ? (item.isActive ? 'ACTIVE' : 'ADOPTED') : 'FREE') + '</small></button>'
+  ).join('');
+  const preview = chosen ? (
+    '<article class="free-creature-preview"><div class="free-preview-art">' + builtInImage(chosen.presetId, chosen.name) + '</div><div>' +
+    '<span class="eyebrow">FREE · 2D COMPANION</span><h2>' + escapeHtml(chosen.name) + '</h2>' +
+    '<p>' + escapeHtml(chosen.description) + '</p><p>' + escapeHtml(chosen.appearance) + '</p>' +
+    '<p><strong>Personality:</strong> ' + escapeHtml(chosen.personality) + '</p>' +
+    '<p><strong>Purpose:</strong> ' + escapeHtml(chosen.purpose) + '</p>' +
+    '<p><strong>Enjoys:</strong> ' + escapeHtml(chosen.preferredInteraction) + '</p><div class="free-actions">' +
+    (!chosen.companionId
+      ? '<button class="primary-button" data-adopt="' + escapeHtml(chosen.presetId) + '"' + (!isDesktop ? ' disabled' : '') + '>Adopt ' + escapeHtml(chosen.name) + ' for free</button>'
+      : '<button class="secondary-button" data-switch="' + escapeHtml(chosen.companionId) + '"' + (chosen.isActive ? ' disabled' : '') + '>' + (chosen.isActive ? 'Active companion' : 'Make active') + '</button>' +
+        '<button class="secondary-button" data-favorite="' + escapeHtml(chosen.presetId) + '" aria-pressed="' + String(chosen.favorite) + '">' + (chosen.favorite ? '★ Favorited' : '☆ Favorite') + '</button>') +
+    '</div></div></article>'
+  ) : '';
+  return '<div class="page-intro"><div class="eyebrow">NO PURCHASE REQUIRED</div><h1>Meet the <em>free creatures.</em></h1>' +
+    '<p class="lead">Six original, locally bundled 2D friends. Preview before choosing; your existing companions stay yours.</p></div>' +
+    '<section id="free-collection" aria-label="Free creature collection">' +
+    (freeCreatures.length ? '<div class="free-creature-grid">' + tiles + '</div>' : '<p>Loading free creatures from this device…</p>') +
+    preview + '<button class="secondary-button" data-restore-companion' + (!isDesktop ? ' disabled' : '') + '>Restore previous companion</button>' +
+    '<p class="library-footnote">Illustrations are built-in artwork, not AI-generated model output. Adoption saves an identity only when you choose Adopt.</p></section>';
+}
+
+async function loadFreeCollection(): Promise<void> {
+  if (!isDesktop) { freeCreatures = []; return; }
+  try {
+    freeCreatures = await invoke<FreeCreature[]>("list_free_creatures");
+    if (currentPage === "collection") renderShell();
+  } catch (error) {
+    toast("Free creature collection unavailable: " + String(error));
+  }
+}
+
+function bindFreeCollection(): void {
+  appRoot?.querySelectorAll<HTMLButtonElement>("[data-preview-preset]").forEach((button) => {
+    button.addEventListener("click", () => {
+      selectedPreset = button.dataset.previewPreset ?? "beryl";
+      renderShell();
+    });
+  });
+  appRoot?.querySelectorAll<HTMLButtonElement>("[data-adopt],[data-switch],[data-favorite],[data-restore-companion]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      if (!isDesktop) return;
+      button.disabled = true;
+      try {
+        if (button.dataset.adopt) await invoke("adopt_free_creature", { presetId: button.dataset.adopt });
+        else if (button.dataset.switch) await invoke("set_active_companion", { id: button.dataset.switch });
+        else if (button.dataset.favorite) await invoke("favorite_free_creature", {
+          presetId: button.dataset.favorite,
+          favorite: button.getAttribute("aria-pressed") !== "true",
+        });
+        else await invoke("restore_previous_companion");
+        await refreshData();
+        await loadFreeCollection();
+        toast("Creature collection saved on this device.");
+      } catch (error) {
+        button.disabled = false;
+        toast("Could not update collection: " + String(error));
+      }
+    });
+  });
 }
 
 function aiTeamPageMarkup(): string {
@@ -702,21 +791,24 @@ async function openCompanion(): Promise<void> {
 function navigate(page: Page): void {
   currentPage = page;
   renderShell();
+  if (page === "collection") void loadFreeCollection();
 }
 
 function renderShell(): void {
   if (!appRoot) return;
   appRoot.innerHTML = shellMarkup();
   bindShellEvents();
+  if (currentPage === "collection") bindFreeCollection();
 }
 
 function companionWindowMarkup(active: Companion | undefined): string {
   if (!active) return `<div class="companion-window empty-companion"><div class="companion-window-top"><span>BEAN LYF</span><button data-close aria-label="Close">×</button></div><div class="empty-symbol">✳</div><h2>Your companion is waiting.</h2><button class="companion-pill" data-open-main>Create a companion</button></div>`;
-  return `<div class="companion-window" data-companion-id="${escapeHtml(active.id)}" data-name="${escapeHtml(active.name)}" data-personality="${escapeHtml(active.personality)}" data-resting="${active.resting ? "true" : "false"}" data-interaction-count="${active.interactionCount}" style="--creature-accent:${safeAccent(active.accent)}"><div class="companion-window-top" data-tauri-drag-region><span data-tauri-drag-region>BEAN <b>LYF</b> · drag here</span><div class="window-controls"><details class="companion-menu"><summary aria-label="Companion controls">⋯</summary><div class="companion-menu-items"><button data-open-section="riishe">Chat</button><button data-open-section="settings">Settings</button><button data-top-toggle aria-pressed="${localStatus?.companionAlwaysOnTop !== false}">Stay on top: ${localStatus?.companionAlwaysOnTop !== false ? "On" : "Off"}</button><button data-close>Hide companion</button></div></details><button data-open-main title="Open BEAN LYF">↗</button><button data-close title="Close companion">×</button></div></div><div class="companion-bubble" id="companion-bubble">RIISHE replies will appear here after a completed chat turn.</div><button class="floating-creature-button" id="floating-creature" data-portrait="${escapeHtml(active.id)}" aria-label="Pet ${escapeHtml(active.name)}">${avatarMarkup(active.accent, "floating")}</button><div class="companion-window-name">${escapeHtml(active.name)}</div><div class="companion-window-caption">${escapeHtml(active.personality)}</div><div class="companion-window-actions"><button class="companion-pill" data-pet>♡ Say hello</button><button class="companion-icon-button" data-open-main title="Open BEAN LYF">✧</button></div></div>`;
+  return `<div class="companion-window" data-companion-id="${escapeHtml(active.id)}" data-name="${escapeHtml(active.name)}" data-personality="${escapeHtml(active.personality)}" data-resting="${active.resting ? "true" : "false"}" data-interaction-count="${active.interactionCount}" style="--creature-accent:${safeAccent(active.accent)}"><div class="companion-window-top" data-tauri-drag-region><span data-tauri-drag-region>BEAN <b>LYF</b> · drag here</span><div class="window-controls"><details class="companion-menu"><summary aria-label="Companion controls">⋯</summary><div class="companion-menu-items"><button data-open-section="riishe">Chat</button><button data-open-section="settings">Settings</button><button data-top-toggle aria-pressed="${localStatus?.companionAlwaysOnTop !== false}">Stay on top: ${localStatus?.companionAlwaysOnTop !== false ? "On" : "Off"}</button><button data-close>Hide companion</button></div></details><button data-open-main title="Open BEAN LYF">↗</button><button data-close title="Close companion">×</button></div></div><div class="companion-bubble" id="companion-bubble">RIISHE replies will appear here after a completed chat turn.</div><button class="floating-creature-button" id="floating-creature" data-portrait="${escapeHtml(active.id)}" aria-label="Pet ${escapeHtml(active.name)}">${avatarMarkup(active.accent, "floating", active.id, active.name)}</button><div class="companion-window-name">${escapeHtml(active.name)}</div><div class="companion-window-caption">${escapeHtml(active.personality)}</div><div class="companion-window-actions"><button class="companion-pill" data-pet>♡ Say hello</button><button class="companion-icon-button" data-open-main title="Open BEAN LYF">✧</button></div></div>`;
 }
 
 async function renderCompanionWindow(): Promise<void> {
   await refreshData();
+  await loadFreeCollection();
   const active = activeCompanion();
   if (!appRoot) return;
   appRoot.innerHTML = companionWindowMarkup(active);
@@ -758,6 +850,7 @@ async function start(): Promise<void> {
   }
   try {
     await refreshData();
+    await loadFreeCollection();
   } catch (error) {
     toast(`Local data could not be loaded: ${String(error)}`);
   }

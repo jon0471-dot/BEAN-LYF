@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{webview::WebviewWindowBuilder, AppHandle, Manager, State, WebviewUrl};
 use uuid::Uuid;
 mod artwork;
+mod collection;
 
 // The only bridge is a private child pipe. Never bind a desktop HTTP listener.
 const AI_MAX_LINE: u64 = 65536;
@@ -347,6 +348,7 @@ fn open_database(data_dir: &PathBuf) -> Result<Connection, Box<dyn std::error::E
     if schema_version < 3 {
         artwork::migrate(&connection)?;
     }
+    collection::migrate(&connection)?;
     Ok(connection)
 }
 
@@ -591,35 +593,111 @@ fn record_companion_interaction(id: String, state: State<'_, AppState>) -> Resul
     record_interaction_state(&mut connection, &id)
 }
 
+const PREVIOUS_COMPANION: &str = "collection.previous_companion_id";
+
+fn activate_companion(tx: &rusqlite::Transaction<'_>, id: &str) -> Result<(), String> {
+    let exists: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM companions WHERE id=?1)",
+            [id],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if !exists {
+        return Err("Companion not found".into());
+    }
+    let previous: Option<String> = tx
+        .query_row("SELECT id FROM companions WHERE is_active=1", [], |r| {
+            r.get(0)
+        })
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if previous.as_deref() == Some(id) {
+        return Ok(());
+    }
+    if let Some(old) = previous {
+        tx.execute(
+            "INSERT INTO settings(key,value,updated_at) VALUES (?1,?2,?3)
+            ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
+            params![PREVIOUS_COMPANION, old, timestamp()],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    tx.execute("UPDATE companions SET is_active=0 WHERE is_active=1", [])
+        .map_err(|e| e.to_string())?;
+    tx.execute(
+        "UPDATE companions SET is_active=1,updated_at=?2 WHERE id=?1",
+        params![id, timestamp()],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 #[tauri::command]
 fn set_active_companion(id: String, state: State<'_, AppState>) -> Result<(), String> {
-    let mut connection = state
+    let mut db = state
         .connection
         .lock()
         .map_err(|_| "database lock poisoned".to_string())?;
-    let transaction = connection
-        .transaction()
-        .map_err(|error| error.to_string())?;
-    let exists: bool = transaction
+    let tx = db.transaction().map_err(|e| e.to_string())?;
+    activate_companion(&tx, &id)?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn restore_previous_companion(state: State<'_, AppState>) -> Result<(), String> {
+    let mut db = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
+    let tx = db.transaction().map_err(|e| e.to_string())?;
+    let previous: String = tx
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM companions WHERE id = ?1)",
-            params![id],
-            |row| row.get(0),
+            "SELECT value FROM settings WHERE key=?1",
+            [PREVIOUS_COMPANION],
+            |r| r.get(0),
         )
-        .map_err(|error| error.to_string())?;
-    if !exists {
-        return Err("companion not found".to_string());
-    }
-    transaction
-        .execute("UPDATE companions SET is_active = 0", [])
-        .map_err(|error| error.to_string())?;
-    transaction
-        .execute(
-            "UPDATE companions SET is_active = 1, updated_at = ?1 WHERE id = ?2",
-            params![timestamp(), id],
-        )
-        .map_err(|error| error.to_string())?;
-    transaction.commit().map_err(|error| error.to_string())
+        .optional()
+        .map_err(|e| e.to_string())?
+        .ok_or("No previous companion to restore")?;
+    activate_companion(&tx, &previous)?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_free_creatures(
+    state: State<'_, AppState>,
+) -> Result<Vec<collection::CollectionEntry>, String> {
+    let db = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
+    collection::list(&db)
+}
+
+#[tauri::command]
+fn adopt_free_creature(preset_id: String, state: State<'_, AppState>) -> Result<(), String> {
+    let mut db = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
+    let tx = db.transaction().map_err(|e| e.to_string())?;
+    let id = collection::adopt(&tx, &preset_id, &timestamp())?;
+    activate_companion(&tx, &id)?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn favorite_free_creature(
+    preset_id: String,
+    favorite: bool,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let db = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
+    collection::favorite(&db, &preset_id, favorite)
 }
 
 #[tauri::command]
@@ -906,6 +984,10 @@ pub fn run() {
             active_companion,
             save_companion,
             set_active_companion,
+            restore_previous_companion,
+            list_free_creatures,
+            adopt_free_creature,
+            favorite_free_creature,
             set_companion_resting,
             record_companion_interaction,
             local_status,
@@ -944,6 +1026,59 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{bounded_text, record_interaction_state, set_resting_state, validate_accent};
+
+    #[test]
+    fn free_collection_adoption_preserves_existing_identity_and_restores_selection() {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().to_path_buf();
+        let mut db = super::open_database(&data).unwrap();
+        db.execute("INSERT INTO companions(id,name,appearance,personality,purpose,accent,is_active,created_at,updated_at)
+            VALUES ('owner-beryl','Beryl','owner artwork','original personality','friend','#a58bc7',1,'before','before')", []).unwrap();
+        assert_eq!(super::collection::list(&db).unwrap().len(), 6);
+        assert!(super::collection::favorite(&db, "kumo", true).is_err());
+        {
+            let tx = db.transaction().unwrap();
+            let id = super::collection::adopt(&tx, "kumo", "now").unwrap();
+            super::activate_companion(&tx, &id).unwrap();
+            tx.commit().unwrap();
+        }
+        super::collection::favorite(&db, "kumo", true).unwrap();
+        assert!(super::collection::preset("unknown").is_err());
+        drop(db);
+        let mut reopened = super::open_database(&data).unwrap();
+        let items = super::collection::list(&reopened).unwrap();
+        assert!(
+            items
+                .iter()
+                .find(|item| item.preset_id == "kumo")
+                .unwrap()
+                .favorite
+        );
+        assert!(
+            items
+                .iter()
+                .find(|item| item.preset_id == "kumo")
+                .unwrap()
+                .is_active
+        );
+        let tx = reopened.transaction().unwrap();
+        let previous: String = tx
+            .query_row(
+                "SELECT value FROM settings WHERE key=?1",
+                [super::PREVIOUS_COMPANION],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(previous, "owner-beryl");
+        super::activate_companion(&tx, &previous).unwrap();
+        tx.commit().unwrap();
+        let companions = super::read_companions(&reopened).unwrap();
+        assert_eq!(companions.len(), 2);
+        assert_eq!(companions[0].id, "owner-beryl");
+        assert_eq!(companions[0].appearance, "owner artwork");
+        assert_eq!(companions[0].personality, "original personality");
+        assert_eq!(companions[0].created_at, "before");
+    }
 
     #[test]
     fn companion_window_settings_survive_reopen_without_changing_identity() {
