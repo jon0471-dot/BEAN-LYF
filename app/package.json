@@ -10,7 +10,7 @@
     "preview": "vite preview --host 127.0.0.1 --port 1420 --strictPort",
     "tauri": "tauri",
     "build:worker": "python ../tools/build_riishe_worker.py",
-    "build:windows": "npm run build:worker && npm run tauri -- build",
+    "build:windows": "npm run build:worker && npm run tauri -- icon public/branding/bean-lyf-app-icon.png --output src-tauri/icons && npm run tauri -- build",
     "dev:desktop": "tauri dev --config src-tauri/tauri.dev.conf.json"
   },
   "dependencies": {
