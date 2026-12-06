@@ -715,24 +715,19 @@ fn restore_previous_portrait(
 
 #[tauri::command]
 fn local_status(state: State<'_, AppState>) -> Result<LocalStatus, String> {
-    let companions = {
+    let (companions, on_top) = {
         let connection = state
             .connection
             .lock()
             .map_err(|_| "database lock poisoned".to_string())?;
-        read_companions(&connection)?
+        (read_companions(&connection)?, companion_on_top(&connection))
     };
     Ok(LocalStatus {
         app_version: env!("CARGO_PKG_VERSION"),
         data_directory: state.data_dir.to_string_lossy().into_owned(),
         database_file: "bean-lyf.sqlite3".to_string(),
         companion_count: companions.len(),
-        companion_always_on_top: companion_on_top(
-            &state
-                .connection
-                .lock()
-                .map_err(|_| "database lock poisoned".to_string())?,
-        ),
+        companion_always_on_top: on_top,
     })
 }
 
