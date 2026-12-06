@@ -189,3 +189,118 @@ body[data-surface="companion"] .companion-menu-items button:hover{background:#39
 @media (max-width: 850px) {
   .brand-logo-image { max-width: 100%; max-height: 48px; }
 }
+
+
+/* LCE UI alignment pass: consistent rhythm, predictable sizing and narrow-window support. */
+:root {
+  --space-page: clamp(20px, 3.2vw, 48px);
+  --content-width: 1360px;
+}
+body { min-width: 360px; }
+.app-shell { min-height: 100dvh; }
+.sidebar { min-height: 100dvh; }
+.main-area { min-width: 0; }
+.topbar { padding-inline: var(--space-page); }
+.page-content {
+  width: min(100%, var(--content-width));
+  padding: clamp(28px, 3.4vw, 46px) var(--space-page) 64px;
+}
+.page-content > * { min-width: 0; }
+.page-intro { max-width: 850px; margin: 0 0 30px; }
+.page-intro h1 { line-height: 1.08; text-wrap: balance; }
+.page-intro .lead { max-width: 62ch; }
+.section-heading { display: flex; align-items: end; justify-content: space-between; gap: 20px; }
+.feature-grid, .dashboard-grid, .team-grid, .settings-grid { align-items: stretch; }
+.feature-card, .dashboard-card, .team-card, .settings-card { min-width: 0; height: 100%; }
+.companion-hero-card { min-width: 0; }
+.companion-copy { min-width: 0; }
+.companion-copy > p, .dashboard-card p, .feature-card p { overflow-wrap: anywhere; }
+.hero-actions, .free-actions, .chat-actions { flex-wrap: wrap; }
+.companion-list-card { min-width: 0; }
+.list-copy { overflow: hidden; }
+.list-actions { flex: 0 1 auto; }
+.form-panel, .creation-preview, .chat-panel { min-width: 0; }
+.create-layout { grid-template-columns: minmax(0, 1.55fr) minmax(230px, .8fr); }
+.two-fields { align-items: start; }
+input, textarea, button { min-width: 0; }
+button:focus-visible, a:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--gold-soft);
+  outline-offset: 3px;
+}
+@media (max-width: 1100px) {
+  .app-shell { grid-template-columns: 208px minmax(0, 1fr); }
+  .sidebar { padding-inline: 14px; }
+  .page-content { padding-inline: 28px; }
+  .topbar { padding-inline: 28px; }
+  .companion-hero-card { grid-template-columns: minmax(0, 1.1fr) minmax(250px, .9fr); }
+}
+@media (max-width: 850px) {
+  body { min-width: 360px; }
+  .app-shell { grid-template-columns: 64px minmax(0, 1fr); }
+  .sidebar { width: 64px; padding: 18px 7px; }
+  .brand-lockup { min-height: 58px; height: 58px; padding: 0 5px 20px; overflow: hidden; }
+  .brand-lockup > div:last-child, .sidebar-label, .nav-item span:not(.nav-icon),
+  .privacy-chip div, .sidebar-version { display: none; }
+  .brand-lockup picture { width: 44px; flex: 0 0 44px; }
+  .brand-logo-image { width: 44px; max-height: 44px; object-fit: contain; }
+  .nav-list { gap: 6px; }
+  .nav-item { width: 48px; height: 44px; justify-content: center; padding: 0; }
+  .nav-icon { width: auto; }
+  .privacy-chip { justify-content: center; padding: 12px 0; }
+  .page-content { padding: 28px 22px 52px; }
+  .topbar { height: 64px; padding-inline: 22px; }
+  .welcome-row { gap: 12px; }
+  .welcome-orbit { width: 170px; min-width: 120px; margin: 0; }
+  .welcome-orbit .creature-avatar { transform: scale(.72); }
+  .companion-hero-card { grid-template-columns: minmax(0, 1fr) minmax(190px, .8fr); }
+  .companion-copy { padding: 25px 22px; }
+  .create-layout { grid-template-columns: minmax(0, 1fr); }
+  .creation-preview { position: static; }
+}
+@media (max-width: 680px) {
+  .page-content { padding: 24px 16px 42px; }
+  .topbar { padding-inline: 16px; }
+  .breadcrumb { gap: 7px; font-size: 9px; }
+  .topbar-right { gap: 9px; }
+  .local-indicator { font-size: 7px; letter-spacing: 1px; }
+  .welcome-row, .welcome-row.compact { min-height: 0; padding: 22px 0 26px; }
+  .welcome-row h1, .page-intro h1 { font-size: clamp(30px, 8vw, 40px); letter-spacing: -1.5px; }
+  .welcome-orbit { width: 112px; min-width: 96px; height: 150px; }
+  .welcome-orbit .orbit-one { width: 120px; }
+  .welcome-orbit .orbit-two { width: 100px; height: 125px; }
+  .welcome-stamp { width: 68px; height: 68px; font-size: 8px; }
+  .welcome-stamp span { font-size: 18px; }
+  .companion-hero-card { grid-template-columns: minmax(0, 1fr); }
+  .companion-copy { padding: 24px 20px; }
+  .hero-art { min-height: 230px; }
+  .dashboard-grid, .feature-grid, .team-grid, .settings-grid { grid-template-columns: minmax(0, 1fr); }
+  .dashboard-card, .feature-card, .team-card, .settings-card { min-height: 0; }
+  .two-fields { grid-template-columns: minmax(0, 1fr); }
+  .creation-path { align-items: stretch; padding: 18px; }
+  .creation-path button { width: 100%; }
+  .form-panel { padding: 19px; }
+  .form-footer { align-items: stretch; flex-direction: column; }
+  .form-footer .primary-button { width: 100%; }
+  .companion-list-card { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 12px; }
+  .list-avatar { width: 58px; height: 58px; }
+  .list-actions { grid-column: 1 / -1; justify-content: flex-start; margin: 0; }
+  .free-creature-preview { grid-template-columns: minmax(0, 1fr); padding: 18px; gap: 16px; }
+  .free-preview-art { max-width: 210px; margin-inline: auto; }
+  .chat-panel { padding: 16px; }
+  .chat-messages { height: min(310px, 42vh); }
+}
+@media (max-width: 420px) {
+  .app-shell { grid-template-columns: 54px minmax(0, 1fr); }
+  .sidebar { width: 54px; padding-inline: 4px; }
+  .nav-item { width: 44px; }
+  .brand-lockup picture, .brand-logo-image { width: 40px; }
+  .page-content { padding-inline: 12px; }
+  .topbar { padding-inline: 12px; }
+  .profile-dot { width: 26px; height: 26px; }
+  .hero-actions { align-items: stretch; flex-direction: column; }
+  .hero-actions > button { width: 100%; }
+  .companion-name-row { flex-wrap: wrap; }
+  .free-creature-grid { gap: 8px; }
+  .free-creature-tile { padding: 10px 6px; }
+  .free-creature-tile img { width: 88px; height: 88px; }
+}
