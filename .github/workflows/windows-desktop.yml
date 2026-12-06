@@ -166,6 +166,18 @@ jobs:
       - name: Install locked frontend dependencies
         run: npm ci --prefix app
 
+      - name: Test frontend UI
+        run: npm run test:ui --prefix app
+
+      - name: Run complete Python regression suite
+        run: python -m unittest discover -s tests -v
+
+      - name: Restore supplied BEAN LYF image assets
+        run: python tools/restore_brand_assets.py
+
+      - name: Generate official Windows icons from the supplied master
+        run: npm run tauri --prefix app -- icon src/assets/bean-lyf-app-icon.png --output src-tauri/icons
+
       - name: Build Tauri NSIS installer with packaged worker
         run: npm run tauri --prefix app -- build
 
