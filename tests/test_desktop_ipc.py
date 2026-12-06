@@ -1,5 +1,6 @@
 """Private pipe contract tests. Fake streams are test doubles, never model proof."""
 import asyncio
+import hashlib
 import json
 import os
 import sys
@@ -37,6 +38,48 @@ class DesktopIPCTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(results[1]["status"], "denied")
             self.assertEqual(results[2]["status"], "unavailable")
             self.assertNotIn(b"hello", stderr)
+
+    async def test_worker_discovers_multiple_roots_and_reports_setup_without_fake_inference(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            models = root / "models"
+            legacy = root / "legacy models"
+            legacy.mkdir()
+            # Valid manifest/registry fixture, deliberately NOT the pinned 5.78 GB model.
+            artifact = legacy / "other.gguf"
+            artifact.write_bytes(b"synthetic fixture, no inference")
+            (legacy / "other.bean-model.json").write_text(json.dumps({
+                "model_id": "other-riishe", "version": "test", "model_file": artifact.name,
+                "sha256": hashlib.sha256(artifact.read_bytes()).hexdigest(),
+                "architecture": "qwen35", "model_format": "gguf", "modalities": ["text"],
+                "capabilities": ["RIISHE"], "license_id": "Apache-2.0",
+                "source": "fixture", "publisher": "fixture", "runtime": "llama.cpp-server",
+                "minimum_ram_bytes": 1,
+            }))
+            frames = [
+                {"id": "status", "method": "status", "params": {}},
+                {"id": "chat", "method": "chat.start", "params": {
+                    "conversation_id": "c", "prompt": "not a real model", "history_consent": False,
+                }},
+            ]
+            process = await asyncio.create_subprocess_exec(
+                sys.executable, "-m", "bean_ai.desktop_ipc", "--data-dir", str(root / "ai" / "platform"),
+                "--model-dir", str(models), "--model-dir", str(legacy),
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            output, errors = await asyncio.wait_for(process.communicate(
+                b"".join(json.dumps(frame).encode() + b"\n" for frame in frames)), timeout=15)
+            self.assertEqual(process.returncode, 0, errors.decode())
+            status, chat = [json.loads(line)["result"] for line in output.splitlines()]
+            self.assertFalse(status["available"])
+            self.assertEqual(status["model_install_state"], "invalid")
+            self.assertIn("approved model lock", status["reason"])
+            self.assertEqual(len(status["model_setup"]["model_directories"]), 2)
+            self.assertIn(str(legacy), status["model_setup"]["model_directories"][1])
+            self.assertFalse(chat.get("request_id"))
+            self.assertEqual(chat["status"], "unavailable")
+            self.assertNotIn(b"not a real model", errors)
 
     async def test_oversized_frame_closes_worker_without_processing(self):
         with tempfile.TemporaryDirectory() as folder:

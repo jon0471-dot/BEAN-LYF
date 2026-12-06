@@ -1,0 +1,41 @@
+// UI fixture: status only. This does not load a model or prove inference.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { JSDOM } from 'jsdom';
+import ts from 'typescript';
+
+const source = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8')
+  .replace(/^import .*?;\s*$/gm, '');
+const js = ts.transpileModule(source, { compilerOptions: {
+  target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None,
+} }).outputText;
+const tick = () => new Promise(resolve => setTimeout(resolve, 25));
+
+test('missing locked RIISHE model displays local setup without HTML injection or fake generation', async () => {
+  const dom = new JSDOM('<!doctype html><body><div id="app"></div></body>', {
+    url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true,
+  });
+  const calls = [];
+  dom.window.__invoke = async (method) => {
+    calls.push(method);
+    if (method === 'list_companions') return [];
+    if (method === 'local_status') return { appVersion: 'test', dataDirectory: 'test', databaseFile: 'test', companionCount: 0 };
+    if (method === 'riishe_request') return { available: false, reason: 'The locked RIISHE model is not installed.',
+      model_setup: { model_id: 'riishe-qwen35-9b-q4km', model_file: 'Qwen3.5-9B-Q4_K_M.gguf',
+        model_sha256: 'a'.repeat(64), model_directories: ['C:\\Models\\<img src=x onerror=alert(1)>'],
+        runtime_file: 'C:\\BEAN\\llama-server.exe', runtime_configured: false } };
+    throw Error(`unexpected IPC ${method}`);
+  };
+  dom.window.eval(`const invoke = window.__invoke; const isTauri = () => true;\n${js}`);
+  await tick();
+  dom.window.document.querySelector('[data-page="riishe"]').click();
+  await tick();
+  const setup = dom.window.document.querySelector('#chat-model-setup');
+  assert.equal(setup.hidden, false);
+  assert.match(setup.textContent, /No model is downloaded automatically/);
+  assert.match(setup.textContent, /Qwen3.5-9B-Q4_K_M.gguf/);
+  assert.equal(setup.querySelector('img'), null);
+  assert.equal(calls.filter(x => x === 'riishe_request').length, 1);
+  dom.window.close();
+});

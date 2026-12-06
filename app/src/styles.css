@@ -51,6 +51,8 @@ body[data-surface="companion"] #app{width:100%;height:100%;background:transparen
 
 .chat-panel{max-width:800px;display:grid;gap:15px;background:#202521;border:1px solid #4d4a39;border-radius:14px;padding:22px;color:#ddd}
 .chat-panel label{font-size:13px}.chat-panel textarea{width:100%;min-height:90px}.chat-actions{display:flex;gap:12px;margin-top:12px}
+#chat-model-setup{background:#292e27;border:1px solid #5f634a;border-radius:10px;padding:16px;overflow-wrap:anywhere}
+#chat-model-setup[hidden]{display:none}#chat-model-setup code{user-select:text;white-space:normal}
 .chat-messages{height:310px;overflow-y:auto;display:grid;align-content:start;gap:8px;padding:12px;background:#111715;border-radius:10px}
 .chat-message{white-space:pre-wrap;overflow-wrap:anywhere;padding:10px;border-radius:10px;margin:0;font-size:12px}
 .chat-message.user{background:#32332a}.chat-message.assistant{background:#19322d}
