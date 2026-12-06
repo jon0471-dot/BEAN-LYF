@@ -212,7 +212,9 @@ function aiTeamPageMarkup(): string {
 }
 
 interface ChatReply { status: string; error?: string; reason?: string; available?: boolean; provider_remote?: boolean;
-  operational?: boolean; request_id?: string; events?: Array<{kind: string; text: string; model_id?: string; memory_persisted?: boolean}>;
+  operational?: boolean; request_id?: string; model_setup?: {model_id: string; model_file: string;
+    model_sha256: string; model_directories: string[]; runtime_file: string; runtime_configured: boolean};
+  events?: Array<{kind: string; text: string; model_id?: string; memory_persisted?: boolean}>;
   has_more?: boolean; messages?: Array<{role: string; content: string}>;
   conversations?: Array<{conversation_id: string; message_count: number}>;
   draft?: CompanionDraft; }
@@ -232,6 +234,7 @@ async function riishe(method: string, params: Record<string, unknown>): Promise<
 function chatPageMarkup(): string {
   return `<div class="page-intro"><div class="eyebrow">PRIVATE LOCAL CONVERSATION</div><h1>Talk with <em>RIISHE.</em></h1><p class="lead">Replies only appear after an installed local model actually generates them.</p></div>
     <div class="chat-panel"><p id="chat-readiness" role="status">Checking local AI…</p>
+    <section id="chat-model-setup" aria-label="Local RIISHE model setup" hidden></section>
     <label><input type="checkbox" id="chat-consent" ${chatConsent ? "checked" : ""}> Save and read this conversation on this device</label>
     <div><button class="secondary-button" id="chat-history">Read saved conversation</button> <button class="secondary-button" id="chat-list">Saved conversations</button> <button class="secondary-button" id="chat-new">New conversation</button></div>
     <div id="chat-saved" aria-label="Saved local conversations"></div>
@@ -328,6 +331,15 @@ function bindChat(): void {
       : result.available
       ? result.operational ? "Local model verified by a successful generation." : "Local model configured; inference not yet proven."
       : result.reason ?? result.error ?? "Local AI is unavailable.";
+    const setup = appRoot?.querySelector<HTMLElement>("#chat-model-setup");
+    if (setup && result.model_setup && !result.available) {
+      const info = result.model_setup;
+      setup.hidden = false;
+      setup.innerHTML = `<h3>Set up local RIISHE</h3><p>The installer includes the worker, not the model or inference runtime. No model is downloaded automatically. The reviewed Resolve-Model.ps1 and Install-Model.ps1 tools in the trusted source checkout require separate owner approval before a large download; an existing verified installation can be reused.</p>
+        <p>Install only the reviewed <strong>${escapeHtml(info.model_id)}</strong> model. Keep its original <code>${escapeHtml(info.model_file)}</code> and <code>model.bean-model.json</code> together in one of these folders:</p>
+        <ul>${info.model_directories.map(path => `<li><code>${escapeHtml(path)}</code></li>`).join("")}</ul>
+        <p>Install the pinned, verified <code>llama-server.exe</code> and its required libraries at <code>${escapeHtml(info.runtime_file)}</code>, or use the existing verified Windows runtime build location. After installation, restart BEAN LYF to verify the model and runtime. A model is not considered operational until real local generation succeeds.</p>`;
+    }
   }).catch((error: unknown) => { if (indicator) indicator.textContent = String(error); });
   appRoot?.querySelector<HTMLInputElement>("#chat-consent")?.addEventListener("change", (event) => {
     chatConsent = (event.target as HTMLInputElement).checked;

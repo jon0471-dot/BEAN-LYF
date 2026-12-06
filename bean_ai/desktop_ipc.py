@@ -17,6 +17,8 @@ from typing import Any, BinaryIO
 
 from .core import AppConfig
 from .creation_draft import parse_model_draft
+from .llama_server import LlamaCppServerConfig
+from .model_lock import MODEL_FILENAME, MODEL_REVISION, MODEL_SHA256
 from .runtime import InferenceCancelled
 from .system import LocalAIPlatform
 
@@ -50,9 +52,35 @@ class DesktopProtocol:
         if len(self.active_contexts) > 32:
             self.active_contexts.popitem(last=False)
 
+    def _desktop_status(self) -> dict[str, Any]:
+        status = dict(self.platform._rpc_riishe_status({}))
+        if isinstance(self.platform, LocalAIPlatform):
+            roots = self.platform.config.model_dirs
+            # The desktop never routes a different model merely because its manifest
+            # advertises RIISHE. Full GGUF/runtime verification remains in the backend.
+            candidates = [item for item in self.platform.registry.list_models()
+                          if "RIISHE" in item.manifest.capabilities]
+            if candidates and (len(candidates) != 1 or
+                    candidates[0].manifest.model_id != "riishe-qwen35-9b-q4km" or
+                    candidates[0].manifest.version != MODEL_REVISION or
+                    candidates[0].manifest.model_file != MODEL_FILENAME or
+                    candidates[0].manifest.sha256 != MODEL_SHA256 or
+                    candidates[0].manifest.runtime != "llama.cpp-server"):
+                status.update(available=False, operational=False, model_install_state="invalid",
+                              reason="The installed RIISHE model does not match the approved model lock.")
+            status["model_setup"] = {
+                "model_id": "riishe-qwen35-9b-q4km",
+                "model_file": MODEL_FILENAME,
+                "model_sha256": MODEL_SHA256,
+                "model_directories": [str(root / "riishe-qwen35-9b-q4km") for root in roots],
+                "runtime_file": str(self.platform.config.data_dir.parent / "runtime" / "llama-server.exe"),
+                "runtime_configured": self.platform.llama_server_config is not None,
+            }
+        return status
+
     async def dispatch(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         if method == "status" and not params:
-            return self.platform._rpc_riishe_status({})
+            return self._desktop_status()
         if method == "history.list":
             result = self.platform._rpc_conversations_list(params)
             if result.get("status") == "success":
@@ -100,7 +128,7 @@ class DesktopProtocol:
                     or type(consent) is not bool or type(creation_mode) is not bool
                     or type(proposal_mode) is not bool or (proposal_mode and not creation_mode)):
                 return {"status": "error", "error": "Invalid bounded chat request"}
-            status = self.platform._rpc_riishe_status({})
+            status = self._desktop_status()
             if status.get("provider_remote"):
                 return {"status": "unavailable", "error": "Desktop conversation creation requires local inference"}
             if not status["available"]:
@@ -259,11 +287,15 @@ async def serve(reader: BinaryIO, writer: BinaryIO, protocol: DesktopProtocol) -
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", type=Path, required=True)
-    parser.add_argument("--model-dir", type=Path, required=True)
+    parser.add_argument("--model-dir", type=Path, action="append", required=True)
     parser.add_argument("--llama-cli", type=Path)
+    parser.add_argument("--llama-server", type=Path)
     args = parser.parse_args()
     os.environ["BEAN_RIISHE_PROVIDER"] = "local"
-    platform = LocalAIPlatform(AppConfig(args.data_dir, (args.model_dir,)), llama_cli=args.llama_cli)
+    platform = LocalAIPlatform(
+        AppConfig(args.data_dir, tuple(args.model_dir)), llama_cli=args.llama_cli,
+        llama_server=LlamaCppServerConfig(args.llama_server) if args.llama_server else None,
+    )
 
     async def run() -> None:
         await platform.start()

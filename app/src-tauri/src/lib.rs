@@ -90,9 +90,33 @@ fn launch_ai_worker(app: &AppHandle, data_dir: &Path) -> Result<AiChild, String>
         .arg(ai_dir.join("platform"))
         .arg("--model-dir")
         .arg(ai_dir.join("models"));
-    let cli = ai_dir.join("runtime").join("llama-cli.exe");
-    if cli.is_file() {
-        cmd.arg("--llama-cli").arg(cli);
+    // The reviewed Windows installer uses LOCALAPPDATA/BEAN-LYF/models,
+    // whereas Tauri's app_data_dir is a different directory. Discover both;
+    // never move or delete the owner's existing model or companion data.
+    #[cfg(windows)]
+    let legacy_root = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .map(|path| path.join("BEAN-LYF"));
+    #[cfg(not(windows))]
+    let legacy_root: Option<PathBuf> = None;
+    if let Some(models) = legacy_root.as_ref().map(|root| root.join("models")) {
+        if models.is_dir() && !models.is_symlink() {
+            cmd.arg("--model-dir").arg(models);
+        }
+    }
+    let runtime = ai_dir.join("runtime").join("llama-server.exe");
+    let legacy_runtime = legacy_root.map(|root| {
+        root.join("runtime-source/llama.cpp-b12854/build/bin/Release/llama-server.exe")
+    });
+    if runtime.is_file() && !runtime.is_symlink() {
+        cmd.arg("--llama-server").arg(runtime);
+    } else if let Some(path) = legacy_runtime.filter(|path| path.is_file() && !path.is_symlink()) {
+        cmd.arg("--llama-server").arg(path);
+    } else {
+        let cli = ai_dir.join("runtime").join("llama-cli.exe");
+        if cli.is_file() && !cli.is_symlink() {
+            cmd.arg("--llama-cli").arg(cli);
+        }
     }
     cmd.env("BEAN_RIISHE_PROVIDER", "local")
         .stdin(Stdio::piped())

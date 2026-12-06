@@ -231,7 +231,7 @@ class LocalAIPlatform:
                 "usage": self.riishe_provider.usage_metadata(),
             }
         route = self.router.resolve("RIISHE", self.registry, self.runtime._backends.keys())
-        runtime_name = "llama.cpp-server" if self.llama_server_config is not None else "llama.cpp-cli"
+        runtime_name = "llama.cpp-cli" if self.llama_cli is not None and self.llama_server_config is None else "llama.cpp-server"
         backend = self.runtime._backends.get(runtime_name)
         candidates = [
             item for item in self.registry.list_models()
