@@ -1,0 +1,182 @@
+"""Private pipe contract tests. Fake streams are test doubles, never model proof."""
+import asyncio
+import hashlib
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from bean_ai.core import AppConfig
+from bean_ai.desktop_ipc import MAX_LINE, DesktopProtocol
+from bean_ai.runtime import RuntimeEvent
+from bean_ai.system import LocalAIPlatform
+
+
+class DesktopIPCTests(unittest.IsolatedAsyncioTestCase):
+    async def test_real_worker_pipe_unavailable_without_model_and_consent_gate(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            frames = [
+                {"id": "one", "method": "status", "params": {}},
+                {"id": "two", "method": "history.get", "params": {"conversation_id": "c", "history_consent": False}},
+                {"id": "three", "method": "chat.start", "params": {"conversation_id": "c", "prompt": "hello", "history_consent": False}},
+            ]
+            process = await asyncio.create_subprocess_exec(
+                sys.executable, "-m", "bean_ai.desktop_ipc", "--data-dir", str(root / "ai"),
+                "--model-dir", str(root / "models"), stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                env={**os.environ, "BEAN_RIISHE_PROVIDER": "local"},
+            )
+            stdout, stderr = await asyncio.wait_for(process.communicate(
+                b"".join(json.dumps(item).encode() + b"\n" for item in frames)), timeout=15)
+            self.assertEqual(process.returncode, 0, stderr.decode())
+            results = [json.loads(line)["result"] for line in stdout.splitlines()]
+            self.assertEqual(len(results), 3)
+            self.assertFalse(results[0]["available"])
+            self.assertEqual(results[1]["status"], "denied")
+            self.assertEqual(results[2]["status"], "unavailable")
+            self.assertNotIn(b"hello", stderr)
+
+    async def test_worker_discovers_multiple_roots_and_reports_setup_without_fake_inference(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            models = root / "models"
+            legacy = root / "legacy models"
+            legacy.mkdir()
+            # Valid manifest/registry fixture, deliberately NOT the pinned 5.78 GB model.
+            artifact = legacy / "other.gguf"
+            artifact.write_bytes(b"synthetic fixture, no inference")
+            (legacy / "other.bean-model.json").write_text(json.dumps({
+                "model_id": "other-riishe", "version": "test", "model_file": artifact.name,
+                "sha256": hashlib.sha256(artifact.read_bytes()).hexdigest(),
+                "architecture": "qwen35", "model_format": "gguf", "modalities": ["text"],
+                "capabilities": ["RIISHE"], "license_id": "Apache-2.0",
+                "source": "fixture", "publisher": "fixture", "runtime": "llama.cpp-server",
+                "minimum_ram_bytes": 1,
+            }))
+            frames = [
+                {"id": "status", "method": "status", "params": {}},
+                {"id": "chat", "method": "chat.start", "params": {
+                    "conversation_id": "c", "prompt": "not a real model", "history_consent": False,
+                }},
+            ]
+            process = await asyncio.create_subprocess_exec(
+                sys.executable, "-m", "bean_ai.desktop_ipc", "--data-dir", str(root / "ai" / "platform"),
+                "--model-dir", str(models), "--model-dir", str(legacy),
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            output, errors = await asyncio.wait_for(process.communicate(
+                b"".join(json.dumps(frame).encode() + b"\n" for frame in frames)), timeout=15)
+            self.assertEqual(process.returncode, 0, errors.decode())
+            status, chat = [json.loads(line)["result"] for line in output.splitlines()]
+            self.assertFalse(status["available"])
+            self.assertEqual(status["model_install_state"], "invalid")
+            self.assertIn("approved model lock", status["reason"])
+            self.assertEqual(len(status["model_setup"]["model_directories"]), 2)
+            self.assertIn(str(legacy), status["model_setup"]["model_directories"][1])
+            self.assertFalse(chat.get("request_id"))
+            self.assertEqual(chat["status"], "unavailable")
+            self.assertNotIn(b"not a real model", errors)
+
+    async def test_oversized_frame_closes_worker_without_processing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            process = await asyncio.create_subprocess_exec(
+                sys.executable, "-m", "bean_ai.desktop_ipc", "--data-dir", str(Path(folder) / "ai"),
+                "--model-dir", str(Path(folder) / "models"), stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, _ = await asyncio.wait_for(process.communicate(b"x" * (MAX_LINE + 100) + b"\n"), timeout=15)
+            self.assertEqual(stdout, b"")
+            self.assertEqual(process.returncode, 0)
+
+    async def test_history_requires_explicit_consent_and_survives_reopen(self):
+        with tempfile.TemporaryDirectory() as folder:
+            config = AppConfig(Path(folder) / "ai")
+            platform = LocalAIPlatform(config)
+            await platform.start()
+            platform.memory.save_conversation_message("conversation", "user", "hello", approved=True)
+            protocol = DesktopProtocol(platform)
+            self.assertEqual((await protocol.dispatch("history.get", {
+                "conversation_id": "conversation", "history_consent": False,
+            }))["status"], "denied")
+            self.assertEqual(len((await protocol.dispatch("history.get", {
+                "conversation_id": "conversation", "history_consent": True,
+            }))["messages"]), 1)
+            self.assertEqual((await protocol.dispatch("history.list", {"history_consent": False}))["status"], "denied")
+            self.assertEqual(len((await protocol.dispatch("history.list", {"history_consent": True}))["conversations"]), 1)
+            self.assertEqual((await protocol.dispatch("history.delete", {"conversation_id": "conversation",
+                "history_consent": True, "confirmed": False}))["status"], "denied")
+            await protocol.close()
+            reopened = LocalAIPlatform(config)
+            await reopened.start()
+            try:
+                self.assertEqual(len(reopened.memory.conversation("conversation")), 1)
+            finally:
+                await reopened.close()
+
+    async def test_poll_cancel_release_and_real_events_from_test_double(self):
+        class FakePlatform:
+            def _rpc_riishe_status(self, _):
+                return {"available": True}
+
+            async def stream_chat(self, *, cancel, **_):
+                yield RuntimeEvent("started", "r")
+                await asyncio.sleep(0)
+                if cancel.is_set():
+                    return
+                yield RuntimeEvent("token", "r", text="test token")
+                yield RuntimeEvent("done", "r", metadata={"memory_persisted": False})
+
+            async def close(self):
+                pass
+
+        protocol = DesktopProtocol(FakePlatform())
+        accepted = await protocol.dispatch("chat.start", {
+            "conversation_id": "c", "prompt": "hi", "history_consent": False,
+        })
+        self.assertEqual(accepted["status"], "accepted")
+        await protocol.jobs[accepted["request_id"]]["task"]
+        result = await protocol.dispatch("chat.poll", {"request_id": accepted["request_id"]})
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual([e["kind"] for e in result["events"]], ["started", "token", "done"])
+        self.assertEqual((await protocol.dispatch("chat.close", {"request_id": accepted["request_id"]}))["status"], "closed")
+        await protocol.close()
+
+
+class DesktopCancellationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cancel_active_stream_and_no_fake_completion(self):
+        class SlowPlatform:
+            closed = False
+            def _rpc_riishe_status(self, _):
+                return {"available": True}
+
+            async def stream_chat(self, *, cancel, **_):
+                yield RuntimeEvent("started", "r")
+                await cancel.wait()
+                raise InferenceCancelled("cancelled")
+                yield RuntimeEvent("done", "r")  # pragma: no cover
+
+            async def close(self):
+                self.closed = True
+
+        from bean_ai.runtime import InferenceCancelled
+        platform = SlowPlatform()
+        protocol = DesktopProtocol(platform)
+        result = await protocol.dispatch("chat.start", {"conversation_id": "c", "prompt": "hello", "history_consent": False})
+        await asyncio.sleep(0.01)
+        self.assertEqual((await protocol.dispatch("chat.cancel", {"request_id": result["request_id"]}))["status"], "cancelling")
+        await protocol.jobs[result["request_id"]]["task"]
+        polled = await protocol.dispatch("chat.poll", {"request_id": result["request_id"]})
+        self.assertEqual(polled["status"], "cancelled")
+        self.assertFalse(any(event["kind"] == "done" for event in polled["events"]))
+        await protocol.close()
+        self.assertTrue(platform.closed)
+
+    async def test_wrong_method_never_executes(self):
+        class NoActions:
+            pass
+        protocol = DesktopProtocol(NoActions())
+        self.assertEqual((await protocol.dispatch("shell.execute", {"command": "x"}))["status"], "error")

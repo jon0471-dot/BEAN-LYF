@@ -1,0 +1,26 @@
+{
+  "name": "bean-lyf-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 1420 --strictPort",
+    "build": "tsc --noEmit && vite build",
+    "test:ui": "node --test tests/*.test.mjs",
+    "preview": "vite preview --host 127.0.0.1 --port 1420 --strictPort",
+    "tauri": "tauri",
+    "build:worker": "python ../tools/build_riishe_worker.py",
+    "build:windows": "npm run build:worker && npm run tauri -- icon public/branding/bean-lyf-app-icon.png --output src-tauri/icons && npm run tauri -- build",
+    "dev:desktop": "tauri dev --config src-tauri/tauri.dev.conf.json"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.0.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.0.0",
+    "@types/node": "^22.10.0",
+    "jsdom": "^26.1.0",
+    "typescript": "^5.7.0",
+    "vite": "^6.0.0"
+  }
+}
