@@ -54,3 +54,8 @@ body[data-surface="companion"] #app{width:100%;height:100%;background:transparen
 .chat-messages{height:310px;overflow-y:auto;display:grid;align-content:start;gap:8px;padding:12px;background:#111715;border-radius:10px}
 .chat-message{white-space:pre-wrap;overflow-wrap:anywhere;padding:10px;border-radius:10px;margin:0;font-size:12px}
 .chat-message.user{background:#32332a}.chat-message.assistant{background:#19322d}
+
+.creation-path{display:flex;align-items:center;justify-content:space-between;gap:24px;border:1px solid rgba(201,155,82,.4);border-radius:14px;background:linear-gradient(120deg,rgba(201,155,82,.12),rgba(125,169,160,.05));padding:24px;margin-bottom:20px}
+.creation-path h2{font:600 19px Manrope;margin:9px 0}.creation-path p{font-size:11px;line-height:1.7;color:#b4b6a9;max-width:590px}.creation-path button{flex:none}.manual-label{font-size:9px;letter-spacing:1.4px;color:#a59c8c;margin:22px 0}
+.creation-brief{padding:18px;border:1px solid rgba(201,155,82,.28);border-radius:12px;background:#191e1b}.creation-brief p{font-size:11px;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere}.creation-brief h3{font:600 17px Manrope}.creation-brief #chat-proposal{margin-top:14px}.creation-brief #chat-proposal strong{text-transform:capitalize;color:#e5c88e}
+@media(max-width:850px){.creation-path{flex-direction:column;align-items:start}}

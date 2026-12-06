@@ -175,6 +175,8 @@ function homePageMarkup(active: Companion | undefined): string {
 function createPageMarkup(): string {
   return `
     <div class="page-intro"><div class="eyebrow">THE FIRST HELLO</div><h1>Imagine your <em>companion.</em></h1><p class="lead">Start with a feeling, a creature or a wild idea. You can shape the details as you go.</p></div>
+    <section class="creation-path"><div><span class="eyebrow">CREATE WITH RIISHE</span><h2>Start with your idea, not a form.</h2><p>Talk through the details, review RIISHE’s proposed identity, then choose whether to save it. A local model is required; nothing is saved automatically.</p></div><button class="primary-button" type="button" id="create-with-riishe">Start a conversation →</button></section>
+    <p class="manual-label">OR CREATE MANUALLY · THE ORIGINAL IDENTITY FORM</p>
     <form class="create-layout" id="create-form">
       <div class="form-panel"><div class="form-step"><span>01</span><div><h2>Give them a name</h2><p>What should we call your new friend?</p></div></div><label class="field-label" for="companion-name">COMPANION NAME</label><input id="companion-name" name="name" maxlength="48" required placeholder="e.g. Miso" autocomplete="off" />
       <div class="form-step second"><span>02</span><div><h2>Describe their look</h2><p>Write what you picture. This is your creative brief.</p></div></div><label class="field-label" for="companion-appearance">APPEARANCE NOTES</label><textarea id="companion-appearance" name="appearance" maxlength="1200" required rows="4" placeholder="A tiny cloud fox with soft round ears, warm amber eyes and a tail that glows like a lantern..."></textarea>
@@ -202,14 +204,18 @@ function aiTeamPageMarkup(): string {
   return `<div class="page-intro"><div class="eyebrow">THE CREATIVE TEAM</div><h1>Meet the <em>AI team.</em></h1><p class="lead">Each specialist has a focused role in bringing your companion to life.</p></div><div class="team-grid">${team.map(([name, role, description, icon]) => `<article class="team-card"><div class="team-icon">${icon}</div><div class="team-card-top"><span class="eyebrow">BEAN SPECIALIST</span><span class="team-state">ROLE DEFINED</span></div><h2>${name}</h2><h3>${role}</h3><p>${description}</p></article>`).join("")}</div><div class="honesty-note"><span>✧</span><p>AI-generated artwork, behaviour and audio are only presented as completed when a compatible local model has actually produced and validated the result. This screen does not simulate specialist output.</p></div>`;
 }
 
-interface ChatReply { status: string; error?: string; reason?: string; available?: boolean;
+interface ChatReply { status: string; error?: string; reason?: string; available?: boolean; provider_remote?: boolean;
   operational?: boolean; request_id?: string; events?: Array<{kind: string; text: string; model_id?: string; memory_persisted?: boolean}>;
   has_more?: boolean; messages?: Array<{role: string; content: string}>;
-  conversations?: Array<{conversation_id: string; message_count: number}>; }
+  conversations?: Array<{conversation_id: string; message_count: number}>;
+  draft?: CompanionDraft; }
 let conversationId: string = crypto.randomUUID();
 let activeChatId = "";
 let chatMessages: Array<{role: string; content: string}> = [];
 let chatConsent = false;
+let creationMode = false;
+let proposedDraft: CompanionDraft | null = null;
+let creatingSave = false;
 
 async function riishe(method: string, params: Record<string, unknown>): Promise<ChatReply> {
   if (!isDesktop) return { status: "unavailable", error: "Local AI requires the installed desktop application." };
@@ -222,6 +228,7 @@ function chatPageMarkup(): string {
     <label><input type="checkbox" id="chat-consent" ${chatConsent ? "checked" : ""}> Save and read this conversation on this device</label>
     <div><button class="secondary-button" id="chat-history">Read saved conversation</button> <button class="secondary-button" id="chat-list">Saved conversations</button> <button class="secondary-button" id="chat-new">New conversation</button></div>
     <div id="chat-saved" aria-label="Saved local conversations"></div>
+    ${creationMode ? `<section class="creation-brief"><span class="eyebrow">EVOLVING BRIEF · IN THIS SESSION</span><p id="creation-brief-text"></p><div class="chat-actions"><button type="button" class="secondary-button" id="chat-propose">Prepare identity for review</button><button type="button" class="secondary-button" id="chat-reject">Reject proposal</button></div><div id="chat-proposal"></div></section>` : `<button class="secondary-button" type="button" id="chat-create">Create with RIISHE</button>`}
     <div class="chat-messages" id="chat-messages" aria-live="polite"></div>
     <form id="chat-form"><label for="chat-prompt">Your message</label><textarea id="chat-prompt" maxlength="60000" required placeholder="Tell RIISHE about your companion…"></textarea><div class="chat-actions"><button class="primary-button" type="submit" id="chat-send">Send</button><button class="secondary-button" type="button" id="chat-stop">Stop</button></div></form></div>`;
 }
@@ -237,15 +244,81 @@ function renderChatMessages(): void {
     panel.append(message);
   }
   panel.scrollTop = panel.scrollHeight;
+  renderCreationReview();
 }
+
+function renderCreationReview(): void {
+  const brief = appRoot?.querySelector<HTMLElement>("#creation-brief-text");
+  if (brief) {
+    const ownerTurns = chatMessages.filter((m) => m.role === "user" &&
+      !m.content.startsWith("Please propose the companion identity based on our conversation.")).slice(-4);
+    brief.textContent = ownerTurns.length ? ownerTurns.map((m) => m.content).join(" · ").slice(0, 1800)
+      : "Describe the companion you imagine. RIISHE can ask follow-up questions; this brief stays in memory unless you opt into history.";
+  }
+  const panel = appRoot?.querySelector<HTMLElement>("#chat-proposal");
+  if (!panel) return;
+  panel.replaceChildren();
+  if (!proposedDraft) return;
+  const title = document.createElement("h3");
+  title.textContent = "Review this proposed identity";
+  panel.append(title);
+  for (const field of ["name", "appearance", "personality", "purpose", "accent"] as const) {
+    const row = document.createElement("p");
+    const label = document.createElement("strong");
+    label.textContent = `${field}: `;
+    row.append(label, document.createTextNode(proposedDraft[field]));
+    panel.append(row);
+  }
+  const note = document.createElement("p");
+  note.textContent = "This is model-generated text, not artwork or a saved companion. Review every detail. Approve to save the identity locally, or describe revisions in chat.";
+  panel.append(note);
+  const approve = document.createElement("button");
+  approve.className = "primary-button";
+  approve.textContent = "Approve and save identity →";
+  approve.disabled = creatingSave;
+  approve.addEventListener("click", async () => {
+    if (!proposedDraft || creatingSave || activeChatId) return;
+    if (!isDesktop) { toast("Saving requires the installed desktop application."); return; }
+    creatingSave = true;
+    approve.disabled = true;
+    try {
+      await invoke<Companion>("save_companion", {draft: proposedDraft});
+      proposedDraft = null;
+      await refreshData();
+      currentPage = "companions";
+      renderShell();
+      toast("Approved identity saved locally.");
+    } catch (error) { toast(`Could not save identity: ${String(error)}`); }
+    finally { creatingSave = false; approve.disabled = false; }
+  });
+  panel.append(approve);
+}
+
 
 function bindChat(): void {
   const panel = appRoot?.querySelector<HTMLFormElement>("#chat-form");
   if (!panel) return;
   renderChatMessages();
+  appRoot?.querySelector<HTMLElement>("#chat-create")?.addEventListener("click", () => {
+    if (activeChatId) return;
+    creationMode = true; proposedDraft = null; renderShell();
+  });
+  appRoot?.querySelector<HTMLElement>("#chat-reject")?.addEventListener("click", () => {
+    proposedDraft = null; renderCreationReview(); toast("Proposal rejected; nothing saved.");
+  });
+  appRoot?.querySelector<HTMLElement>("#chat-propose")?.addEventListener("click", () => {
+    if (activeChatId) { toast("Wait for the current turn to finish."); return; }
+    if (!chatMessages.some((m) => m.role === "user")) { toast("Describe your companion first."); return; }
+    const input = appRoot?.querySelector<HTMLTextAreaElement>("#chat-prompt");
+    if (!input) return;
+    input.value = "Please propose the companion identity based on our conversation. If essential details are missing, do not guess; ask me first.";
+    panel.requestSubmit();
+  });
   const indicator = appRoot?.querySelector<HTMLElement>("#chat-readiness");
   void riishe("status", {}).then((result) => {
-    if (indicator) indicator.textContent = result.available
+    if (indicator) indicator.textContent = result.provider_remote
+      ? "This desktop journey requires a local model; remote inference is not used."
+      : result.available
       ? result.operational ? "Local model verified by a successful generation." : "Local model configured; inference not yet proven."
       : result.reason ?? result.error ?? "Local AI is unavailable.";
   }).catch((error: unknown) => { if (indicator) indicator.textContent = String(error); });
@@ -254,7 +327,9 @@ function bindChat(): void {
   });
   appRoot?.querySelector<HTMLElement>("#chat-new")?.addEventListener("click", () => {
     if (activeChatId) { toast("Stop this generation before starting another conversation."); return; }
-    conversationId = crypto.randomUUID(); chatMessages = []; renderChatMessages();
+    const previous = conversationId;
+    conversationId = crypto.randomUUID(); chatMessages = []; proposedDraft = null; renderChatMessages();
+    void riishe("context.clear", {conversation_id: previous}).catch(() => {});
   });
   appRoot?.querySelector<HTMLElement>("#chat-list")?.addEventListener("click", async () => {
     if (!chatConsent) { toast("Enable local history consent first."); return; }
@@ -270,7 +345,7 @@ function bindChat(): void {
         button.textContent = `Conversation · ${entry.message_count} messages`;
         button.addEventListener("click", async () => {
           if (activeChatId) return;
-          conversationId = entry.conversation_id;
+          conversationId = entry.conversation_id; proposedDraft = null;
           const history = await riishe("history.get", {conversation_id: conversationId, history_consent: true});
           if (history.status === "success") {
             chatMessages = (history.messages ?? []).filter((m) => m.role === "user" || m.role === "assistant");
@@ -286,6 +361,7 @@ function bindChat(): void {
     try {
       const result = await riishe("history.get", { conversation_id: conversationId, history_consent: true });
       if (result.status !== "success") { toast(result.error ?? "History unavailable"); return; }
+      proposedDraft = null;
       chatMessages = (result.messages ?? []).filter((m) => m.role === "user" || m.role === "assistant");
       renderChatMessages();
     } catch (error) { toast(`History unavailable: ${String(error)}`); }
@@ -299,13 +375,17 @@ function bindChat(): void {
     const promptInput = appRoot?.querySelector<HTMLTextAreaElement>("#chat-prompt");
     const prompt = promptInput?.value.trim() ?? "";
     if (!prompt || prompt.length > 60000) return;
+    const proposalMode = creationMode && prompt.startsWith("Please propose the companion identity based on our conversation.");
+    if (creationMode) proposedDraft = null;
     const send = appRoot?.querySelector<HTMLButtonElement>("#chat-send");
     if (send) send.disabled = true;
     try {
-      const started = await riishe("chat.start", { conversation_id: conversationId, prompt, history_consent: chatConsent });
+      const started = await riishe("chat.start", { conversation_id: conversationId, prompt, history_consent: chatConsent,
+        creation_mode: creationMode, proposal_mode: proposalMode });
       if (started.status !== "accepted" || !started.request_id) { toast(started.error ?? "Local model is unavailable"); return; }
       activeChatId = started.request_id;
       chatMessages.push({role: "user", content: prompt}, {role: "assistant", content: ""});
+      if (chatMessages.length > 32) chatMessages = chatMessages.slice(-32);
       if (promptInput) promptInput.value = "";
       renderChatMessages();
       for (let count = 0; count < 1800 && activeChatId; count++) {
@@ -316,6 +396,13 @@ function bindChat(): void {
         }
         if (result.status !== "running" && !result.has_more) {
           if (result.status !== "completed") toast(result.error ?? `Generation ${result.status}`);
+          else if (proposalMode) {
+            const review = await riishe("creation.propose", {request_id: activeChatId});
+            if (review.status === "review_required" && review.draft) {
+              proposedDraft = review.draft;
+              renderCreationReview();
+            } else toast(review.error ?? "No valid identity proposal. Continue the conversation and try again.");
+          }
           break;
         }
         await new Promise((resolve) => window.setTimeout(resolve, 250));
@@ -392,6 +479,11 @@ function bindShellEvents(): void {
 }
 
 function bindCreateForm(): void {
+  appRoot?.querySelector<HTMLElement>("#create-with-riishe")?.addEventListener("click", () => {
+    if (activeChatId) { toast("Stop the current generation first."); return; }
+    creationMode = true; proposedDraft = null; conversationId = crypto.randomUUID(); chatMessages = [];
+    navigate("riishe");
+  });
   const form = appRoot?.querySelector<HTMLFormElement>("#create-form");
   if (!form) return;
   const nameInput = form.elements.namedItem("name") as HTMLInputElement;

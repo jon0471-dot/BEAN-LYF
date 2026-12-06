@@ -98,7 +98,7 @@ fn launch_ai_worker(app: &AppHandle, data_dir: &PathBuf) -> Result<AiChild, Stri
 async fn riishe_request(method: String, params: serde_json::Value,
                         state: State<'_, AiState>) -> Result<serde_json::Value, String> {
     const ALLOWED: &[&str] = &["status", "chat.start", "chat.poll", "chat.cancel", "chat.close",
-        "history.list", "history.get", "history.delete"];
+        "history.list", "history.get", "history.delete", "context.clear", "creation.propose"];
     if !ALLOWED.contains(&method.as_str()) || !params.is_object() {
         return Err("Unsupported RIISHE request".into());
     }

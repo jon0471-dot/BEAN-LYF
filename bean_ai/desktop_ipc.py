@@ -11,22 +11,44 @@ import json
 import os
 import sys
 import uuid
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any, BinaryIO
 
 from .core import AppConfig
+from .creation_draft import parse_model_draft
 from .runtime import InferenceCancelled
 from .system import LocalAIPlatform
 
 MAX_LINE = 65536
 MAX_EVENTS = 1024
 MAX_RESULT = 262144
+CREATION_SYSTEM = (
+    "You are RIISHE, BEAN LYF's local companion creation guide. Discuss the user's idea "
+    "and ask one relevant follow-up question at a time when details are missing. "
+    "Keep their evolving name, appearance, personality, and purpose in mind. "
+    "Do not claim another specialist created artwork or executed tools."
+)
+PROPOSAL_SYSTEM = (
+    "You are RIISHE. Produce ONLY one JSON object with exactly name, appearance, "
+    "personality, purpose, and accent. Use one accent from: #c99b52, #7da9a0, "
+    "#a58bc7, #d98788. Base it only on the conversation and the user's instructions. "
+    "No markdown, scripts, tool claims, extra fields, or unrequested actions."
+)
 
 
 class DesktopProtocol:
     def __init__(self, platform: LocalAIPlatform):
         self.platform = platform
         self.jobs: dict[str, dict[str, Any]] = {}
+        # RAM only: no-consent messages never reach SQLite or the filesystem.
+        self.active_contexts: OrderedDict[str, list[dict[str, str]]] = OrderedDict()
+
+    def _remember(self, cid: str, messages: Any) -> None:
+        self.active_contexts.pop(cid, None)
+        self.active_contexts[cid] = self._bounded_context(messages)
+        if len(self.active_contexts) > 32:
+            self.active_contexts.popitem(last=False)
 
     async def dispatch(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         if method == "status" and not params:
@@ -37,27 +59,71 @@ class DesktopProtocol:
                 result["conversations"] = result["conversations"][:50]
             return result
         if method == "history.get":
-            return self.platform._rpc_conversation_get(params)
+            result = self.platform._rpc_conversation_get(params)
+            if result.get("status") == "success":
+                self._remember(result["conversation_id"], result["messages"])
+            return result
         if method == "history.delete":
-            return self.platform._rpc_conversation_delete(params)
+            result = self.platform._rpc_conversation_delete(params)
+            if result.get("status") == "success":
+                self.active_contexts.pop(params["conversation_id"], None)
+            return result
+        if method == "context.clear":
+            if set(params) != {"conversation_id"} or not isinstance(params.get("conversation_id"), str):
+                return {"status": "error", "error": "Invalid conversation ID"}
+            cid = params["conversation_id"]
+            if any(job["status"] == "running" and job["conversation_id"] == cid
+                   for job in self.jobs.values()):
+                return {"status": "busy", "error": "Stop the generation first"}
+            self.active_contexts.pop(cid, None)
+            return {"status": "cleared"}
+        if method == "creation.propose":
+            if set(params) != {"request_id"} or not isinstance(params.get("request_id"), str):
+                return {"status": "error", "error": "Select one completed RIISHE request"}
+            job = self.jobs.get(params["request_id"])
+            if (job is None or job["status"] != "completed" or not job.get("proposal_mode")
+                    or not job.get("generated_text")):
+                return {"status": "error", "error": "No completed model-generated identity output"}
+            try:
+                draft = parse_model_draft(job["generated_text"])
+            except ValueError as exc:
+                return {"status": "invalid", "error": str(exc)}
+            return {"status": "review_required", "draft": draft, "request_id": params["request_id"]}
         if method == "chat.start":
-            if set(params) != {"conversation_id", "prompt", "history_consent"}:
+            base_fields = {"conversation_id", "prompt", "history_consent"}
+            if set(params) not in (base_fields, base_fields | {"creation_mode", "proposal_mode"}):
                 return {"status": "error", "error": "Unsupported chat request fields"}
             cid, prompt, consent = (params[key] for key in ("conversation_id", "prompt", "history_consent"))
+            creation_mode, proposal_mode = params.get("creation_mode", False), params.get("proposal_mode", False)
             if (not isinstance(cid, str) or not 1 <= len(cid) <= 96 or not isinstance(prompt, str)
                     or not prompt.strip() or len(prompt.encode("utf-8")) > MAX_LINE - 512
-                    or type(consent) is not bool):
+                    or type(consent) is not bool or type(creation_mode) is not bool
+                    or type(proposal_mode) is not bool or (proposal_mode and not creation_mode)):
                 return {"status": "error", "error": "Invalid bounded chat request"}
             status = self.platform._rpc_riishe_status({})
+            if status.get("provider_remote"):
+                return {"status": "unavailable", "error": "Desktop conversation creation requires local inference"}
             if not status["available"]:
                 return {"status": "unavailable", "error": status["reason"]}
+            if any(job["status"] == "running" and job["conversation_id"] == cid
+                   for job in self.jobs.values()):
+                return {"status": "busy", "error": "Wait for the current conversation turn to finish"}
+            if consent and cid not in self.active_contexts:
+                assert self.platform.memory is not None
+                saved = self.platform.memory.conversation(cid, limit=32, latest=True)
+                self._remember(cid, saved)
+            if not consent and cid not in self.active_contexts:
+                # Never implicitly load previously persisted turns after consent is withdrawn.
+                self._remember(cid, [])
             if len(self.jobs) >= 32:
                 return {"status": "busy", "error": "Too many chat requests; close completed sessions"}
             request_id = uuid.uuid4().hex
-            job: dict[str, Any] = {"status": "running", "events": [], "cursor": 0,
+            job: dict[str, Any] = {"status": "running", "events": [],
+                                   "conversation_id": cid, "proposal_mode": proposal_mode,
                                    "cancel": asyncio.Event(), "error": ""}
             self.jobs[request_id] = job
-            job["task"] = asyncio.create_task(self._generate(job, cid, prompt, consent))
+            job["task"] = asyncio.create_task(self._generate(job, cid, prompt, consent,
+                                                                 creation_mode, proposal_mode))
             return {"status": "accepted", "request_id": request_id}
         if method in {"chat.poll", "chat.cancel", "chat.close"}:
             if set(params) != {"request_id"} or not isinstance(params.get("request_id"), str):
@@ -86,12 +152,35 @@ class DesktopProtocol:
             return {"status": "closed"}
         return {"status": "error", "error": "Unknown or unauthorized method"}
 
-    async def _generate(self, job: dict[str, Any], cid: str, prompt: str, consent: bool) -> None:
+    @staticmethod
+    def _bounded_context(messages: Any) -> list[dict[str, str]]:
+        if not isinstance(messages, (list, tuple)):
+            return []
+        selected: list[dict[str, str]] = []
+        total = 0
+        for item in reversed(messages):
+            if (not isinstance(item, dict) or item.get("role") not in {"user", "assistant"}
+                    or not isinstance(item.get("content"), str)):
+                continue
+            size = len(item["content"].encode("utf-8"))
+            if size > 65536:
+                continue
+            if total + size > 65536 or len(selected) >= 32:
+                break
+            selected.append({"role": item["role"], "content": item["content"]})
+            total += size
+        return list(reversed(selected))
+
+    async def _generate(self, job: dict[str, Any], cid: str, prompt: str, consent: bool,
+                        creation_mode: bool, proposal_mode: bool) -> None:
         output_size = 0
+        generated: list[str] = []
+        context = self._bounded_context(self.active_contexts.get(cid, []))
         try:
             async for event in self.platform.stream_chat(
                 conversation_id=cid, prompt=prompt, user_approved_history=consent,
-                cancel=job["cancel"], max_tokens=512,
+                active_context_messages=tuple(context), cancel=job["cancel"], max_tokens=512,
+                system_prompt=PROPOSAL_SYSTEM if proposal_mode else CREATION_SYSTEM if creation_mode else None,
             ):
                 if job["cancel"].is_set():
                     raise InferenceCancelled("Stopped")
@@ -99,6 +188,8 @@ class DesktopProtocol:
                     continue
                 text = event.text if event.kind == "token" else ""
                 output_size += len(text.encode("utf-8"))
+                if text:
+                    generated.append(text)
                 if output_size > MAX_RESULT or len(job["events"]) >= MAX_EVENTS:
                     job["cancel"].set()
                     raise ValueError("Chat output exceeds desktop safety limits")
@@ -111,7 +202,12 @@ class DesktopProtocol:
                                           "model_id": event.model_id,
                                           "memory_persisted": event.metadata.get("memory_persisted", False)})
                 if event.kind == "done":
+                    if not generated:
+                        raise ValueError("Model completed without generated text")
                     job["status"] = "completed"
+                    job["generated_text"] = "".join(generated)
+                    self._remember(cid, [*context, {"role": "user", "content": prompt},
+                                         {"role": "assistant", "content": job["generated_text"]}])
             if job["status"] == "running":
                 raise RuntimeError("Generation ended without completion")
         except (InferenceCancelled, asyncio.CancelledError):
@@ -122,6 +218,7 @@ class DesktopProtocol:
             job["error"] = "Local inference failed; check the installed model and runtime"
 
     async def close(self) -> None:
+        self.active_contexts.clear()
         for job in self.jobs.values():
             job["cancel"].set()
             if job.get("task") and not job["task"].done():
