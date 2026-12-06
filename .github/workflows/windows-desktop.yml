@@ -91,15 +91,21 @@ jobs:
         if: ${{ !cancelled() }}
         shell: pwsh
         run: |
-          cargo test --manifest-path app/src-tauri/Cargo.toml 2>&1 | Tee-Object -Variable output
-          $code = $LASTEXITCODE
-          if ($code -ne 0) {
-            $details = (@($output | Where-Object { $_ -match '^(error|warning|\s*-->|\s*\||\s*=|failures:|thread |test result:)' } | Select-Object -First 40) -join "`n")
-            if ($details.Length -gt 3500) { $details = $details.Substring(0, 3500) }
-            $details = $details.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
-            Write-Output "::error title=Rust test diagnostics::$details"
-          }
-          exit $code
+          @'
+          import re
+          import subprocess
+          import sys
+
+          result = subprocess.run(['cargo', 'test', '--manifest-path', 'app/src-tauri/Cargo.toml'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+          print(result.stdout, end="", flush=True)
+          if result.returncode:
+              lines = [line for line in result.stdout.splitlines()
+                       if re.search(r"^(error|warning|\s*-->|\s*\||\s*=|failures:|thread |test result:)", line)]
+              detail = "\n".join(lines[:45])[:3500] or result.stdout[-1000:]
+              detail = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+              print("::error title=Rust test diagnostics::" + detail, flush=True)
+          sys.exit(result.returncode)
+          '@ | python -
 
       - name: Check Rust application
         if: ${{ !cancelled() }}
@@ -109,15 +115,21 @@ jobs:
         if: ${{ !cancelled() }}
         shell: pwsh
         run: |
-          cargo clippy --manifest-path app/src-tauri/Cargo.toml --all-targets -- -D warnings 2>&1 | Tee-Object -Variable output
-          $code = $LASTEXITCODE
-          if ($code -ne 0) {
-            $details = (@($output | Where-Object { $_ -match '^(error|warning|\s*-->|\s*\||\s*=|failures:|thread |test result:)' } | Select-Object -First 40) -join "`n")
-            if ($details.Length -gt 3500) { $details = $details.Substring(0, 3500) }
-            $details = $details.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
-            Write-Output "::error title=Rust lint diagnostics::$details"
-          }
-          exit $code
+          @'
+          import re
+          import subprocess
+          import sys
+
+          result = subprocess.run(['cargo', 'clippy', '--manifest-path', 'app/src-tauri/Cargo.toml', '--all-targets', '--', '-D', 'warnings'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+          print(result.stdout, end="", flush=True)
+          if result.returncode:
+              lines = [line for line in result.stdout.splitlines()
+                       if re.search(r"^(error|warning|\s*-->|\s*\||\s*=|failures:|thread |test result:)", line)]
+              detail = "\n".join(lines[:45])[:3500] or result.stdout[-1000:]
+              detail = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+              print("::error title=Rust lint diagnostics::" + detail, flush=True)
+          sys.exit(result.returncode)
+          '@ | python -
 
       - name: Install NSIS if needed
         shell: pwsh
