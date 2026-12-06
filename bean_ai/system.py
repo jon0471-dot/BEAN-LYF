@@ -17,7 +17,7 @@ from .conversation import RiiSheConversationService
 from .core import AppConfig, EventBus, LifecycleState
 from .creature_platform import CreaturePlatform, CreaturePlatformError
 from .hardware import HardwareSnapshot, detect_hardware
-from .image_runtime import (GeneratedImageStore, ImageModelLock, ImageRequest, ImageProgress,
+from .image_runtime import (CreatureVisualBrief, GeneratedImageStore, ImageModelLock, ImageRequest, ImageProgress,
                             ImageResult, LocalImageRuntime, StableDiffusionCliBackend)
 from .llama_server import LlamaCppServerBackend, LlamaCppServerConfig
 from .memory import MemoryStore
@@ -696,6 +696,16 @@ class LocalAIPlatform:
         if self.image_runtime is None:
             raise RuntimeError("Local image runtime is not configured")
         async for event in self.image_runtime.generate(request, cancel):
+            yield event
+
+    async def generate_creature_artwork(self, model_id: str, brief: CreatureVisualBrief,
+                                        *, width: int = 512, height: int = 512,
+                                        steps: int = 20, seed: int = 42,
+                                        cancel: asyncio.Event | None = None) -> AsyncIterator[ImageProgress | ImageResult]:
+        """Only stages LAXII artwork; never sets the approved companion portrait."""
+        request = ImageRequest.from_brief(model_id, brief, width=width, height=height,
+                                          steps=steps, seed=seed)
+        async for event in self.generate_image(request, cancel):
             yield event
 
     async def stream_chat(self, *, conversation_id: str, prompt: str,

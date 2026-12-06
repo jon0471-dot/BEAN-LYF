@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+import time
 import struct
 import tempfile
 import zlib
@@ -38,6 +39,28 @@ class ImageError(ValueError):
 
 
 @dataclass(frozen=True, slots=True)
+class CreatureVisualBrief:
+    companion_id: str
+    name: str
+    appearance: str
+    style: str = "friendly illustrated creature portrait"
+
+    def prompt(self) -> str:
+        if (not isinstance(self.companion_id, str) or
+                not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}", self.companion_id) or
+                not isinstance(self.name, str) or not 1 <= len(self.name.strip()) <= 48 or
+                not isinstance(self.appearance, str) or not 1 <= len(self.appearance.strip()) <= 1200 or
+                not isinstance(self.style, str) or not 1 <= len(self.style.strip()) <= 120 or
+                any("\x00" in text for text in (self.name, self.appearance, self.style))):
+            raise ImageError("Creature visual brief is incomplete or oversized")
+        text = (f"Portrait of a creature named {self.name.strip()}. "
+                f"Appearance: {self.appearance.strip()}. Style: {self.style.strip()}.")
+        if len(text.encode("utf-8")) > 4096:
+            raise ImageError("Creature visual brief exceeds prompt limit")
+        return text
+
+
+@dataclass(frozen=True, slots=True)
 class ImageRequest:
     model_id: str
     prompt: str
@@ -46,8 +69,21 @@ class ImageRequest:
     steps: int = 20
     seed: int = 42
     version: str | None = None
+    brief_companion_id: str | None = None
+
+    @classmethod
+    def from_brief(cls, model_id: str, brief: CreatureVisualBrief, **parameters) -> "ImageRequest":
+        if not isinstance(brief, CreatureVisualBrief):
+            raise ImageError("A validated creature visual brief is required")
+        request = cls(model_id, brief.prompt(), brief_companion_id=brief.companion_id, **parameters)
+        request.validate()
+        return request
 
     def validate(self) -> None:
+        if (self.brief_companion_id is not None and
+                (not isinstance(self.brief_companion_id, str) or
+                 not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}", self.brief_companion_id))):
+            raise ImageError("Image request has an invalid companion reference")
         if not isinstance(self.model_id, str) or not self.model_id or (self.version is not None and
                 (not isinstance(self.version, str) or not self.version)):
             raise ImageError("A model ID and optional exact version are required")
@@ -198,6 +234,28 @@ def decode_png(data: bytes, expected_width: int, expected_height: int) -> tuple[
 
 
 @dataclass(frozen=True, slots=True)
+class ImageProvenance:
+    prompt: str
+    model_id: str
+    model_version: str
+    model_sha256: str
+    runtime_revision: str
+    seed: int
+    steps: int
+    generated_unix: float
+    brief_companion_id: str | None = None
+
+    def validate(self) -> None:
+        ImageRequest(self.model_id, self.prompt, seed=self.seed, steps=self.steps,
+                     version=self.model_version, brief_companion_id=self.brief_companion_id).validate()
+        if (not isinstance(self.model_sha256, str) or not _SHA.fullmatch(self.model_sha256) or
+                self.runtime_revision != PINNED_RUNTIME_REVISION or
+                type(self.generated_unix) not in (int, float) or
+                not 0 < self.generated_unix < 10**11):
+            raise ImageError("Generated image provenance is invalid")
+
+
+@dataclass(frozen=True, slots=True)
 class ImageResult:
     asset_id: str
     relative_path: str
@@ -206,6 +264,7 @@ class ImageResult:
     height: int
     size_bytes: int
     origin: str = "generated-unapproved"
+    provenance: dict | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -227,8 +286,13 @@ class GeneratedImageStore:
         folder.mkdir(parents=True, exist_ok=True)
         return folder
 
-    def accept(self, data: bytes, width: int, height: int) -> ImageResult:
+    def accept(self, data: bytes, width: int, height: int,
+               provenance: ImageProvenance | None = None) -> ImageResult:
         decode_png(data, width, height)
+        if provenance is not None:
+            if not isinstance(provenance, ImageProvenance):
+                raise ImageError("Generated image provenance must be typed")
+            provenance.validate()
         digest = hashlib.sha256(data).hexdigest()
         folder = self._folder()
         destination = folder / f"{digest}.png"
@@ -250,7 +314,7 @@ class GeneratedImageStore:
                 if os.path.exists(temporary):
                     os.unlink(temporary)
         result = ImageResult(digest, str(destination.relative_to(self.root)), digest,
-                             width, height, len(data))
+                             width, height, len(data), provenance=asdict(provenance) if provenance else None)
         metadata = folder / f"{digest}.json"
         if metadata.is_symlink():
             raise ImageError("Generated asset metadata is not safe")
@@ -267,21 +331,35 @@ class GeneratedImageStore:
             finally:
                 if os.path.exists(temporary):
                     os.unlink(temporary)
-        if self.load(digest) != result:
-            raise ImageError("Generated asset metadata conflicts with stored pixels")
-        return result
+        stored = self.load(digest)
+        if stored == result:
+            return result
+        if stored.provenance and result.provenance:
+            # Identical deterministic output from the same request may reuse the
+            # original asset; never attribute identical pixels to a different prompt.
+            old = {k: v for k, v in stored.provenance.items() if k != "generated_unix"}
+            new = {k: v for k, v in result.provenance.items() if k != "generated_unix"}
+            if old == new:
+                return stored
+        raise ImageError("Generated asset metadata conflicts with stored pixels")
 
     def load(self, digest: str) -> ImageResult:
         if not isinstance(digest, str) or not _SHA.fullmatch(digest):
             raise ImageError("Invalid generated asset ID")
         path = self._folder() / f"{digest}.json"
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > 2048:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 8192:
             raise ImageError("Generated asset metadata is missing or invalid")
         try:
             document = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(document, dict) or set(document) != set(ImageResult.__dataclass_fields__):
+            required = set(ImageResult.__dataclass_fields__) - {"provenance"}
+            if not isinstance(document, dict) or not required <= set(document) or \
+                    set(document) - set(ImageResult.__dataclass_fields__):
                 raise ImageError("Generated asset metadata fields changed")
             result = ImageResult(**document)
+            if result.provenance is not None:
+                if not isinstance(result.provenance, dict):
+                    raise ImageError("Generated asset provenance is invalid")
+                ImageProvenance(**result.provenance).validate()
             self.verify(result)
             return result
         except (OSError, TypeError, ValueError, UnicodeError) as exc:
@@ -434,7 +512,11 @@ class LocalImageRuntime:
                         if not output.is_file() or output.is_symlink() or output.stat().st_size > MAX_IMAGE_BYTES:
                             raise ImageError("No bounded image output was produced")
                         data = output.read_bytes()
-                        result = self.store.accept(data, request.width, request.height)
+                        result = self.store.accept(data, request.width, request.height,
+                            ImageProvenance(request.prompt, model.manifest.model_id,
+                                            model.manifest.version, model.verified_sha256,
+                                            PINNED_RUNTIME_REVISION, request.seed, request.steps,
+                                            time.time(), request.brief_companion_id))
                         yield result
             finally:
                 self._active.discard(cancellation)
