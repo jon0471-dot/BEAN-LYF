@@ -1,7 +1,7 @@
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::{mpsc, Arc, Mutex},
     time::Duration,
@@ -40,7 +40,7 @@ struct AiState {
     worker: Arc<Mutex<Option<AiChild>>>,
 }
 
-fn launch_ai_worker(app: &AppHandle, data_dir: &PathBuf) -> Result<AiChild, String> {
+fn launch_ai_worker(app: &AppHandle, data_dir: &Path) -> Result<AiChild, String> {
     let ai_dir = data_dir.join("ai");
     fs::create_dir_all(ai_dir.join("models")).map_err(|e| e.to_string())?;
     let resource_dir = app.path().resource_dir().map_err(|e| e.to_string())?;

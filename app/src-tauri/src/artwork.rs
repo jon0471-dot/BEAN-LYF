@@ -893,7 +893,14 @@ mod tests {
                 })
             })
             .collect::<Vec<_>>();
-        assert_eq!(handles.into_iter().filter(|h| h.join().unwrap()).count(), 1);
+        assert_eq!(
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap())
+                .filter(|won| *won)
+                .count(),
+            1
+        );
         let mut reopened = crate::open_database(&path).unwrap();
         assert_eq!(state(&mut reopened, &path, &companion).unwrap().revision, 1);
     }
