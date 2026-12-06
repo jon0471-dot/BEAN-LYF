@@ -154,7 +154,7 @@ class ImageLifecycleTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             registry, model, lock = fixture(root)
-            script = root / 'fake-sd-cli'
+            script = root / ('fake-sd-cli.py' if os.name == 'nt' else 'fake-sd-cli')
             encoded = png().hex()
             script.write_text('#!/usr/bin/env python3\nimport pathlib,sys,time\na=sys.argv\n'
                 'assert a[a.index("--backend")+1]=="cpu"\n'
@@ -202,7 +202,7 @@ class PlatformImageIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn('sd-cli', platform.runtime._backends)
             finally:
                 await platform.close()
-            script = root / 'fake-sd-cli'
+            script = root / ('fake-sd-cli.py' if os.name == 'nt' else 'fake-sd-cli')
             encoded = png().hex()
             script.write_text('#!/usr/bin/env python3\nimport pathlib,sys\na=sys.argv\n'
                 f'pathlib.Path(a[a.index("--output")+1]).write_bytes(bytes.fromhex("{encoded}"))\n')

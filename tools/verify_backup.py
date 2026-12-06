@@ -32,7 +32,7 @@ def collect(root: pathlib.Path, manifest_path: pathlib.Path) -> dict[str, str]:
     result = {}
     for item in sorted(root.rglob("*")):
         if item.is_file() and item != manifest_path:
-            result[str(item.relative_to(root))] = sha256(item)
+            result[item.relative_to(root).as_posix()] = sha256(item)
     return result
 
 

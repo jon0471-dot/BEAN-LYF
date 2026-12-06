@@ -7,6 +7,7 @@ transaction or application-level restore test.
 """
 from __future__ import annotations
 import argparse
+from contextlib import closing
 import os
 from pathlib import Path
 import sqlite3
@@ -31,16 +32,21 @@ def snapshot(source: Path, output: Path) -> None:
     # A retained pending snapshot must be inspected, not silently replaced.
     if list(output.parent.glob('.' + output.name + '.pending-*')):
         raise SnapshotError('interrupted snapshot requires owner review')
-    with sqlite3.connect(f'file:{source.resolve().as_posix()}?mode=ro', uri=True) as origin:
-        with sqlite3.connect(pending) as target:
+    # sqlite3.Connection's context manager commits/rolls back but does not close
+    # the handle. Close both connections before syncing or publishing the file;
+    # Windows otherwise keeps the pending database locked.
+    with closing(sqlite3.connect(f'file:{source.resolve().as_posix()}?mode=ro', uri=True)) as origin:
+        with closing(sqlite3.connect(pending)) as target:
             boundary('before_backup')
             origin.backup(target)
             boundary('after_backup')
             result = target.execute('PRAGMA integrity_check').fetchone()
             if result is None or result[0] != 'ok':
                 raise SnapshotError('SQLite snapshot integrity failed')
-        with pending.open('rb') as f:
-            os.fsync(f.fileno())
+            target.commit()
+    # fsync on Windows requires a write-capable descriptor.
+    with pending.open('rb+') as f:
+        os.fsync(f.fileno())
     boundary('before_publish')
     # Hard-link publication fails if another actor created the destination.
     os.link(pending, output)

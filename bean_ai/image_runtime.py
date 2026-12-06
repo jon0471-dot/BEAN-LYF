@@ -12,6 +12,7 @@ import os
 import re
 import time
 import struct
+import sys
 import tempfile
 import zlib
 from dataclasses import asdict, dataclass
@@ -313,7 +314,7 @@ class GeneratedImageStore:
             finally:
                 if os.path.exists(temporary):
                     os.unlink(temporary)
-        result = ImageResult(digest, str(destination.relative_to(self.root)), digest,
+        result = ImageResult(digest, destination.relative_to(self.root).as_posix(), digest,
                              width, height, len(data), provenance=asdict(provenance) if provenance else None)
         metadata = folder / f"{digest}.json"
         if metadata.is_symlink():
@@ -369,7 +370,7 @@ class GeneratedImageStore:
         if not isinstance(result, ImageResult) or result.origin != "generated-unapproved" or not _SHA.fullmatch(result.sha256):
             raise ImageError("Not an unapproved generated asset")
         path = self._folder() / f"{result.sha256}.png"
-        if result.relative_path != str(path.relative_to(self.root)) or path.is_symlink() or not path.is_file():
+        if result.relative_path != path.relative_to(self.root).as_posix() or path.is_symlink() or not path.is_file():
             raise ImageError("Generated asset path is not valid")
         if path.stat().st_size != result.size_bytes or sha256_file(path) != result.sha256:
             raise ImageError("Generated asset integrity changed")
@@ -400,12 +401,18 @@ class StableDiffusionCliBackend:
             raise InferenceCancelled("Image generation cancelled")
         # Explicit CPU only. A future GPU option must verify the particular device's
         # free VRAM before enabling it; never infer VRAM from total GPU capacity.
-        argv = [str(self.executable.resolve()), "--model", str(model.model_path),
+        executable = self.executable.resolve()
+        argv = [str(executable), "--model", str(model.model_path),
                 "--prompt", request.prompt, "--width", str(request.width),
                 "--height", str(request.height), "--steps", str(request.steps),
                 "--seed", str(request.seed), "--backend", "cpu" if mode == "cpu" else "cuda0",
                 "--output", str(output),
                 "--preview", "off", "--log-level", "error"]
+        # A pinned Python entrypoint is useful for portable integration tests and
+        # explicitly configured local runtimes on Windows, where .py files cannot
+        # be launched as native executables via CreateProcess.
+        if os.name == "nt" and executable.suffix.lower() == ".py":
+            argv = [sys.executable, str(executable), *argv[1:]]
         env = {"PATH": os.environ.get("PATH", ""), "HOME": os.path.expanduser("~")}
         try:
             process = await asyncio.create_subprocess_exec(*argv, stdin=asyncio.subprocess.DEVNULL,
