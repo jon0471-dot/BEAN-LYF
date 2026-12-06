@@ -15,6 +15,7 @@ use tauri::{
     AppHandle, Manager, State, WebviewUrl,
 };
 use uuid::Uuid;
+mod artwork;
 
 // The only bridge is a private child pipe. Never bind a desktop HTTP listener.
 const AI_MAX_LINE: u64 = 65536;
@@ -202,7 +203,7 @@ fn open_database(data_dir: &PathBuf) -> Result<Connection, Box<dyn std::error::E
     let database_path = data_dir.join("bean-lyf.sqlite3");
     let connection = Connection::open(database_path)?;
     let schema_version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    if schema_version > 2 {
+    if schema_version > 3 {
         return Err(format!("Database schema {schema_version} is newer than this app supports").into());
     }
     connection.execute_batch(
@@ -247,6 +248,9 @@ fn open_database(data_dir: &PathBuf) -> Result<Connection, Box<dyn std::error::E
     )?;
     if schema_version < 2 {
         connection.execute_batch("PRAGMA user_version = 2;")?;
+    }
+    if schema_version < 3 {
+        artwork::migrate(&connection)?;
     }
     Ok(connection)
 }
@@ -461,6 +465,40 @@ fn set_active_companion(id: String, state: State<'_, AppState>) -> Result<(), St
 }
 
 #[tauri::command]
+fn artwork_state(companion_id: String, state: State<'_, AppState>) -> Result<artwork::ArtworkState, String> {
+    let mut db = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    artwork::state(&mut db, &state.data_dir, &companion_id)
+}
+#[tauri::command]
+fn artwork_preview(companion_id: String, asset_id: String, state: State<'_, AppState>) -> Result<artwork::ArtworkPreview, String> {
+    let db = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    artwork::preview(&db, &state.data_dir, &companion_id, &asset_id)
+}
+#[tauri::command]
+fn portrait_preview(companion_id: String, state: State<'_, AppState>) -> Result<Option<artwork::ArtworkPreview>, String> {
+    let db = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    artwork::current_preview(&db, &state.data_dir, &companion_id)
+}
+#[tauri::command]
+fn approve_artwork(companion_id: String, asset_id: String, expected_revision: i64,
+                   state: State<'_, AppState>) -> Result<artwork::ArtworkState, String> {
+    let mut db = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    artwork::approve(&mut db, &state.data_dir, &companion_id, &asset_id, expected_revision, &timestamp())
+}
+#[tauri::command]
+fn reject_artwork(companion_id: String, asset_id: String,
+                  state: State<'_, AppState>) -> Result<artwork::ArtworkState, String> {
+    let mut db = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    artwork::reject(&mut db, &state.data_dir, &companion_id, &asset_id, &timestamp())
+}
+#[tauri::command]
+fn restore_previous_portrait(companion_id: String, expected_revision: i64,
+                             state: State<'_, AppState>) -> Result<artwork::ArtworkState, String> {
+    let mut db = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    artwork::rollback(&mut db, &state.data_dir, &companion_id, expected_revision, &timestamp())
+}
+
+#[tauri::command]
 fn local_status(state: State<'_, AppState>) -> Result<LocalStatus, String> {
     let companions = {
         let connection = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
@@ -573,7 +611,13 @@ pub fn run() {
             open_companion_window,
             open_main_window,
             close_companion_window,
-            riishe_request
+            riishe_request,
+            artwork_state,
+            artwork_preview,
+            portrait_preview,
+            approve_artwork,
+            reject_artwork,
+            restore_previous_portrait
         ])
         .run(tauri::generate_context!())
         .expect("BEAN LYF desktop runtime failed");
@@ -623,7 +667,7 @@ mod tests {
         let count: i64 = reopened.query_row("SELECT COUNT(*) FROM companions WHERE id = 'test-id'", [], |row| row.get(0)).unwrap();
         let version: i64 = reopened.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
         assert_eq!(count, 1);
-        assert_eq!(version, 2);
+        assert_eq!(version, 3);
 
         drop(reopened);
         fs::remove_dir_all(directory).unwrap();
@@ -661,7 +705,7 @@ mod tests {
         let migrated = super::open_database(&directory).unwrap();
         let companion = super::read_companions(&migrated).unwrap().remove(0);
         let version: i64 = migrated.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
-        assert_eq!(version, 2);
+        assert_eq!(version, 3);
         assert_eq!(companion.id, "legacy-id");
         assert_eq!(companion.name, "Miso");
         assert!(!companion.resting);
