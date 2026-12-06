@@ -1,7 +1,7 @@
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::{mpsc, Arc, Mutex},
     time::Duration,
@@ -10,10 +10,7 @@ use std::{
 use chrono::{SecondsFormat, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use tauri::{
-    webview::WebviewWindowBuilder,
-    AppHandle, Manager, State, WebviewUrl,
-};
+use tauri::{webview::WebviewWindowBuilder, AppHandle, Manager, State, WebviewUrl};
 use uuid::Uuid;
 mod artwork;
 
@@ -30,7 +27,9 @@ impl Drop for AiChild {
         // EOF asks Python to cancel inference and close the shared runtime.
         self.input.take();
         for _ in 0..50 {
-            if matches!(self.child.try_wait(), Ok(Some(_))) { return; }
+            if matches!(self.child.try_wait(), Ok(Some(_))) {
+                return;
+            }
             std::thread::sleep(Duration::from_millis(100));
         }
         let _ = self.child.kill();
@@ -41,27 +40,45 @@ struct AiState {
     worker: Arc<Mutex<Option<AiChild>>>,
 }
 
-fn launch_ai_worker(app: &AppHandle, data_dir: &PathBuf) -> Result<AiChild, String> {
+fn launch_ai_worker(app: &AppHandle, data_dir: &Path) -> Result<AiChild, String> {
     let ai_dir = data_dir.join("ai");
     fs::create_dir_all(ai_dir.join("models")).map_err(|e| e.to_string())?;
     let resource_dir = app.path().resource_dir().map_err(|e| e.to_string())?;
     let bundled = resource_dir.join("riishe-worker.exe");
     // Development override is deliberately unavailable in release builds.
     #[cfg(debug_assertions)]
-    let executable = std::env::var_os("BEAN_RIISHE_DEV_PYTHON").map(PathBuf::from).unwrap_or(bundled);
+    let executable = std::env::var_os("BEAN_RIISHE_DEV_PYTHON")
+        .map(PathBuf::from)
+        .unwrap_or(bundled);
     #[cfg(not(debug_assertions))]
     let executable = bundled;
     if !executable.is_file() {
         return Err("Install the local RIISHE worker before enabling chat".to_string());
     }
     let log_path = ai_dir.join("worker-stderr.log");
-    let stderr = fs::OpenOptions::new().create(true).append(true).open(log_path)
+    let stderr = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_path)
         .map_err(|e| e.to_string())?;
     let mut cmd = Command::new(executable);
     // Do not leak cloud keys, API credentials or arbitrary Python startup hooks.
     cmd.env_clear();
-    for key in ["PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "HOME", "LANG"] {
-        if let Some(value) = std::env::var_os(key) { cmd.env(key, value); }
+    for key in [
+        "PATH",
+        "SYSTEMROOT",
+        "WINDIR",
+        "TEMP",
+        "TMP",
+        "USERPROFILE",
+        "LOCALAPPDATA",
+        "APPDATA",
+        "HOME",
+        "LANG",
+    ] {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
+        }
     }
     cmd.env("PYTHONNOUSERSITE", "1");
     #[cfg(debug_assertions)]
@@ -69,13 +86,21 @@ fn launch_ai_worker(app: &AppHandle, data_dir: &PathBuf) -> Result<AiChild, Stri
         cmd.arg("-m").arg("bean_ai.desktop_ipc");
         cmd.current_dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
     }
-    cmd.arg("--data-dir").arg(ai_dir.join("platform"))
-        .arg("--model-dir").arg(ai_dir.join("models"));
+    cmd.arg("--data-dir")
+        .arg(ai_dir.join("platform"))
+        .arg("--model-dir")
+        .arg(ai_dir.join("models"));
     let cli = ai_dir.join("runtime").join("llama-cli.exe");
-    if cli.is_file() { cmd.arg("--llama-cli").arg(cli); }
+    if cli.is_file() {
+        cmd.arg("--llama-cli").arg(cli);
+    }
     cmd.env("BEAN_RIISHE_PROVIDER", "local")
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::from(stderr));
-    let mut child = cmd.spawn().map_err(|_| "Could not start the local RIISHE worker".to_string())?;
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::from(stderr));
+    let mut child = cmd
+        .spawn()
+        .map_err(|_| "Could not start the local RIISHE worker".to_string())?;
     let input = child.stdin.take().ok_or("Worker stdin unavailable")?;
     let stdout = child.stdout.take().ok_or("Worker stdout unavailable")?;
     let (sender, output) = mpsc::sync_channel(2);
@@ -83,38 +108,74 @@ fn launch_ai_worker(app: &AppHandle, data_dir: &PathBuf) -> Result<AiChild, Stri
         let mut reader = BufReader::new(stdout);
         loop {
             let mut line = Vec::new();
-            let read = reader.by_ref().take(AI_MAX_LINE + 1).read_until(b'\n', &mut line);
+            let read = reader
+                .by_ref()
+                .take(AI_MAX_LINE + 1)
+                .read_until(b'\n', &mut line);
             match read {
                 Ok(0) | Err(_) => break,
                 Ok(size) => {
-                    if sender.send(line).is_err() || size as u64 > AI_MAX_LINE { break; }
+                    if sender.send(line).is_err() || size as u64 > AI_MAX_LINE {
+                        break;
+                    }
                 }
             }
         }
     });
-    Ok(AiChild { child, input: Some(input), output, first_response: true })
+    Ok(AiChild {
+        child,
+        input: Some(input),
+        output,
+        first_response: true,
+    })
 }
 
 #[tauri::command]
-async fn riishe_request(method: String, params: serde_json::Value,
-                        state: State<'_, AiState>) -> Result<serde_json::Value, String> {
-    const ALLOWED: &[&str] = &["status", "chat.start", "chat.poll", "chat.cancel", "chat.close",
-        "history.list", "history.get", "history.delete", "context.clear", "creation.propose"];
+async fn riishe_request(
+    method: String,
+    params: serde_json::Value,
+    state: State<'_, AiState>,
+) -> Result<serde_json::Value, String> {
+    const ALLOWED: &[&str] = &[
+        "status",
+        "chat.start",
+        "chat.poll",
+        "chat.cancel",
+        "chat.close",
+        "history.list",
+        "history.get",
+        "history.delete",
+        "context.clear",
+        "creation.propose",
+    ];
     if !ALLOWED.contains(&method.as_str()) || !params.is_object() {
         return Err("Unsupported RIISHE request".into());
     }
     let worker = state.worker.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut guard = worker.lock().map_err(|_| "Worker lock unavailable".to_string())?;
-        let current = guard.as_mut().ok_or("Local RIISHE worker is not installed".to_string())?;
+        let mut guard = worker
+            .lock()
+            .map_err(|_| "Worker lock unavailable".to_string())?;
+        let current = guard
+            .as_mut()
+            .ok_or("Local RIISHE worker is not installed".to_string())?;
         let id = Uuid::new_v4().to_string();
         let frame = serde_json::json!({"id": id, "method": method, "params": params});
         let encoded = serde_json::to_vec(&frame).map_err(|_| "Invalid request".to_string())?;
-        if encoded.len() >= AI_MAX_LINE as usize { return Err("RIISHE request too large".into()); }
+        if encoded.len() >= AI_MAX_LINE as usize {
+            return Err("RIISHE request too large".into());
+        }
         let input = current.input.as_mut().ok_or("Worker input closed")?;
-        input.write_all(&encoded).and_then(|_| input.write_all(b"\n"))
-            .and_then(|_| input.flush()).map_err(|_| "Worker disconnected".to_string())?;
-        let wait = if current.first_response { Duration::from_secs(120) } else { Duration::from_secs(15) };
+        input
+            .write_all(&encoded)
+            .and_then(|_| input.write_all(b"\n"))
+            .and_then(|_| input.flush())
+            .map_err(|_| "Worker disconnected".to_string())?;
+        let wait = if current.first_response {
+            Duration::from_secs(120)
+        } else {
+            Duration::from_secs(15)
+        };
         let line = current.output.recv_timeout(wait).map_err(|_| {
             let _ = current.child.kill();
             "Worker timed out or disconnected".to_string()
@@ -124,13 +185,18 @@ async fn riishe_request(method: String, params: serde_json::Value,
             let _ = current.child.kill();
             return Err("Worker protocol limit or disconnect".into());
         }
-        let reply: serde_json::Value = serde_json::from_slice(&line)
-            .map_err(|_| "Worker response was invalid".to_string())?;
+        let reply: serde_json::Value =
+            serde_json::from_slice(&line).map_err(|_| "Worker response was invalid".to_string())?;
         if reply.get("id").and_then(|v| v.as_str()) != Some(id.as_str()) {
             return Err("Worker response ID mismatch".into());
         }
-        reply.get("result").cloned().ok_or("Worker response missing result".into())
-    }).await.map_err(|_| "Worker request interrupted".to_string())?
+        reply
+            .get("result")
+            .cloned()
+            .ok_or("Worker response missing result".into())
+    })
+    .await
+    .map_err(|_| "Worker request interrupted".to_string())?
 }
 
 struct AppState {
@@ -184,7 +250,9 @@ fn bounded_text(value: String, field: &str, max_chars: usize) -> Result<String, 
         return Err(format!("{field} cannot be empty"));
     }
     if value.chars().count() > max_chars {
-        return Err(format!("{field} is too long (maximum {max_chars} characters)"));
+        return Err(format!(
+            "{field} is too long (maximum {max_chars} characters)"
+        ));
     }
     Ok(value)
 }
@@ -204,7 +272,9 @@ fn open_database(data_dir: &PathBuf) -> Result<Connection, Box<dyn std::error::E
     let connection = Connection::open(database_path)?;
     let schema_version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     if schema_version > 3 {
-        return Err(format!("Database schema {schema_version} is newer than this app supports").into());
+        return Err(
+            format!("Database schema {schema_version} is newer than this app supports").into(),
+        );
     }
     connection.execute_batch(
         "
@@ -244,7 +314,7 @@ fn open_database(data_dir: &PathBuf) -> Result<Connection, Box<dyn std::error::E
             updated_at TEXT NOT NULL,
             FOREIGN KEY (companion_id) REFERENCES companions(id) ON DELETE CASCADE
         );
-        "
+        ",
     )?;
     if schema_version < 2 {
         connection.execute_batch("PRAGMA user_version = 2;")?;
@@ -283,18 +353,25 @@ fn read_companions(connection: &Connection) -> Result<Vec<Companion>, String> {
             })
         })
         .map_err(|error| error.to_string())?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(|error| error.to_string())
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
 fn list_companions(state: State<'_, AppState>) -> Result<Vec<Companion>, String> {
-    let connection = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    let connection = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
     read_companions(&connection)
 }
 
 #[tauri::command]
 fn active_companion(state: State<'_, AppState>) -> Result<Option<Companion>, String> {
-    let connection = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    let connection = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
     connection
         .query_row(
             "SELECT c.id, c.name, c.appearance, c.personality, c.purpose, c.accent, c.is_active,
@@ -334,8 +411,13 @@ fn save_companion(draft: CompanionDraft, state: State<'_, AppState>) -> Result<C
     let id = Uuid::new_v4().to_string();
     let now = timestamp();
 
-    let mut connection = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
-    let transaction = connection.transaction().map_err(|error| error.to_string())?;
+    let mut connection = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
     let existing: i64 = transaction
         .query_row("SELECT COUNT(*) FROM companions", [], |row| row.get(0))
         .map_err(|error| error.to_string())?;
@@ -345,14 +427,27 @@ fn save_companion(draft: CompanionDraft, state: State<'_, AppState>) -> Result<C
             "INSERT INTO companions
              (id, name, appearance, personality, purpose, accent, is_active, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
-            params![id, name, appearance, personality, purpose, accent, (if is_active { 1_i64 } else { 0_i64 }), now],
+            params![
+                id,
+                name,
+                appearance,
+                personality,
+                purpose,
+                accent,
+                (if is_active { 1_i64 } else { 0_i64 }),
+                now
+            ],
         )
         .map_err(|error| error.to_string())?;
     transaction
         .execute(
             "INSERT INTO activity (companion_id, kind, summary, created_at)
              VALUES (?1, 'companion.created', ?2, ?3)",
-            params![id, format!("{name} was added to your companion library"), now],
+            params![
+                id,
+                format!("{name} was added to your companion library"),
+                now
+            ],
         )
         .map_err(|error| error.to_string())?;
     transaction.commit().map_err(|error| error.to_string())?;
@@ -373,17 +468,26 @@ fn save_companion(draft: CompanionDraft, state: State<'_, AppState>) -> Result<C
     })
 }
 
-
 fn set_resting_state(connection: &mut Connection, id: &str, resting: bool) -> Result<(), String> {
-    let transaction = connection.transaction().map_err(|error| error.to_string())?;
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
     let exists: bool = transaction
-        .query_row("SELECT EXISTS(SELECT 1 FROM companions WHERE id = ?1)", params![id], |row| row.get(0))
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM companions WHERE id = ?1)",
+            params![id],
+            |row| row.get(0),
+        )
         .map_err(|error| error.to_string())?;
     if !exists {
         return Err("companion not found".to_string());
     }
     let previous: Option<i64> = transaction
-        .query_row("SELECT resting FROM companion_state WHERE companion_id = ?1", params![id], |row| row.get(0))
+        .query_row(
+            "SELECT resting FROM companion_state WHERE companion_id = ?1",
+            params![id],
+            |row| row.get(0),
+        )
         .optional()
         .map_err(|error| error.to_string())?;
     let was_resting = previous.unwrap_or(0) == 1;
@@ -395,7 +499,11 @@ fn set_resting_state(connection: &mut Connection, id: &str, resting: bool) -> Re
         params![id, if resting { 1_i64 } else { 0_i64 }, now],
     ).map_err(|error| error.to_string())?;
     if was_resting != resting {
-        let summary = if resting { "Companion entered rest mode" } else { "Companion left rest mode" };
+        let summary = if resting {
+            "Companion entered rest mode"
+        } else {
+            "Companion left rest mode"
+        };
         transaction.execute(
             "INSERT INTO activity (companion_id, kind, summary, created_at) VALUES (?1, 'companion.resting', ?2, ?3)",
             params![id, summary, now],
@@ -405,9 +513,15 @@ fn set_resting_state(connection: &mut Connection, id: &str, resting: bool) -> Re
 }
 
 fn record_interaction_state(connection: &mut Connection, id: &str) -> Result<(), String> {
-    let transaction = connection.transaction().map_err(|error| error.to_string())?;
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
     let exists: bool = transaction
-        .query_row("SELECT EXISTS(SELECT 1 FROM companions WHERE id = ?1)", params![id], |row| row.get(0))
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM companions WHERE id = ?1)",
+            params![id],
+            |row| row.get(0),
+        )
         .map_err(|error| error.to_string())?;
     if !exists {
         return Err("companion not found".to_string());
@@ -431,23 +545,42 @@ fn record_interaction_state(connection: &mut Connection, id: &str) -> Result<(),
 }
 
 #[tauri::command]
-fn set_companion_resting(id: String, resting: bool, state: State<'_, AppState>) -> Result<(), String> {
-    let mut connection = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+fn set_companion_resting(
+    id: String,
+    resting: bool,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let mut connection = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
     set_resting_state(&mut connection, &id, resting)
 }
 
 #[tauri::command]
 fn record_companion_interaction(id: String, state: State<'_, AppState>) -> Result<(), String> {
-    let mut connection = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    let mut connection = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
     record_interaction_state(&mut connection, &id)
 }
 
 #[tauri::command]
 fn set_active_companion(id: String, state: State<'_, AppState>) -> Result<(), String> {
-    let mut connection = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
-    let transaction = connection.transaction().map_err(|error| error.to_string())?;
+    let mut connection = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
     let exists: bool = transaction
-        .query_row("SELECT EXISTS(SELECT 1 FROM companions WHERE id = ?1)", params![id], |row| row.get(0))
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM companions WHERE id = ?1)",
+            params![id],
+            |row| row.get(0),
+        )
         .map_err(|error| error.to_string())?;
     if !exists {
         return Err("companion not found".to_string());
@@ -465,43 +598,103 @@ fn set_active_companion(id: String, state: State<'_, AppState>) -> Result<(), St
 }
 
 #[tauri::command]
-fn artwork_state(companion_id: String, state: State<'_, AppState>) -> Result<artwork::ArtworkState, String> {
-    let mut db = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+fn artwork_state(
+    companion_id: String,
+    state: State<'_, AppState>,
+) -> Result<artwork::ArtworkState, String> {
+    let mut db = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
     artwork::state(&mut db, &state.data_dir, &companion_id)
 }
 #[tauri::command]
-fn artwork_preview(companion_id: String, asset_id: String, state: State<'_, AppState>) -> Result<artwork::ArtworkPreview, String> {
-    let db = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+fn artwork_preview(
+    companion_id: String,
+    asset_id: String,
+    state: State<'_, AppState>,
+) -> Result<artwork::ArtworkPreview, String> {
+    let db = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
     artwork::preview(&db, &state.data_dir, &companion_id, &asset_id)
 }
 #[tauri::command]
-fn portrait_preview(companion_id: String, state: State<'_, AppState>) -> Result<Option<artwork::ArtworkPreview>, String> {
-    let db = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+fn portrait_preview(
+    companion_id: String,
+    state: State<'_, AppState>,
+) -> Result<Option<artwork::ArtworkPreview>, String> {
+    let db = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
     artwork::current_preview(&db, &state.data_dir, &companion_id)
 }
 #[tauri::command]
-fn approve_artwork(companion_id: String, asset_id: String, expected_revision: i64,
-                   state: State<'_, AppState>) -> Result<artwork::ArtworkState, String> {
-    let mut db = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
-    artwork::approve(&mut db, &state.data_dir, &companion_id, &asset_id, expected_revision, &timestamp())
+fn approve_artwork(
+    companion_id: String,
+    asset_id: String,
+    expected_revision: i64,
+    state: State<'_, AppState>,
+) -> Result<artwork::ArtworkState, String> {
+    let mut db = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
+    artwork::approve(
+        &mut db,
+        &state.data_dir,
+        &companion_id,
+        &asset_id,
+        expected_revision,
+        &timestamp(),
+    )
 }
 #[tauri::command]
-fn reject_artwork(companion_id: String, asset_id: String,
-                  state: State<'_, AppState>) -> Result<artwork::ArtworkState, String> {
-    let mut db = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
-    artwork::reject(&mut db, &state.data_dir, &companion_id, &asset_id, &timestamp())
+fn reject_artwork(
+    companion_id: String,
+    asset_id: String,
+    state: State<'_, AppState>,
+) -> Result<artwork::ArtworkState, String> {
+    let mut db = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
+    artwork::reject(
+        &mut db,
+        &state.data_dir,
+        &companion_id,
+        &asset_id,
+        &timestamp(),
+    )
 }
 #[tauri::command]
-fn restore_previous_portrait(companion_id: String, expected_revision: i64,
-                             state: State<'_, AppState>) -> Result<artwork::ArtworkState, String> {
-    let mut db = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
-    artwork::rollback(&mut db, &state.data_dir, &companion_id, expected_revision, &timestamp())
+fn restore_previous_portrait(
+    companion_id: String,
+    expected_revision: i64,
+    state: State<'_, AppState>,
+) -> Result<artwork::ArtworkState, String> {
+    let mut db = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
+    artwork::rollback(
+        &mut db,
+        &state.data_dir,
+        &companion_id,
+        expected_revision,
+        &timestamp(),
+    )
 }
 
 #[tauri::command]
 fn local_status(state: State<'_, AppState>) -> Result<LocalStatus, String> {
     let companions = {
-        let connection = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+        let connection = state
+            .connection
+            .lock()
+            .map_err(|_| "database lock poisoned".to_string())?;
         read_companions(&connection)?
     };
     Ok(LocalStatus {
@@ -515,7 +708,10 @@ fn local_status(state: State<'_, AppState>) -> Result<LocalStatus, String> {
 #[tauri::command]
 fn create_companion_backup(state: State<'_, AppState>) -> Result<String, String> {
     let companions = {
-        let connection = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+        let connection = state
+            .connection
+            .lock()
+            .map_err(|_| "database lock poisoned".to_string())?;
         read_companions(&connection)?
     };
     let backup_dir = state.data_dir.join("backups");
@@ -547,33 +743,35 @@ fn create_companion_backup(state: State<'_, AppState>) -> Result<String, String>
 async fn open_companion_window(app: AppHandle) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("companion") {
         window.show().map_err(|error| error.to_string())?;
-        window.set_always_on_top(true).map_err(|error| error.to_string())?;
+        window
+            .set_always_on_top(true)
+            .map_err(|error| error.to_string())?;
         window.set_focus().map_err(|error| error.to_string())?;
-        window.eval("window.location.reload()").map_err(|error| error.to_string())?;
+        window
+            .eval("window.location.reload()")
+            .map_err(|error| error.to_string())?;
         return Ok(());
     }
-    WebviewWindowBuilder::new(
-        &app,
-        "companion",
-        WebviewUrl::App("companion.html".into()),
-    )
-    .title("BEAN LYF Companion")
-    .inner_size(340.0, 390.0)
-    .min_inner_size(280.0, 320.0)
-    .resizable(true)
-    .decorations(false)
-    .transparent(true)
-    .always_on_top(true)
-    .skip_taskbar(true)
-    .shadow(false)
-    .build()
-    .map(|_| ())
-    .map_err(|error| error.to_string())
+    WebviewWindowBuilder::new(&app, "companion", WebviewUrl::App("companion.html".into()))
+        .title("BEAN LYF Companion")
+        .inner_size(340.0, 390.0)
+        .min_inner_size(280.0, 320.0)
+        .resizable(true)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .shadow(false)
+        .build()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
 fn open_main_window(app: AppHandle) -> Result<(), String> {
-    let window = app.get_webview_window("main").ok_or_else(|| "main window not found".to_string())?;
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| "main window not found".to_string())?;
     window.show().map_err(|error| error.to_string())?;
     window.set_focus().map_err(|error| error.to_string())
 }
@@ -592,7 +790,9 @@ pub fn run() {
             let data_dir = app.path().app_data_dir()?;
             let connection = open_database(&data_dir)?;
             let ai_worker = launch_ai_worker(app.handle(), &data_dir).ok();
-            app.manage(AiState { worker: Arc::new(Mutex::new(ai_worker)) });
+            app.manage(AiState {
+                worker: Arc::new(Mutex::new(ai_worker)),
+            });
             app.manage(AppState {
                 connection: Mutex::new(connection),
                 data_dir,
@@ -652,7 +852,8 @@ mod tests {
         use rusqlite::params;
         use std::fs;
 
-        let directory = std::env::temp_dir().join(format!("bean-lyf-test-{}", uuid::Uuid::new_v4()));
+        let directory =
+            std::env::temp_dir().join(format!("bean-lyf-test-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&directory).unwrap();
 
         let connection = super::open_database(&directory).unwrap();
@@ -664,8 +865,16 @@ mod tests {
         drop(connection);
 
         let reopened = super::open_database(&directory).unwrap();
-        let count: i64 = reopened.query_row("SELECT COUNT(*) FROM companions WHERE id = 'test-id'", [], |row| row.get(0)).unwrap();
-        let version: i64 = reopened.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+        let count: i64 = reopened
+            .query_row(
+                "SELECT COUNT(*) FROM companions WHERE id = 'test-id'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let version: i64 = reopened
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
         assert_eq!(count, 1);
         assert_eq!(version, 3);
 
@@ -673,13 +882,13 @@ mod tests {
         fs::remove_dir_all(directory).unwrap();
     }
 
-
     #[test]
     fn version_one_database_migrates_without_losing_companions() {
         use rusqlite::{params, Connection};
         use std::fs;
 
-        let directory = std::env::temp_dir().join(format!("bean-lyf-v1-migration-{}", uuid::Uuid::new_v4()));
+        let directory =
+            std::env::temp_dir().join(format!("bean-lyf-v1-migration-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&directory).unwrap();
         let path = directory.join("bean-lyf.sqlite3");
         let legacy = Connection::open(&path).unwrap();
@@ -696,15 +905,26 @@ mod tests {
             CREATE TABLE settings (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL);
             PRAGMA user_version = 1;"
         ).unwrap();
-        legacy.execute(
-            "INSERT INTO companions VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, 'created', 'updated')",
-            params!["legacy-id", "Miso", "A tiny fox", "Curious", "Keep company", "#c99b52"],
-        ).unwrap();
+        legacy
+            .execute(
+                "INSERT INTO companions VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, 'created', 'updated')",
+                params![
+                    "legacy-id",
+                    "Miso",
+                    "A tiny fox",
+                    "Curious",
+                    "Keep company",
+                    "#c99b52"
+                ],
+            )
+            .unwrap();
         drop(legacy);
 
         let migrated = super::open_database(&directory).unwrap();
         let companion = super::read_companions(&migrated).unwrap().remove(0);
-        let version: i64 = migrated.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+        let version: i64 = migrated
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
         assert_eq!(version, 3);
         assert_eq!(companion.id, "legacy-id");
         assert_eq!(companion.name, "Miso");
@@ -719,16 +939,22 @@ mod tests {
     fn legacy_v2_migration_preserves_identity_activity_state_settings_and_ai_memory() {
         use rusqlite::{params, Connection};
         use std::fs;
-        let root = std::env::temp_dir().join(format!("bean-lyf-m83-legacy-{}", uuid::Uuid::new_v4()));
+        let root =
+            std::env::temp_dir().join(format!("bean-lyf-m83-legacy-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(root.join("ai/platform")).unwrap();
         let ai_memory = root.join("ai/platform/bean-ai.sqlite3");
         let memory = Connection::open(&ai_memory).unwrap();
-        memory.execute_batch("CREATE TABLE memory_records (owner_id TEXT, content TEXT);
-            INSERT INTO memory_records VALUES ('legacy-1','private old memory');").unwrap();
+        memory
+            .execute_batch(
+                "CREATE TABLE memory_records (owner_id TEXT, content TEXT);
+            INSERT INTO memory_records VALUES ('legacy-1','private old memory');",
+            )
+            .unwrap();
         drop(memory);
         let memory_bytes = fs::read(&ai_memory).unwrap();
         let old = Connection::open(root.join("bean-lyf.sqlite3")).unwrap();
-        old.execute_batch("CREATE TABLE companions (
+        old.execute_batch(
+            "CREATE TABLE companions (
             id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, appearance TEXT NOT NULL,
             personality TEXT NOT NULL, purpose TEXT NOT NULL, accent TEXT NOT NULL,
             is_active INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
@@ -737,12 +963,34 @@ mod tests {
         CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL);
         CREATE TABLE companion_state (companion_id TEXT PRIMARY KEY, resting INTEGER NOT NULL,
             interaction_count INTEGER NOT NULL, last_interacted_at TEXT, updated_at TEXT NOT NULL);
-        PRAGMA user_version = 2;").unwrap();
-        old.execute("INSERT INTO companions VALUES (?1,?2,?3,?4,?5,?6,1,?7,?8)",
-            params!["legacy-1","Miso","cloud fox","gentle","company","#c99b52","created-before","updated-before"]).unwrap();
-        old.execute("INSERT INTO companion_state VALUES ('legacy-1',1,7,'last-before','state-before')", []).unwrap();
+        PRAGMA user_version = 2;",
+        )
+        .unwrap();
+        old.execute(
+            "INSERT INTO companions VALUES (?1,?2,?3,?4,?5,?6,1,?7,?8)",
+            params![
+                "legacy-1",
+                "Miso",
+                "cloud fox",
+                "gentle",
+                "company",
+                "#c99b52",
+                "created-before",
+                "updated-before"
+            ],
+        )
+        .unwrap();
+        old.execute(
+            "INSERT INTO companion_state VALUES ('legacy-1',1,7,'last-before','state-before')",
+            [],
+        )
+        .unwrap();
         old.execute("INSERT INTO activity(companion_id,kind,summary,created_at) VALUES ('legacy-1','pet','hello','activity-before')", []).unwrap();
-        old.execute("INSERT INTO settings VALUES ('theme','night','settings-before')", []).unwrap();
+        old.execute(
+            "INSERT INTO settings VALUES ('theme','night','settings-before')",
+            [],
+        )
+        .unwrap();
         drop(old);
         for _ in 0..2 {
             let db = super::open_database(&root).unwrap();
@@ -757,24 +1005,43 @@ mod tests {
             assert_eq!(c.accent, "#c99b52");
             assert_eq!(c.created_at, "created-before");
             assert_eq!(c.updated_at, "updated-before");
-            assert!(c.resting); assert_eq!(c.interaction_count, 7);
+            assert!(c.resting);
+            assert_eq!(c.interaction_count, 7);
             assert_eq!(c.last_interacted_at.as_deref(), Some("last-before"));
-            let count: i64 = db.query_row("SELECT COUNT(*) FROM activity",[],|r|r.get(0)).unwrap();
+            let count: i64 = db
+                .query_row("SELECT COUNT(*) FROM activity", [], |r| r.get(0))
+                .unwrap();
             assert_eq!(count, 1);
-            let setting: String = db.query_row("SELECT value FROM settings WHERE key='theme'",[],|r|r.get(0)).unwrap();
+            let setting: String = db
+                .query_row("SELECT value FROM settings WHERE key='theme'", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
             assert_eq!(setting, "night");
-            for table in ["artwork_reviews","companion_portraits","portrait_history"] {
-                let exists: i64 = db.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
-                    [table],|r|r.get(0)).unwrap();
+            for table in ["artwork_reviews", "companion_portraits", "portrait_history"] {
+                let exists: i64 = db
+                    .query_row(
+                        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
+                        [table],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
                 assert_eq!(exists, 1);
             }
-            let version: i64 = db.query_row("PRAGMA user_version",[],|r|r.get(0)).unwrap();
+            let version: i64 = db
+                .query_row("PRAGMA user_version", [], |r| r.get(0))
+                .unwrap();
             assert_eq!(version, 3);
             drop(db);
             assert_eq!(fs::read(&ai_memory).unwrap(), memory_bytes);
             let preserved = Connection::open(&ai_memory).unwrap();
-            let content: String = preserved.query_row("SELECT content FROM memory_records WHERE owner_id='legacy-1'",
-                [], |r| r.get(0)).unwrap();
+            let content: String = preserved
+                .query_row(
+                    "SELECT content FROM memory_records WHERE owner_id='legacy-1'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
             assert_eq!(content, "private old memory");
         }
         fs::remove_dir_all(root).unwrap();
@@ -788,13 +1055,24 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let file = root.join("bean-lyf.sqlite3");
         let db = Connection::open(&file).unwrap();
-        db.execute_batch("CREATE TABLE artwork_reviews (wrong_column TEXT); PRAGMA user_version=2;").unwrap();
+        db.execute_batch(
+            "CREATE TABLE artwork_reviews (wrong_column TEXT); PRAGMA user_version=2;",
+        )
+        .unwrap();
         drop(db);
         assert!(super::open_database(&root).is_err());
         let unchanged = Connection::open(&file).unwrap();
-        let version: i64 = unchanged.query_row("PRAGMA user_version",[],|r|r.get(0)).unwrap();
+        let version: i64 = unchanged
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(version, 2);
-        let new_table: i64 = unchanged.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name='portrait_history'",[],|r|r.get(0)).unwrap();
+        let new_table: i64 = unchanged
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name='portrait_history'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
         assert_eq!(new_table, 0);
         drop(unchanged);
         fs::remove_dir_all(root).unwrap();
@@ -805,7 +1083,8 @@ mod tests {
         use rusqlite::params;
         use std::fs;
 
-        let directory = std::env::temp_dir().join(format!("bean-lyf-state-test-{}", uuid::Uuid::new_v4()));
+        let directory =
+            std::env::temp_dir().join(format!("bean-lyf-state-test-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&directory).unwrap();
         let mut connection = super::open_database(&directory).unwrap();
         connection.execute(
@@ -829,9 +1108,13 @@ mod tests {
         assert!(!companion.resting);
         assert_eq!(companion.interaction_count, 1);
         assert!(companion.last_interacted_at.is_some());
-        let activity_count: i64 = final_connection.query_row(
-            "SELECT COUNT(*) FROM activity WHERE companion_id = 'state-test'", [], |row| row.get(0)
-        ).unwrap();
+        let activity_count: i64 = final_connection
+            .query_row(
+                "SELECT COUNT(*) FROM activity WHERE companion_id = 'state-test'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(activity_count, 2);
         drop(final_connection);
         fs::remove_dir_all(directory).unwrap();
@@ -840,7 +1123,8 @@ mod tests {
     #[test]
     fn companion_state_commands_reject_unknown_ids() {
         use std::fs;
-        let directory = std::env::temp_dir().join(format!("bean-lyf-state-missing-{}", uuid::Uuid::new_v4()));
+        let directory =
+            std::env::temp_dir().join(format!("bean-lyf-state-missing-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&directory).unwrap();
         let mut connection = super::open_database(&directory).unwrap();
         assert!(set_resting_state(&mut connection, "missing", true).is_err());
@@ -851,10 +1135,11 @@ mod tests {
 
     #[test]
     fn refuses_to_downgrade_a_newer_schema() {
-        use std::fs;
         use rusqlite::Connection;
+        use std::fs;
 
-        let directory = std::env::temp_dir().join(format!("bean-lyf-future-db-{}", uuid::Uuid::new_v4()));
+        let directory =
+            std::env::temp_dir().join(format!("bean-lyf-future-db-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&directory).unwrap();
         let path = directory.join("bean-lyf.sqlite3");
         let connection = Connection::open(&path).unwrap();

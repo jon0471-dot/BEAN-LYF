@@ -66,12 +66,46 @@ jobs:
             }
           }
 
+      - name: Install Python worker packager
+        run: python -m pip install --upgrade pip "pyinstaller==6.16.0"
+
+      - name: Compile Python sources
+        run: python -m compileall -q bean_ai tools
+
+      - name: Package genuine Windows worker before Tauri compilation
+        run: npm run build:worker --prefix app
+
+      - name: Verify packaged worker resource
+        shell: pwsh
+        run: |
+          $worker = Get-Item "app/src-tauri/resources/riishe-worker.exe" -ErrorAction SilentlyContinue
+          if ($null -eq $worker -or $worker.PSIsContainer -or
+              ($worker.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -or $worker.Length -le 0) {
+            throw "A nonempty, regular packaged RIISHE worker is required before compiling Tauri."
+          }
+
       - name: Check Rust formatting
         run: cargo fmt --manifest-path app/src-tauri/Cargo.toml --check
 
       - name: Test Rust application
         if: ${{ !cancelled() }}
-        run: cargo test --manifest-path app/src-tauri/Cargo.toml
+        shell: pwsh
+        run: |
+          @'
+          import re
+          import subprocess
+          import sys
+
+          result = subprocess.run(['cargo', 'test', '--manifest-path', 'app/src-tauri/Cargo.toml'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+          print(result.stdout, end="", flush=True)
+          if result.returncode:
+              lines = [line for line in result.stdout.splitlines()
+                       if re.search(r"^(error|warning|\s*-->|\s*\||\s*=|failures:|thread |test result:)", line)]
+              detail = "\n".join(lines[:45])[:3500] or result.stdout[-1000:]
+              detail = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+              print("::error title=Rust test diagnostics::" + detail, flush=True)
+          sys.exit(result.returncode)
+          '@ | python -
 
       - name: Check Rust application
         if: ${{ !cancelled() }}
@@ -79,10 +113,23 @@ jobs:
 
       - name: Lint Rust application
         if: ${{ !cancelled() }}
-        run: cargo clippy --manifest-path app/src-tauri/Cargo.toml --all-targets -- -D warnings
+        shell: pwsh
+        run: |
+          @'
+          import re
+          import subprocess
+          import sys
 
-      - name: Install Python worker packager
-        run: python -m pip install --upgrade pip "pyinstaller==6.16.0"
+          result = subprocess.run(['cargo', 'clippy', '--manifest-path', 'app/src-tauri/Cargo.toml', '--all-targets', '--', '-D', 'warnings'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+          print(result.stdout, end="", flush=True)
+          if result.returncode:
+              lines = [line for line in result.stdout.splitlines()
+                       if re.search(r"^(error|warning|\s*-->|\s*\||\s*=|failures:|thread |test result:)", line)]
+              detail = "\n".join(lines[:45])[:3500] or result.stdout[-1000:]
+              detail = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+              print("::error title=Rust lint diagnostics::" + detail, flush=True)
+          sys.exit(result.returncode)
+          '@ | python -
 
       - name: Install NSIS if needed
         shell: pwsh
@@ -105,6 +152,7 @@ jobs:
           )
           foreach ($candidate in $candidates) {
             if (Test-Path (Join-Path $candidate "makensis.exe")) {
+              $env:PATH = "$candidate;$env:PATH"
               $candidate | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
             }
           }
@@ -112,17 +160,14 @@ jobs:
             throw "NSIS is required; makensis.exe was not found after installation."
           }
 
-      - name: Compile Python sources
-        run: python -m compileall -q bean_ai tools
-
       - name: Test private RIISHE desktop protocol
         run: python -m unittest discover -s tests -p "test_desktop_ipc.py" -v
 
       - name: Install locked frontend dependencies
         run: npm ci --prefix app
 
-      - name: Build Windows worker and Tauri NSIS installer
-        run: npm run build:windows --prefix app
+      - name: Build Tauri NSIS installer with packaged worker
+        run: npm run tauri --prefix app -- build
 
       - name: Smoke-test packaged worker protocol without a model
         run: python tools/smoke_riishe_worker.py app/src-tauri/resources/riishe-worker.exe
