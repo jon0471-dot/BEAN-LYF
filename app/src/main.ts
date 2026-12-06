@@ -26,6 +26,11 @@ interface CompanionDraft {
   accent: string;
 }
 
+interface ArtworkState { pending: Array<{assetId: string; status: string}>; currentAssetId: string | null;
+  revision: number; canRollback: boolean; }
+interface ArtworkPreview { assetId: string; dataUri: string; width: number; height: number;
+  prompt: string; generatedUnix: number; }
+
 interface LocalStatus {
   appVersion: string;
   dataDirectory: string;
@@ -49,6 +54,8 @@ const navItems: Array<{ id: Page; label: string; icon: string }> = [
 ];
 
 let currentPage: Page = "home";
+let reviewCompanionId = "";
+let reviewRequest = 0;
 let companions: Companion[] = [];
 let localStatus: LocalStatus | null = null;
 let toastTimer: number | undefined;
@@ -167,7 +174,7 @@ function homePageMarkup(active: Companion | undefined): string {
     <div class="welcome-row compact"><div><div class="eyebrow">YOUR LITTLE UNIVERSE</div><h1>Good to see you <em>again.</em></h1><p class="lead">A little company makes the day better.</p></div><div class="welcome-stamp">LYF<br><span>01</span></div></div>
     <div class="companion-hero-card">
       <div class="companion-copy"><div class="eyebrow">YOUR ACTIVE COMPANION</div><div class="companion-name-row"><h2>${escapeHtml(active.name)}</h2><span class="active-pill">${active.resting ? "RESTING" : "AT HOME"}</span></div><p>${escapeHtml(active.personality)}</p><div class="companion-meta"><span>✧ ${escapeHtml(active.purpose)}</span><span>♡ ${active.interactionCount} little hello${active.interactionCount === 1 ? "" : "s"}</span><span>◉ Saved on this device</span></div><div class="hero-actions"><button class="primary-button" data-action="open-companion">Bring ${escapeHtml(active.name)} to desktop <span>↗</span></button><button class="quiet-button" data-page="companions">View identity</button></div></div>
-      <div class="hero-art" style="--creature-accent:${safeAccent(active.accent)}">${avatarMarkup(active.accent, "hero")}<div class="hero-art-caption"><span class="online-dot"></span> YOUR COMPANION</div></div>
+      <div class="hero-art" style="--creature-accent:${safeAccent(active.accent)}"><div data-portrait="${escapeHtml(active.id)}">${avatarMarkup(active.accent, "hero")}</div><div class="hero-art-caption"><span class="online-dot"></span> YOUR COMPANION</div></div>
     </div>
     <div class="dashboard-grid"><article class="dashboard-card"><div class="card-kicker">IDENTITY</div><h3>One of a kind.</h3><p>${escapeHtml(active.appearance)}</p><button class="text-button" data-page="companions">Open companion profile →</button></article><article class="dashboard-card"><div class="card-kicker">AI TEAM</div><h3>Creation is a team effort.</h3><p>RIISHE coordinates your ideas with the BEAN specialist systems.</p><button class="text-button" data-page="ai-team">Explore the team →</button></article><article class="dashboard-card"><div class="card-kicker">YOUR LIBRARY</div><h3>${companions.length} companion ${companions.length === 1 ? "identity" : "identities"}</h3><p>Your saved companions and their portable identity packages.</p><button class="text-button" data-page="library">Open library →</button></article></div>`;
 }
@@ -189,7 +196,7 @@ function createPageMarkup(): string {
 
 function companionsPageMarkup(): string {
   if (!companions.length) return `<div class="page-intro"><div class="eyebrow">YOUR CREATURES</div><h1>My <em>companions.</em></h1><p class="lead">Every companion begins with an idea.</p></div><div class="empty-state"><div class="empty-symbol">◉</div><h2>No companions yet</h2><p>Create your first identity to see it here.</p><button class="primary-button" data-go="create">Create a companion →</button></div>`;
-  return `<div class="page-intro"><div class="eyebrow">YOUR CREATURES</div><h1>My <em>companions.</em></h1><p class="lead">The identities you have created and saved on this device.</p></div><div class="companion-list">${companions.map((item) => `<article class="companion-list-card"><div class="list-avatar">${avatarMarkup(item.accent, "small")}</div><div class="list-copy"><div class="list-title-row"><h2>${escapeHtml(item.name)}</h2>${item.isActive ? '<span class="active-pill">ACTIVE</span>' : ""}</div><p>${escapeHtml(item.personality)}</p><small>${escapeHtml(item.appearance)}</small></div><div class="list-actions">${item.isActive ? '<span class="current-label">CURRENT COMPANION</span>' : `<button class="secondary-button" data-activate="${item.id}">Make active</button>`}</div></article>`).join("")}</div><button class="secondary-button add-another" data-go="create">+ Create another companion</button>`;
+  return `<div class="page-intro"><div class="eyebrow">YOUR CREATURES</div><h1>My <em>companions.</em></h1><p class="lead">The identities you have created and saved on this device.</p></div><div class="companion-list">${companions.map((item) => `<article class="companion-list-card"><div class="list-avatar" data-portrait="${escapeHtml(item.id)}">${avatarMarkup(item.accent, "small")}</div><div class="list-copy"><div class="list-title-row"><h2>${escapeHtml(item.name)}</h2>${item.isActive ? '<span class="active-pill">ACTIVE</span>' : ""}</div><p>${escapeHtml(item.personality)}</p><small>${escapeHtml(item.appearance)}</small></div><div class="list-actions"><button class="secondary-button" data-review="${escapeHtml(item.id)}" type="button" aria-label="Review artwork for ${escapeHtml(item.name)}">Review artwork</button>${item.isActive ? '<span class="current-label">CURRENT COMPANION</span>' : `<button class="secondary-button" data-activate="${item.id}">Make active</button>`}</div></article>`).join("")}</div><section id="artwork-review" class="artwork-review" aria-label="Companion artwork review" aria-live="polite"></section><button class="secondary-button add-another" data-go="create">+ Create another companion</button>`;
 }
 
 function aiTeamPageMarkup(): string {
@@ -476,6 +483,123 @@ function bindShellEvents(): void {
   });
   bindCreateForm();
   bindChat();
+  bindArtworkReview();
+}
+
+function bindArtworkReview(): void {
+  void renderApprovedPortraits();
+  appRoot?.querySelectorAll<HTMLButtonElement>("[data-review]").forEach((button) => {
+    button.addEventListener("click", () => {
+      reviewCompanionId = button.dataset.review ?? "";
+      void showArtworkReview();
+    });
+  });
+  if (currentPage === "companions") void showArtworkReview();
+}
+
+async function renderApprovedPortraits(): Promise<void> {
+  if (!isDesktop) return;
+  appRoot?.querySelectorAll<HTMLElement>("[data-portrait]").forEach((host) => {
+    const companionId = host.dataset.portrait;
+    if (!companionId) return;
+    void invoke<ArtworkPreview | null>("portrait_preview", {companionId}).then((portrait) => {
+      if (!portrait || !host.isConnected || host.dataset.portrait !== companionId) return;
+      const img = document.createElement("img");
+      img.className = "approved-portrait";
+      img.alt = `Approved portrait of ${companions.find((c) => c.id === companionId)?.name ?? "companion"}`;
+      img.src = portrait.dataUri;
+      host.replaceChildren(img);
+    }).catch(() => { /* Missing or invalid asset: retain starter avatar, never show unsafe bytes. */ });
+  });
+}
+
+async function showArtworkReview(): Promise<void> {
+  const panel = appRoot?.querySelector<HTMLElement>("#artwork-review");
+  if (!panel) return;
+  const companion = companions.find((item) => item.id === reviewCompanionId);
+  const token = ++reviewRequest;
+  panel.replaceChildren();
+  if (!companion) {
+    panel.textContent = "Choose a companion to review its artwork. No artwork is generated by this screen.";
+    return;
+  }
+  const title = document.createElement("h2");
+  title.textContent = `Artwork for ${companion.name}`;
+  panel.append(title);
+  if (!isDesktop) { panel.append("Artwork review is available in the installed desktop app."); return; }
+  const status = document.createElement("p");
+  status.textContent = "Checking stored artwork…";
+  panel.append(status);
+  try {
+    const state = await invoke<ArtworkState>("artwork_state", {companionId: companion.id});
+    if (token !== reviewRequest || !panel.isConnected) return;
+    status.textContent = state.pending.length
+      ? "Choose a stored proposal to inspect. Your current portrait stays unchanged until you approve."
+      : "No pending artwork for this companion. Your portrait will not change without an explicit approval.";
+    if (state.currentAssetId) {
+      const current = document.createElement("p");
+      current.textContent = "An approved portrait is currently in use. It will remain until you explicitly approve a replacement.";
+      panel.append(current);
+    }
+    for (const item of state.pending) {
+      const select = document.createElement("button");
+      select.type = "button"; select.className = "secondary-button";
+      select.textContent = "Open pending artwork preview";
+      select.setAttribute("aria-label", `Open artwork proposal for ${companion.name}`);
+      select.addEventListener("click", async () => {
+        const slot = panel.querySelector<HTMLElement>("#artwork-preview");
+        if (!slot) return;
+        slot.replaceChildren(); slot.textContent = "Validating image…";
+        try {
+          const preview = await invoke<ArtworkPreview>("artwork_preview", {companionId: companion.id, assetId: item.assetId});
+          if (token !== reviewRequest || !panel.isConnected) return;
+          slot.replaceChildren();
+          const image = document.createElement("img");
+          image.src = preview.dataUri; image.alt = `Stored artwork proposal for ${companion.name}`;
+          image.className = "artwork-full-preview";
+          const caption = document.createElement("p");
+          const when = Number.isFinite(preview.generatedUnix) && preview.generatedUnix > 0
+            ? new Date(preview.generatedUnix * 1000).toLocaleString() : "Date unavailable";
+          caption.textContent = `For ${companion.name} · ${preview.width} × ${preview.height} · Recorded ${when} · Visual brief: ${preview.prompt}`;
+          slot.append(image, caption);
+          const actions = document.createElement("div"); actions.className = "chat-actions";
+          const approve = document.createElement("button"); approve.className = "primary-button";
+          approve.type = "button"; approve.textContent = "Approve as portrait";
+          const reject = document.createElement("button"); reject.className = "secondary-button";
+          reject.type = "button"; reject.textContent = "Reject artwork";
+          const decide = async (command: "approve_artwork" | "reject_artwork") => {
+            approve.disabled = true; reject.disabled = true;
+            try {
+              await invoke(command, {companionId: companion.id, assetId: item.assetId, expectedRevision: state.revision});
+              toast(command === "approve_artwork" ? "Portrait approved and saved." : "Artwork rejected; portrait unchanged.");
+              await refreshData(); renderShell();
+            } catch (error) {
+              toast(`Artwork decision failed: ${String(error)}`);
+              approve.disabled = false; reject.disabled = false;
+            }
+          };
+          approve.addEventListener("click", () => void decide("approve_artwork"));
+          reject.addEventListener("click", () => void decide("reject_artwork"));
+          actions.append(approve, reject); slot.append(actions);
+        } catch (error) { slot.textContent = `Artwork cannot be previewed: ${String(error)}`; }
+      });
+      panel.append(select);
+    }
+    const slot = document.createElement("div"); slot.id = "artwork-preview";
+    panel.append(slot);
+    if (state.canRollback) {
+      const restore = document.createElement("button"); restore.type = "button";
+      restore.className = "secondary-button"; restore.textContent = "Restore previous portrait";
+      restore.addEventListener("click", async () => {
+        restore.disabled = true;
+        try {
+          await invoke("restore_previous_portrait", {companionId: companion.id, expectedRevision: state.revision});
+          toast("Previous portrait restored."); await refreshData(); renderShell();
+        } catch (error) { toast(`Could not restore portrait: ${String(error)}`); restore.disabled = false; }
+      });
+      panel.append(restore);
+    }
+  } catch (error) { status.textContent = `Artwork is unavailable: ${String(error)}`; }
 }
 
 function bindCreateForm(): void {
@@ -557,7 +681,7 @@ function renderShell(): void {
 
 function companionWindowMarkup(active: Companion | undefined): string {
   if (!active) return `<div class="companion-window empty-companion"><div class="companion-window-top"><span>BEAN LYF</span><button data-close aria-label="Close">×</button></div><div class="empty-symbol">✳</div><h2>Your companion is waiting.</h2><button class="companion-pill" data-open-main>Create a companion</button></div>`;
-  return `<div class="companion-window" data-companion-id="${escapeHtml(active.id)}" data-resting="${active.resting ? "true" : "false"}" data-interaction-count="${active.interactionCount}" style="--creature-accent:${safeAccent(active.accent)}"><div class="companion-window-top" data-tauri-drag-region><span>BEAN <b>LYF</b></span><div class="window-controls"><button data-open-main title="Open BEAN LYF">↗</button><button data-close title="Close companion">×</button></div></div><div class="companion-bubble" id="companion-bubble">RIISHE replies will appear here after a completed chat turn.</div><button class="floating-creature-button" id="floating-creature" aria-label="Pet ${escapeHtml(active.name)}">${avatarMarkup(active.accent, "floating")}</button><div class="companion-window-name">${escapeHtml(active.name)}</div><div class="companion-window-caption">${escapeHtml(active.personality)}</div><div class="companion-window-actions"><button class="companion-pill" data-pet>♡ Say hello</button><button class="companion-icon-button" data-open-main title="Open BEAN LYF">✧</button></div></div>`;
+  return `<div class="companion-window" data-companion-id="${escapeHtml(active.id)}" data-resting="${active.resting ? "true" : "false"}" data-interaction-count="${active.interactionCount}" style="--creature-accent:${safeAccent(active.accent)}"><div class="companion-window-top" data-tauri-drag-region><span>BEAN <b>LYF</b></span><div class="window-controls"><button data-open-main title="Open BEAN LYF">↗</button><button data-close title="Close companion">×</button></div></div><div class="companion-bubble" id="companion-bubble">RIISHE replies will appear here after a completed chat turn.</div><button class="floating-creature-button" id="floating-creature" data-portrait="${escapeHtml(active.id)}" aria-label="Pet ${escapeHtml(active.name)}">${avatarMarkup(active.accent, "floating")}</button><div class="companion-window-name">${escapeHtml(active.name)}</div><div class="companion-window-caption">${escapeHtml(active.personality)}</div><div class="companion-window-actions"><button class="companion-pill" data-pet>♡ Say hello</button><button class="companion-icon-button" data-open-main title="Open BEAN LYF">✧</button></div></div>`;
 }
 
 async function renderCompanionWindow(): Promise<void> {
@@ -565,6 +689,7 @@ async function renderCompanionWindow(): Promise<void> {
   const active = activeCompanion();
   if (!appRoot) return;
   appRoot.innerHTML = companionWindowMarkup(active);
+  void renderApprovedPortraits();
   appRoot.querySelectorAll<HTMLElement>("[data-close]").forEach((button) => {
     button.addEventListener("click", async () => {
       if (isDesktop) await invoke("close_companion_window");
