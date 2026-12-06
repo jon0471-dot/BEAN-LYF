@@ -45,3 +45,12 @@ Installer, upgrade and uninstall behavior, data preservation, backup/restore, of
 **Acceptance:** clean Windows installation and upgrade, no unexpected network access, verified backup restore, security review and owner approval.
 
 No future stage should be represented as complete based on source files or parser checks alone. Keep the original local user-data directory intact throughout migration.
+
+
+## 8. Universal Creation System 1.0 — desktop and mobile expansion
+
+Expand the product from a companion-only workflow into a universal character creation and ownership studio. Support animal, creature, original fictional and user-owned human-avatar subjects, with broad art directions (anime, pixel, blocky/voxel, illustration, 3D cartoon, low-poly, watercolor, comic, clay and realistic illustration). Preserve approved character identity through versioned profiles, asset provenance and explicit review. Human-image imports require user ownership/permission confirmation and remain local by default.
+
+Delivery is staged: shared versioned character/asset contracts; native desktop Create Studio and gallery; Android-first Tauri mobile app; separately verified iOS build; then real LAXII/JAZMII/NIIKI/GANGZII media pipelines. RIISHE coordinates and proposes but cannot claim media output until a real runtime returns a validated asset. No mandatory BEAN server or paid service is introduced.
+
+Detailed contracts and acceptance gates: [Universal Creation System 1.0](UNIVERSAL_CREATION_SYSTEM_1_0.md), [creator data contract](CREATOR_DATA_CONTRACT.md), [platform distribution](PLATFORM_DISTRIBUTION.md).
