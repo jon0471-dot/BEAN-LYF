@@ -49,7 +49,7 @@ npm run tauri -- dev
 Build the Windows NSIS installer:
 
 ```powershell
-npm run tauri -- build
+npm run build:windows
 ```
 
 The NSIS installer is configured to use the installed WebView2 runtime rather than downloading one during installation. Windows build, graphical launch, floating-window behaviour and restart acceptance must still be run on a real Windows environment.

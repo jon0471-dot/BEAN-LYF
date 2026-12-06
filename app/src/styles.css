@@ -182,3 +182,10 @@ body[data-surface="companion"] .companion-menu-items button:hover{background:#39
   .free-preview-art img { animation: none; }
   .free-creature-tile img { transition: none; }
 }
+
+/* Keep the supplied identity artwork inside both full and compact sidebar layouts. */
+.brand-lockup picture { display: block; width: 100%; min-width: 0; }
+.brand-logo-image { max-width: min(100%, 200px); max-height: 112px; }
+@media (max-width: 850px) {
+  .brand-logo-image { max-width: 100%; max-height: 48px; }
+}

@@ -1,9 +1,10 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import "./styles.css";
 
-const beanLyfDarkLogo = new URL("./assets/bean-lyf-logo-dark.png", import.meta.url).href;
-const beanLyfLightLogo = new URL("./assets/bean-lyf-logo-light.png", import.meta.url).href;
-const beanLyfAppIcon = new URL("./assets/bean-lyf-app-icon.png", import.meta.url).href;
+// Public assets are served unchanged by Vite and remain compatible with the classic-script UI harness.
+const beanLyfDarkLogo = "/branding/bean-lyf-logo-dark.png";
+const beanLyfLightLogo = "/branding/bean-lyf-logo-light.png";
+const beanLyfAppIcon = "/branding/bean-lyf-app-icon.png";
 
 type Page = "home" | "riishe" | "create" | "companions" | "collection" | "ai-team" | "library" | "settings";
 
@@ -150,7 +151,7 @@ function shellMarkup(): string {
   return `
     <div class="app-shell">
       <aside class="sidebar">
-        <div class="brand-lockup"><picture><source srcset="' + beanLyfLightLogo + '" media="(prefers-color-scheme: light)" /><img class="brand-logo-image" src="' + beanLyfDarkLogo + '" alt="BEAN LYF — Your little universe" /></picture></div>
+        <div class="brand-lockup"><picture><source srcset="${beanLyfLightLogo}" media="(prefers-color-scheme: light)" /><img class="brand-logo-image" src="${beanLyfDarkLogo}" alt="BEAN LYF — Your little universe" /></picture></div>
         <div class="sidebar-label">WORKSPACE</div>
         <nav class="nav-list" aria-label="Main navigation">
           ${navItems.map((item) => `<button class="nav-item ${currentPage === item.id ? "active" : ""}" data-page="${item.id}"><span class="nav-icon">${item.icon}</span><span>${item.label}</span>${item.id === "create" ? '<span class="nav-plus">+</span>' : ""}</button>`).join("")}
@@ -163,7 +164,7 @@ function shellMarkup(): string {
       <main class="main-area">
         <header class="topbar">
           <div class="breadcrumb"><span>BEAN LYF</span><i>/</i><strong>${navItems.find((item) => item.id === currentPage)?.label ?? "Home"}</strong></div>
-          <div class="topbar-right"><span class="local-indicator"><span></span> LOCAL SPACE</span><div class="profile-dot"><img src="' + beanLyfAppIcon + '" alt="BEAN LYF" /></div></div>
+          <div class="topbar-right"><span class="local-indicator"><span></span> LOCAL SPACE</span><div class="profile-dot"><img src="${beanLyfAppIcon}" alt="BEAN LYF" /></div></div>
         </header>
         <section class="page-content" id="page-content">${pageMarkup(active)}</section>
       </main>

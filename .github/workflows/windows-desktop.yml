@@ -172,8 +172,11 @@ jobs:
       - name: Run complete Python regression suite
         run: python -m unittest discover -s tests -v
 
+      - name: Verify original BEAN LYF branding masters
+        run: python tools/verify_bean_lyf_branding.py
+
       - name: Generate official Windows icons from the supplied master
-        run: npm run tauri --prefix app -- icon src/assets/bean-lyf-app-icon.png --output src-tauri/icons
+        run: npm run tauri --prefix app -- icon public/branding/bean-lyf-app-icon.png --output src-tauri/icons
 
       - name: Build Tauri NSIS installer with packaged worker
         run: npm run tauri --prefix app -- build
