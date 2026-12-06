@@ -17,6 +17,8 @@ from .conversation import RiiSheConversationService
 from .core import AppConfig, EventBus, LifecycleState
 from .creature_platform import CreaturePlatform, CreaturePlatformError
 from .hardware import HardwareSnapshot, detect_hardware
+from .image_runtime import (GeneratedImageStore, ImageModelLock, ImageRequest, ImageProgress,
+                            ImageResult, LocalImageRuntime, StableDiffusionCliBackend)
 from .llama_server import LlamaCppServerBackend, LlamaCppServerConfig
 from .memory import MemoryStore
 from .models import ModelError, ModelRegistry
@@ -50,10 +52,17 @@ class LocalAIPlatform:
     """Independent composition root; no Godot imports or external network access."""
 
     def __init__(self, config: AppConfig, llama_cli: Path | str | None = None,
-                 llama_server: LlamaCppServerConfig | None = None):
+                 llama_server: LlamaCppServerConfig | None = None,
+                 image_cli: Path | None = None, image_cli_sha256: str | None = None,
+                 image_locks: tuple[ImageModelLock, ...] = (), image_mode: str = "cpu"):
         self.config = config
         self.llama_cli = llama_cli
         self.llama_server_config = llama_server
+        self.image_cli = image_cli
+        self.image_cli_sha256 = image_cli_sha256
+        self.image_locks = image_locks
+        self.image_mode = image_mode
+        self.image_runtime: LocalImageRuntime | None = None
         self.provider_id = select_provider_from_environment()
         self.riishe_provider: InferenceProvider | None = (
             OVHCloudQwenProvider.from_environment() if self.provider_id == "ovhcloud" else None
@@ -94,6 +103,14 @@ class LocalAIPlatform:
             if self.config.max_resident_model_bytes is not None and ram is not None:
                 ram = min(ram, self.config.max_resident_model_bytes)
             self.resources = ResourceManager(ram, vram, self.config.max_concurrent_inference)
+            if self.image_cli is not None:
+                if self.image_cli_sha256 is None or not self.image_locks:
+                    raise ValueError("Image runtime needs an approved executable hash and model locks")
+                self.image_runtime = LocalImageRuntime(
+                    self.registry, self.resources,
+                    StableDiffusionCliBackend(self.image_cli, self.image_cli_sha256, mode=self.image_mode),
+                    self.image_locks, GeneratedImageStore(self.config.data_dir / "assets"), self.hardware,
+                )
             self.agents = AgentRuntime(self.memory)
             self.tools = ToolRegistry(self.memory, self.config.max_request_bytes, self.config.max_request_bytes)
             self.router = SpecialistRouter(self.memory)
@@ -116,6 +133,11 @@ class LocalAIPlatform:
             })
         except Exception:
             self.state = LifecycleState.FAILED
+            if self.image_runtime:
+                try:
+                    await self.image_runtime.close()
+                except Exception:
+                    pass
             if self.runtime:
                 try:
                     await self.runtime.close()
@@ -667,6 +689,15 @@ class LocalAIPlatform:
         ):
             yield event
 
+    async def generate_image(self, request: ImageRequest,
+                             cancel: asyncio.Event | None = None) -> AsyncIterator[ImageProgress | ImageResult]:
+        """Opt-in local LAXII image API; no text route and no portrait approval."""
+        self._require_running()
+        if self.image_runtime is None:
+            raise RuntimeError("Local image runtime is not configured")
+        async for event in self.image_runtime.generate(request, cancel):
+            yield event
+
     async def stream_chat(self, *, conversation_id: str, prompt: str,
                           user_approved_history: bool = False,
                           model_id: str | None = None, max_tokens: int = 512,
@@ -766,6 +797,11 @@ class LocalAIPlatform:
                     await self.riishe_provider.close()
                 except Exception as exc:
                     errors.append(f"RIISHE provider shutdown: {exc}")
+            if self.image_runtime:
+                try:
+                    await self.image_runtime.close()
+                except Exception as exc:
+                    errors.append(f"Image runtime shutdown: {exc}")
             if self.runtime:
                 try:
                     await self.runtime.close()
