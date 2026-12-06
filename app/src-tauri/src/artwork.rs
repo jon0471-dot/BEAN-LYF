@@ -38,7 +38,12 @@ fn asset_folder(root: &Path) -> Result<PathBuf, String> {
 fn regular_bytes(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
     let meta = fs::symlink_metadata(path).map_err(|_| "Artwork file is missing".to_string())?;
     if !meta.file_type().is_file() || meta.len() > limit { return Err("Artwork is not a bounded regular file".into()); }
-    fs::read(path).map_err(|_| "Artwork could not be read".into())
+    let bytes = fs::read(path).map_err(|_| "Artwork could not be read".to_string())?;
+    let after = fs::symlink_metadata(path).map_err(|_| "Artwork moved during validation".to_string())?;
+    if !after.file_type().is_file() || after.len() != bytes.len() as u64 || bytes.len() as u64 > limit {
+        return Err("Artwork changed during validation".into());
+    }
+    Ok(bytes)
 }
 fn validate(root: &Path, id: &str, companion: &str) -> Result<Validated, String> {
     if !hex64(id) { return Err("Invalid artwork ID".into()); }
@@ -113,21 +118,42 @@ fn validate(root: &Path, id: &str, companion: &str) -> Result<Validated, String>
 }
 
 pub fn migrate(conn: &Connection) -> Result<(), String> {
-    conn.execute_batch("BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS artwork_reviews (
-        asset_id TEXT PRIMARY KEY, companion_id TEXT NOT NULL REFERENCES companions(id),
-        metadata_sha256 TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('pending','approved','rejected')),
-        created_at TEXT NOT NULL, reviewed_at TEXT
-    );
-    CREATE TABLE IF NOT EXISTS companion_portraits (
-        companion_id TEXT PRIMARY KEY REFERENCES companions(id),
-        asset_id TEXT REFERENCES artwork_reviews(asset_id), revision INTEGER NOT NULL DEFAULT 0
-    );
-    CREATE TABLE IF NOT EXISTS portrait_history (
-        id INTEGER PRIMARY KEY AUTOINCREMENT, companion_id TEXT NOT NULL REFERENCES companions(id),
-        previous_asset_id TEXT, new_asset_id TEXT, action TEXT NOT NULL, created_at TEXT NOT NULL
-    );
-    PRAGMA user_version = 3; COMMIT;").map_err(|e| e.to_string())
+    // A version marker is committed only after validating the existing and new
+    // table shapes. CREATE IF NOT EXISTS alone can accept an incompatible table.
+    let outcome = (|| -> Result<(), String> {
+        conn.execute_batch("BEGIN IMMEDIATE;").map_err(|e| e.to_string())?;
+        conn.execute_batch("CREATE TABLE IF NOT EXISTS artwork_reviews (
+            asset_id TEXT PRIMARY KEY, companion_id TEXT NOT NULL REFERENCES companions(id),
+            metadata_sha256 TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('pending','approved','rejected')),
+            created_at TEXT NOT NULL, reviewed_at TEXT
+        );
+        CREATE TABLE IF NOT EXISTS companion_portraits (
+            companion_id TEXT PRIMARY KEY REFERENCES companions(id),
+            asset_id TEXT REFERENCES artwork_reviews(asset_id), revision INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS portrait_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, companion_id TEXT NOT NULL REFERENCES companions(id),
+            previous_asset_id TEXT, new_asset_id TEXT, action TEXT NOT NULL, created_at TEXT NOT NULL
+        );").map_err(|e| e.to_string())?;
+        for (table, required) in [
+            ("artwork_reviews", &["asset_id", "companion_id", "metadata_sha256", "status", "created_at", "reviewed_at"][..]),
+            ("companion_portraits", &["companion_id", "asset_id", "revision"][..]),
+            ("portrait_history", &["id", "companion_id", "previous_asset_id", "new_asset_id", "action", "created_at"][..]),
+        ] {
+            // Table names are constants, never interpolated from external input.
+            let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})")).map_err(|e| e.to_string())?;
+            let columns = stmt.query_map([], |r| r.get::<_, String>(1)).map_err(|e| e.to_string())?
+                .collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+            if required.iter().any(|field| !columns.iter().any(|name| name.as_str() == *field)) {
+                return Err(format!("Incompatible pre-existing artwork table: {table}"));
+            }
+        }
+        conn.execute_batch("PRAGMA user_version = 3; COMMIT;").map_err(|e| e.to_string())
+    })();
+    if outcome.is_err() { let _ = conn.execute_batch("ROLLBACK;"); }
+    outcome
 }
+
 fn exists(conn: &Connection, companion: &str) -> Result<(), String> {
     let found: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM companions WHERE id=?1)", [companion], |r| r.get(0)).map_err(|e| e.to_string())?;
     if found { Ok(()) } else { Err("Companion not found".into()) }
@@ -353,6 +379,67 @@ mod tests {
                    .current_asset_id.as_deref(), Some(first.as_str()));
         assert!(preview(&reopened, root.path(), &companion, &second).is_ok());
     }
+    #[test]
+    fn tauri_mock_ipc_reaches_real_artwork_commands_and_sqlite() {
+        use std::sync::Mutex;
+        use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, INVOKE_KEY};
+        let (root, db, companion) = fixture();
+        let id = add(root.path(), &companion, &png_bytes());
+        drop(db);
+        let make_app = || {
+            mock_builder()
+                .manage(crate::AppState {
+                    connection: Mutex::new(crate::open_database(&root.path().to_path_buf()).unwrap()),
+                    data_dir: root.path().to_path_buf(),
+                })
+                .invoke_handler(tauri::generate_handler![crate::artwork_state,
+                    crate::artwork_preview, crate::approve_artwork, crate::reject_artwork,
+                    crate::restore_previous_portrait, crate::portrait_preview])
+                .build(mock_context(noop_assets())).unwrap()
+        };
+        let call = |window: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+                    cmd: &str, arguments: serde_json::Value| -> Result<serde_json::Value, serde_json::Value> {
+            get_ipc_response(window, tauri::webview::InvokeRequest {
+                cmd: cmd.into(), callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" }
+                    .parse().unwrap(),
+                body: tauri::ipc::InvokeBody::Json(arguments),
+                headers: Default::default(), invoke_key: INVOKE_KEY.to_string(),
+            }).map(|body| body.deserialize::<serde_json::Value>().unwrap())
+        };
+        let app = make_app();
+        let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
+        let pending = call(&window, "artwork_state", serde_json::json!({"companionId": companion})).unwrap();
+        assert_eq!(pending["pending"][0]["assetId"], id);
+        let preview = call(&window, "artwork_preview", serde_json::json!({"companionId": companion,"assetId": id})).unwrap();
+        assert!(preview["dataUri"].as_str().unwrap().starts_with("data:image/png;base64,"));
+        let approved = call(&window, "approve_artwork", serde_json::json!({
+            "companionId": companion,"assetId": id,"expectedRevision": 0
+        })).unwrap();
+        assert_eq!(approved["currentAssetId"], id);
+        assert!(call(&window, "approve_artwork", serde_json::json!({
+            "companionId": companion,"assetId": id,"expectedRevision": 0
+        })).is_err());
+        let second = add(root.path(), &companion, &png_with_color(77));
+        let state = call(&window, "artwork_state", serde_json::json!({"companionId": companion})).unwrap();
+        assert_eq!(state["pending"][0]["assetId"], second);
+        call(&window, "reject_artwork", serde_json::json!({"companionId": companion,"assetId": second})).unwrap();
+        assert!(call(&window, "approve_artwork", serde_json::json!({
+            "companionId": companion,"assetId": second,"expectedRevision": 1
+        })).is_err());
+        assert_eq!(call(&window, "portrait_preview", serde_json::json!({"companionId": companion}))
+                   .unwrap()["assetId"], id);
+        drop(window); drop(app);
+        let reopened = make_app();
+        let view = tauri::WebviewWindowBuilder::new(&reopened, "main", Default::default()).build().unwrap();
+        assert_eq!(call(&view, "artwork_state", serde_json::json!({"companionId": companion}))
+                   .unwrap()["currentAssetId"], id);
+        assert_eq!(call(&view, "restore_previous_portrait", serde_json::json!({
+            "companionId": companion,"expectedRevision": 1
+        })).unwrap()["currentAssetId"], serde_json::Value::Null);
+    }
+
     #[test]
     fn sqlite_failure_rolls_back_review_and_portrait_together() {
         let (root, mut db, companion) = fixture();
