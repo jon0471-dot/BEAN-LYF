@@ -1,6 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import "./styles.css";
-import { analyzePersonality, chooseBehaviour } from "./behavior";
+import { analyzePersonality } from "./behavior";
 import { applyLocalHomeTheme, applyLocalPetAction, applyLocalRoutine, defaultPetLife, type PetLifeSnapshot } from "./pet-life";
 
 // Public assets are served unchanged by Vite and remain compatible with the classic-script UI harness.
@@ -75,7 +75,6 @@ let reviewRequest = 0;
 let companions: Companion[] = [];
 let localStatus: LocalStatus | null = null;
 let toastTimer: number | undefined;
-let companionBehaviourTimer: number | undefined;
 let freeCreatures: FreeCreature[] = [];
 let petLifeSnapshot: PetLifeSnapshot | null = null;
 let petLifeCompanionId = "";
@@ -996,24 +995,10 @@ function renderShell(): void {
 
 function companionWindowMarkup(active: Companion | undefined): string {
   if (!active) return `<div class="companion-window empty-companion"><div class="companion-window-top"><span>BEAN LYF</span><button data-close aria-label="Close">×</button></div><div class="empty-symbol">✳</div><h2>Your companion is waiting.</h2><button class="companion-pill" data-open-main>Create a companion</button></div>`;
-  return `<div class="companion-window" data-companion-id="${escapeHtml(active.id)}" data-name="${escapeHtml(active.name)}" data-personality="${escapeHtml(active.personality)}" data-resting="${active.resting ? "true" : "false"}" data-interaction-count="${active.interactionCount}" style="--creature-accent:${safeAccent(active.accent)}"><div class="companion-window-top" data-tauri-drag-region><span data-tauri-drag-region>BEAN <b>LYF</b> · drag here</span><div class="window-controls"><details class="companion-menu"><summary aria-label="Companion controls">⋯</summary><div class="companion-menu-items"><button data-open-section="riishe">Chat</button><button data-open-section="settings">Settings</button><button data-top-toggle aria-pressed="${localStatus?.companionAlwaysOnTop !== false}">Stay on top: ${localStatus?.companionAlwaysOnTop !== false ? "On" : "Off"}</button><button data-close>Hide companion</button></div></details><button data-open-main title="Open BEAN LYF">↗</button><button data-close title="Close companion">×</button></div></div><div class="companion-bubble" id="companion-bubble" aria-live="polite">I am happy to be here with you.</div><button class="floating-creature-button" id="floating-creature" data-behaviour="${chooseBehaviour(active.personality).animation}" data-portrait="${escapeHtml(active.id)}" aria-label="Pet ${escapeHtml(active.name)}">${avatarMarkup(active.accent, "floating", active.id, active.name)}</button><div class="companion-window-name">${escapeHtml(active.name)}</div><div class="companion-window-caption">${escapeHtml(active.personality)}</div><div class="companion-window-actions"><button class="companion-pill" data-pet>♡ Say hello</button><button class="companion-icon-button" data-open-main title="Open BEAN LYF">✧</button></div></div>`;
-}
-
-function playCompanionBehaviour(personality: string, seed: number): void {
-  const creature = appRoot?.querySelector<HTMLButtonElement>("#floating-creature");
-  const bubble = appRoot?.querySelector<HTMLElement>("#companion-bubble");
-  if (!creature) return;
-  const behaviour = chooseBehaviour(personality, seed);
-  creature.dataset.behaviour = behaviour.animation;
-  creature.classList.remove("behaviour-playing");
-  void creature.offsetWidth;
-  creature.classList.add("behaviour-playing");
-  if (bubble) bubble.textContent = behaviour.message;
-  window.setTimeout(() => creature.classList.remove("behaviour-playing"), 1500);
+  return `<div class="companion-window" data-companion-id="${escapeHtml(active.id)}" data-name="${escapeHtml(active.name)}" data-personality="${escapeHtml(active.personality)}" data-resting="${active.resting ? "true" : "false"}" data-interaction-count="${active.interactionCount}" style="--creature-accent:${safeAccent(active.accent)}"><div class="companion-window-top" data-tauri-drag-region><span data-tauri-drag-region>BEAN <b>LYF</b> · drag here</span><div class="window-controls"><details class="companion-menu"><summary aria-label="Companion controls">⋯</summary><div class="companion-menu-items"><button data-open-section="riishe">Chat</button><button data-open-section="settings">Settings</button><button data-top-toggle aria-pressed="${localStatus?.companionAlwaysOnTop !== false}">Stay on top: ${localStatus?.companionAlwaysOnTop !== false ? "On" : "Off"}</button><button data-close>Hide companion</button></div></details><button data-open-main title="Open BEAN LYF">↗</button><button data-close title="Close companion">×</button></div></div><div class="companion-bubble" id="companion-bubble" aria-live="polite">I am happy to be here with you.</div><button class="floating-creature-button" id="floating-creature" data-portrait="${escapeHtml(active.id)}" aria-label="Pet ${escapeHtml(active.name)}">${avatarMarkup(active.accent, "floating", active.id, active.name)}</button><div class="companion-window-name">${escapeHtml(active.name)}</div><div class="companion-window-caption">${escapeHtml(active.personality)}</div><div class="companion-window-actions"><button class="companion-pill" data-pet>♡ Say hello</button><button class="companion-icon-button" data-open-main title="Open BEAN LYF">✧</button></div></div>`;
 }
 
 async function renderCompanionWindow(): Promise<void> {
-  if (companionBehaviourTimer !== undefined) window.clearInterval(companionBehaviourTimer);
   await refreshData();
   await loadFreeCollection();
   const active = activeCompanion();
@@ -1047,15 +1032,6 @@ async function renderCompanionWindow(): Promise<void> {
   });
   if (active) {
     document.title = `${active.name} · BEAN LYF`;
-    let behaviourTick = 0;
-    const greet = () => playCompanionBehaviour(active.personality, behaviourTick++);
-    appRoot.querySelectorAll<HTMLButtonElement>("[data-pet], #floating-creature").forEach((button) => {
-      button.addEventListener("click", greet);
-    });
-    greet();
-    companionBehaviourTimer = window.setInterval(() => {
-      if (!document.hidden) greet();
-    }, 9000);
   }
 }
 
