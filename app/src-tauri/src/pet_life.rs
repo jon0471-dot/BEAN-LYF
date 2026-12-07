@@ -253,6 +253,11 @@ pub fn interact(
             state.current_activity = "taking a nap".into();
             ("A peaceful nap".to_string(), "Your companion had time to recharge.".to_string(), "Enjoyed a peaceful nap".to_string())
         }
+        "wake" => {
+            state.needs.energy = clamp(state.needs.energy as i32 + 12);
+            state.current_activity = "waking up".into();
+            ("Good morning".to_string(), "Your companion is ready to spend time with you.".to_string(), "Woke up for a new day".to_string())
+        }
         "clean" => {
             state.needs.cleanliness = clamp(state.needs.cleanliness as i32 + 42);
             award_experience(&mut state, 3);
