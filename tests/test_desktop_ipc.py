@@ -11,6 +11,7 @@ from pathlib import Path
 from bean_ai.core import AppConfig
 from bean_ai.desktop_ipc import MAX_LINE, DesktopProtocol
 from bean_ai.runtime import RuntimeEvent
+from bean_ai.image_runtime import ImageProgress, ImageResult
 from bean_ai.system import LocalAIPlatform
 
 
@@ -227,6 +228,61 @@ class DesktopIPCTests(unittest.IsolatedAsyncioTestCase):
         await protocol.dispatch("chat.close", {"request_id": accepted["request_id"]})
         await protocol.close()
 
+
+
+class DesktopImageGenerationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_image_generation_stages_unapproved_proposal_and_supports_poll_close(self):
+        class FakeImagePlatform:
+            def __init__(self):
+                self.received = None
+            def laxii_model_id(self):
+                return "sd1-test"
+            async def generate_creature_artwork(self, model_id, brief, **kwargs):
+                self.received = (model_id, brief, kwargs)
+                yield ImageProgress("running", 0.0)
+                yield ImageProgress("running", 2.0)
+                yield ImageResult("a" * 64, "generated/laxii/" + "a" * 64 + ".png",
+                                  "a" * 64, 512, 512, 2048)
+            async def close(self):
+                pass
+
+        platform = FakeImagePlatform()
+        protocol = DesktopProtocol(platform)
+        started = await protocol.dispatch("image.generate.start", {
+            "companion_id": "miso-1", "name": "Miso",
+            "appearance": "small cloud fox with amber eyes",
+            "style": "friendly illustrated portrait", "width": 512, "height": 512,
+            "steps": 20, "seed": 42,
+        })
+        self.assertEqual(started["status"], "accepted")
+        await protocol.image_jobs[started["request_id"]]["task"]
+        polled = await protocol.dispatch("image.poll", {"request_id": started["request_id"]})
+        self.assertEqual(polled["status"], "completed")
+        result = next(event for event in polled["events"] if event["kind"] == "result")
+        self.assertEqual(result["asset_id"], "a" * 64)
+        self.assertNotIn("relative_path", result)
+        self.assertEqual(platform.received[0], "sd1-test")
+        self.assertEqual(platform.received[1].companion_id, "miso-1")
+        self.assertEqual(platform.received[2]["width"], 512)
+        self.assertEqual((await protocol.dispatch("image.close", {
+            "request_id": started["request_id"],
+        }))["status"], "closed")
+        await protocol.close()
+
+    async def test_image_generation_rejects_unconfigured_route(self):
+        class NoImagePlatform:
+            def laxii_model_id(self):
+                return None
+            async def close(self):
+                pass
+
+        protocol = DesktopProtocol(NoImagePlatform())
+        unavailable = await protocol.dispatch("image.generate.start", {
+            "companion_id": "miso-1", "name": "Miso", "appearance": "cloud fox",
+        })
+        self.assertEqual(unavailable["status"], "unavailable")
+        self.assertFalse(protocol.image_jobs)
+        await protocol.close()
 
 
 class DesktopCancellationTests(unittest.IsolatedAsyncioTestCase):

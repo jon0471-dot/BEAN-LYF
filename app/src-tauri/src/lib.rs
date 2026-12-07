@@ -33,6 +33,10 @@ const AI_ALLOWED_METHODS: &[&str] = &[
     "history.delete",
     "context.clear",
     "creation.propose",
+    "image.generate.start",
+    "image.poll",
+    "image.cancel",
+    "image.close",
 ];
 struct AiChild {
     child: Child,
@@ -120,6 +124,39 @@ fn launch_ai_worker(app: &AppHandle, data_dir: &Path) -> Result<AiChild, String>
     if let Some(models) = legacy_root.as_ref().map(|root| root.join("models")) {
         if models.is_dir() && !models.is_symlink() {
             cmd.arg("--model-dir").arg(models);
+        }
+    }
+    // LAXII is opt-in: require separately installed local files and exact executable hash.
+    // Missing or invalid image setup is ignored and must not affect RIISHE worker startup.
+    let image_cli = ai_dir.join("runtime").join("sd-cli.exe");
+    let image_lock = ai_dir.join("laxii").join("image-model-lock.json");
+    let image_hash = ai_dir.join("laxii").join("sd-cli.sha256");
+    let image_files_valid = [
+        (&image_cli, 512 * 1024 * 1024),
+        (&image_lock, 8192),
+        (&image_hash, 128),
+    ]
+    .iter()
+    .all(|(path, limit)| {
+        fs::symlink_metadata(path)
+            .map(|meta| meta.file_type().is_file() && meta.len() <= *limit)
+            .unwrap_or(false)
+    });
+    if image_files_valid {
+        if let Ok(digest) = fs::read_to_string(&image_hash) {
+            let digest = digest.trim();
+            if digest.len() == 64
+                && digest.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            {
+                cmd.arg("--image-cli")
+                    .arg(&image_cli)
+                    .arg("--image-cli-sha256")
+                    .arg(digest)
+                    .arg("--image-lock")
+                    .arg(&image_lock)
+                    .arg("--image-mode")
+                    .arg("cpu");
+            }
         }
     }
     let runtime = ai_dir.join("runtime").join("llama-server.exe");
@@ -1119,7 +1156,10 @@ mod tests {
         assert!(super::AI_ALLOWED_METHODS.contains(&"specialists.list"));
         assert!(super::AI_ALLOWED_METHODS.contains(&"specialist.chat.start"));
         assert!(super::AI_ALLOWED_METHODS.contains(&"chat.start"));
-        assert!(!super::AI_ALLOWED_METHODS.contains(&"image.generate.start"));
+        assert!(super::AI_ALLOWED_METHODS.contains(&"image.generate.start"));
+        assert!(super::AI_ALLOWED_METHODS.contains(&"image.poll"));
+        assert!(super::AI_ALLOWED_METHODS.contains(&"image.cancel"));
+        assert!(super::AI_ALLOWED_METHODS.contains(&"image.close"));
         assert!(!super::AI_ALLOWED_METHODS.contains(&"shell.execute"));
     }
 

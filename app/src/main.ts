@@ -1027,6 +1027,120 @@ async function showArtworkReview(): Promise<void> {
       });
       panel.append(restore);
     }
+
+    const generator = document.createElement("section");
+    generator.className = "artwork-generation";
+    const generatorTitle = document.createElement("h3");
+    generatorTitle.textContent = "Create a new artwork proposal";
+    const generatorHelp = document.createElement("p");
+    generatorHelp.textContent = "Describe the appearance and style. The result is saved for review; your current portrait will not change.";
+    const appearanceLabel = document.createElement("label");
+    appearanceLabel.textContent = "Appearance direction";
+    appearanceLabel.htmlFor = "artwork-appearance";
+    const appearanceInput = document.createElement("textarea");
+    appearanceInput.id = "artwork-appearance";
+    appearanceInput.rows = 4;
+    appearanceInput.maxLength = 1200;
+    appearanceInput.value = companion.appearance;
+    const styleLabel = document.createElement("label");
+    styleLabel.textContent = "Art style";
+    styleLabel.htmlFor = "artwork-style";
+    const styleInput = document.createElement("input");
+    styleInput.id = "artwork-style";
+    styleInput.type = "text";
+    styleInput.maxLength = 120;
+    styleInput.value = "friendly illustrated creature portrait";
+    const generate = document.createElement("button");
+    generate.id = "artwork-generate";
+    generate.type = "button";
+    generate.className = "primary-button";
+    generate.textContent = "Generate artwork proposal";
+    const cancel = document.createElement("button");
+    cancel.id = "artwork-cancel";
+    cancel.type = "button";
+    cancel.className = "secondary-button";
+    cancel.textContent = "Cancel generation";
+    cancel.hidden = true;
+    const generationStatus = document.createElement("p");
+    generationStatus.id = "artwork-generation-status";
+    generator.append(generatorTitle, generatorHelp, appearanceLabel, appearanceInput,
+      styleLabel, styleInput, generate, cancel, generationStatus);
+    panel.append(generator);
+
+    let imageRequestId = "";
+    let cancelRequested = false;
+    cancel.addEventListener("click", () => {
+      cancelRequested = true;
+      cancel.disabled = true;
+      generationStatus.textContent = "Stopping artwork generation…";
+      if (imageRequestId) void invoke("riishe_request", {
+        method: "image.cancel", params: { request_id: imageRequestId },
+      }).catch(() => undefined);
+    });
+    generate.addEventListener("click", () => void (async () => {
+      generate.disabled = true;
+      cancel.hidden = false;
+      cancel.disabled = false;
+      cancelRequested = false;
+      let completed = false;
+      try {
+        const accepted = await invoke<{status: string; request_id?: string; error?: string}>("riishe_request", {
+          method: "image.generate.start",
+          params: {
+            companion_id: companion.id, name: companion.name,
+            appearance: appearanceInput.value, style: styleInput.value,
+            width: 512, height: 512, steps: 20, seed: 42,
+          },
+        });
+        if (accepted.status !== "accepted" || !accepted.request_id) {
+          throw new Error(accepted.error || "Local artwork creation is not configured.");
+        }
+        imageRequestId = accepted.request_id;
+        generationStatus.textContent = "Creating artwork locally…";
+        if (cancelRequested) {
+          await invoke("riishe_request", { method: "image.cancel", params: { request_id: imageRequestId } });
+        }
+        const deadline = Date.now() + 310000;
+        while (Date.now() < deadline) {
+          if (token !== reviewRequest || !panel.isConnected) {
+            cancelRequested = true;
+            await invoke("riishe_request", { method: "image.cancel", params: { request_id: imageRequestId } });
+            break;
+          }
+          const poll = await invoke<{status: string; events?: Array<{kind: string}>; error?: string}>("riishe_request", {
+            method: "image.poll", params: { request_id: imageRequestId },
+          });
+          if (poll.status === "failed") throw new Error(poll.error || "Artwork generation failed.");
+          if (poll.status === "cancelled") {
+            generationStatus.textContent = "Artwork generation was cancelled.";
+            break;
+          }
+          if ((poll.events ?? []).some((event) => event.kind === "progress")) {
+            generationStatus.textContent = "Creating artwork locally…";
+          }
+          if (poll.status === "completed" && (poll.events ?? []).some((event) => event.kind === "result")) {
+            completed = true;
+            generationStatus.textContent = "Artwork proposal saved. Review it below before approving.";
+            break;
+          }
+          if (cancelRequested) break;
+          await new Promise((resolve) => setTimeout(resolve, 250));
+        }
+        if (!completed && !cancelRequested && Date.now() >= deadline) {
+          throw new Error("Artwork generation exceeded the desktop time limit.");
+        }
+      } catch (error) {
+        generationStatus.textContent = `Could not create artwork: ${String(error)}`;
+      } finally {
+        if (imageRequestId) {
+          try { await invoke("riishe_request", { method: "image.close", params: { request_id: imageRequestId } }); }
+          catch { /* Worker may already have closed after a disconnect. */ }
+        }
+        generate.disabled = false;
+        cancel.hidden = true;
+        if (completed && token === reviewRequest && panel.isConnected) await showArtworkReview();
+      }
+    })());
   } catch (error) { status.textContent = `Artwork is unavailable: ${String(error)}`; }
 }
 

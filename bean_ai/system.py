@@ -18,7 +18,7 @@ from .core import AppConfig, EventBus, LifecycleState
 from .creature_platform import CreaturePlatform, CreaturePlatformError
 from .hardware import HardwareSnapshot, detect_hardware
 from .image_runtime import (CreatureVisualBrief, GeneratedImageStore, ImageModelLock, ImageRequest, ImageProgress,
-                            ImageResult, LocalImageRuntime, StableDiffusionCliBackend)
+                            ImageResult, LocalImageRuntime, StableDiffusionCliBackend, verify_model)
 from .llama_server import LlamaCppServerBackend, LlamaCppServerConfig
 from .memory import MemoryStore
 from .models import ModelError, ModelRegistry
@@ -671,11 +671,37 @@ class LocalAIPlatform:
                  "runtime": item.manifest.runtime, "integrity_sha256": item.verified_sha256}
                 for item in self.registry.list_models()]
 
+    def laxii_model_id(self) -> str | None:
+        """Return the single lock-verified local image model, never a text fallback."""
+        if self.image_runtime is None or self.registry is None:
+            return None
+        candidates = [item for item in self.registry.list_models()
+                      if "LAXII" in item.manifest.capabilities
+                      and "RIISHE" not in item.manifest.capabilities
+                      and item.manifest.modalities == ("image",)]
+        if len(candidates) != 1:
+            return None
+        model = candidates[0]
+        locks = [lock for lock in self.image_runtime.locks
+                 if lock.model_id == model.manifest.model_id and lock.version == model.manifest.version]
+        if len(locks) != 1:
+            return None
+        try:
+            verify_model(model, locks[0])
+            if self.registry.registered_integrity(model) != model.verified_sha256:
+                return None
+        except Exception:  # noqa: BLE001 - a bad local lock or artifact is not a usable route
+            return None
+        return model.manifest.model_id
+
     def _rpc_specialists(self, _params: dict[str, Any]) -> list[dict[str, Any]]:
         assert self.registry is not None and self.runtime is not None and self.router is not None
+        backend_ids = set(self.runtime._backends)
+        if self.laxii_model_id() is not None and self.image_runtime is not None:
+            backend_ids.add(self.image_runtime.backend.backend_id)
         return [{"id": specialist.specialist_id, "responsibility": specialist.responsibility,
                  "status": (route := self.router.resolve(specialist.specialist_id, self.registry,
-                                                          self.runtime._backends.keys())).status,
+                                                          backend_ids)).status,
                  "reason": route.reason}
                 for specialist in SPECIALISTS]
 
@@ -695,7 +721,15 @@ class LocalAIPlatform:
         self._require_running()
         if self.image_runtime is None:
             raise RuntimeError("Local image runtime is not configured")
+        assert self.registry is not None and self.router is not None
         async for event in self.image_runtime.generate(request, cancel):
+            if isinstance(event, ImageResult):
+                model = self.registry.get(request.model_id, request.version)
+                output_path = self.image_runtime.store.verify(event)
+                self.router.record_success(
+                    "LAXII", model, self.image_runtime.backend.backend_id,
+                    request.prompt.encode("utf-8"), output_path.read_bytes(),
+                )
             yield event
 
     async def generate_creature_artwork(self, model_id: str, brief: CreatureVisualBrief,
