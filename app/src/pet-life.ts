@@ -28,6 +28,10 @@ export interface PetLifeSnapshot {
   friends: PetFriend[];
   memories: PetMemory[];
   diary: PetDiaryEntry[];
+  toyPlayCount: number;
+  favoriteToy: string | null;
+  lastToyPlayed: string | null;
+  roomFurniture: string[];
 }
 
 export function defaultPetLife(): PetLifeSnapshot {
@@ -39,6 +43,8 @@ export function defaultPetLife(): PetLifeSnapshot {
     currentActivity: "wandering", homeTheme: "cozy",
     unlockedItems: ["cap", "glasses", "scarf", "bow"], equippedItems: [],
     friends: [], memories: [], diary: [],
+    toyPlayCount: 0, favoriteToy: null, lastToyPlayed: null,
+    roomFurniture: ["bed", "rug", "window", "plant"],
   };
 }
 
@@ -88,6 +94,39 @@ export function applyLocalPetAction(
     case "nap":
       state.needs.energy = clamp(state.needs.energy + 34); state.currentActivity = "taking a nap";
       title = "A peaceful nap"; detail = "Your companion had time to recharge."; memory = "Enjoyed a peaceful nap"; break;
+    case "play_toy": {
+      const effects: Record<string, { fun: number; energy: number; bond: number }> = {
+        ball: { fun: 23, energy: 12, bond: 2 },
+        feather: { fun: 18, energy: 9, bond: 2 },
+        puzzle: { fun: 16, energy: 4, bond: 3 },
+        plush: { fun: 14, energy: 0, bond: 4 },
+        bubbles: { fun: 25, energy: 10, bond: 2 },
+      };
+      if (!item || !effects[item]) throw new Error("Choose a toy from the Pet Home toy box");
+      const effect = effects[item];
+      state.needs.fun = clamp(state.needs.fun + effect.fun);
+      state.needs.energy = clamp(state.needs.energy - effect.energy);
+      state.needs.hunger = clamp(state.needs.hunger - 3);
+      state.bond = clamp(state.bond + effect.bond);
+      state.toyPlayCount += 1;
+      state.favoriteToy = item;
+      state.lastToyPlayed = item;
+      awardXp(state, 8);
+      state.currentActivity = `playing with the ${item}`;
+      title = "Toy time"; detail = `You played with the ${item} together.`; memory = `Played with the ${item}`; break;
+    }
+    case "decorate": {
+      const furniture = ["bed", "rug", "window", "plant", "lamp", "shelf"];
+      if (!item || !furniture.includes(item)) throw new Error("Choose an available room item");
+      state.roomFurniture = state.roomFurniture.includes(item)
+        ? state.roomFurniture.filter((placed) => placed !== item)
+        : [...state.roomFurniture, item];
+      state.currentActivity = "making the room feel like home";
+      title = "A little room refresh";
+      detail = `You updated the ${item} in your companion's room.`;
+      memory = `Changed the room: ${item}`;
+      break;
+    }
     case "wake":
       state.needs.energy = clamp(state.needs.energy + 12); state.currentActivity = "waking up";
       title = "Good morning"; detail = "Your companion is ready to spend time with you."; memory = "Woke up for a new day"; break;
