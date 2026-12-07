@@ -18,6 +18,22 @@ mod pet_life;
 
 // The only bridge is a private child pipe. Never bind a desktop HTTP listener.
 const AI_MAX_LINE: u64 = 65536;
+// Keep this allowlist synchronized with DesktopProtocol's bounded JSONL methods.
+// Method names are forwarded unchanged; the Python worker validates every request.
+const AI_ALLOWED_METHODS: &[&str] = &[
+    "status",
+    "specialists.list",
+    "chat.start",
+    "specialist.chat.start",
+    "chat.poll",
+    "chat.cancel",
+    "chat.close",
+    "history.list",
+    "history.get",
+    "history.delete",
+    "context.clear",
+    "creation.propose",
+];
 struct AiChild {
     child: Child,
     input: Option<ChildStdin>,
@@ -162,19 +178,7 @@ async fn riishe_request(
     params: serde_json::Value,
     state: State<'_, AiState>,
 ) -> Result<serde_json::Value, String> {
-    const ALLOWED: &[&str] = &[
-        "status",
-        "chat.start",
-        "chat.poll",
-        "chat.cancel",
-        "chat.close",
-        "history.list",
-        "history.get",
-        "history.delete",
-        "context.clear",
-        "creation.propose",
-    ];
-    if !ALLOWED.contains(&method.as_str()) || !params.is_object() {
+    if !AI_ALLOWED_METHODS.contains(&method.as_str()) || !params.is_object() {
         return Err("Unsupported RIISHE request".into());
     }
     let worker = state.worker.clone();
@@ -1109,6 +1113,15 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{bounded_text, record_interaction_state, set_resting_state, validate_accent};
+
+    #[test]
+    fn tauri_worker_bridge_allows_shared_specialist_gateway_methods() {
+        assert!(super::AI_ALLOWED_METHODS.contains(&"specialists.list"));
+        assert!(super::AI_ALLOWED_METHODS.contains(&"specialist.chat.start"));
+        assert!(super::AI_ALLOWED_METHODS.contains(&"chat.start"));
+        assert!(!super::AI_ALLOWED_METHODS.contains(&"image.generate.start"));
+        assert!(!super::AI_ALLOWED_METHODS.contains(&"shell.execute"));
+    }
 
     #[test]
     fn free_collection_adoption_preserves_existing_identity_and_restores_selection() {
