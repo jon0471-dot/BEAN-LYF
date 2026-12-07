@@ -38,3 +38,37 @@ test('six distinct free illustrations preview first, then explicit adoption, fav
  dom.window.document.querySelector('[data-restore-companion]').click(); await tick();
  assert.equal(current,owner.id); assert.equal(owner.appearance,'Original owner Beryl'); dom.window.close();
 });
+
+test('free prompt library contains ten categories with ten original copyable prompts each', async () => {
+ const dom = new JSDOM('<!doctype html><body><div id="app"></div></body>', { url:'http://localhost/', runScripts:'outside-only', pretendToBeVisual:true });
+ let copied = '';
+ Object.defineProperty(dom.window.navigator, 'clipboard', { configurable:true, value:{ writeText:async value=>{copied=value;} } });
+ const library=()=>ids.map(presetId=>({ presetId, name:presetId, appearance:`An original ${presetId} silhouette`, personality:'gentle', purpose:'company', description:`Meet ${presetId}`, preferredInteraction:'gentle pets', accent:'#a58bc7', companionId:null, favorite:false, isActive:false }));
+ dom.window.__invoke=async(method)=>{
+  if(method==='list_companions') return [owner];
+  if(method==='local_status') return {appVersion:'test',dataDirectory:'temp',databaseFile:'test',companionCount:1};
+  if(method==='list_free_creatures') return library();
+  if(method==='portrait_preview') return null;
+  throw Error(`unexpected mock IPC: ${method}`);
+ };
+ dom.window.eval(`const invoke=window.__invoke; const isTauri=()=>true;\\n${js}`);
+ await tick();
+ dom.window.document.querySelector('[data-page="collection"]').click(); await tick();
+ const categories=dom.window.document.querySelectorAll('[data-prompt-category]');
+ assert.equal(categories.length,10);
+ assert.equal(dom.window.document.querySelector('[data-prompt-count]').dataset.promptCount,'100');
+ assert.equal(dom.window.document.querySelectorAll('.prompt-idea-card').length,10);
+ for (const category of categories) {
+  category.click();
+  assert.equal(dom.window.document.querySelectorAll('.prompt-idea-card').length,10);
+  assert.equal(dom.window.document.querySelectorAll('[data-copy-prompt]').length,10);
+ }
+ dom.window.document.querySelector('[data-prompt-category="plant-pals"]').click();
+ assert.match(dom.window.document.querySelector('.prompt-idea-grid').textContent,/Sproutacus/);
+ dom.window.document.querySelector('[data-copy-prompt="sproutacus"]').click(); await tick();
+ assert.match(copied,/Create an original cute living plant mascot illustration named "Sproutacus"/);
+ dom.window.document.querySelector('[data-copy-category="plant-pals"]').click(); await tick();
+ assert.match(copied,/10\. Mint Condition/);
+ assert.match(copied,/Chilli Chuckles/);
+ dom.window.close();
+});
