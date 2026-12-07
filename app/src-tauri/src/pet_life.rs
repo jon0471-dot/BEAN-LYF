@@ -430,6 +430,7 @@ mod tests {
         assert!(interact(&db, "one", "equip", Some("crown"), None).is_err());
         let mut state = snapshot(&db, "one").unwrap();
         state.level = 3;
+        state.unlocked_items.push("crown".into());
         store(&db, "one", &state).unwrap();
         let equipped = interact(&db, "one", "equip", Some("crown"), None).unwrap();
         assert!(equipped.equipped_items.iter().any(|item| item == "crown"));
