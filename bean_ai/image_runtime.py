@@ -388,8 +388,30 @@ class StableDiffusionCliBackend:
             raise ImageError("Executable needs an approved SHA-256 and pinned CLI revision")
         self.executable = Path(executable)
         self.sha256 = sha256
+        self.revision = revision
         self.mode = mode
         self._children: set[asyncio.subprocess.Process] = set()
+
+    @property
+    def proof_eligible(self) -> bool:
+        """Only a hash-matching native executable may establish operational inference proof."""
+        if self.revision != PINNED_RUNTIME_REVISION:
+            return False
+        try:
+            with self.executable.open("rb") as stream:
+                magic = stream.read(4)
+            native_binary = (
+                magic[:2] == b"MZ"
+                or magic == b"\x7fELF"
+                or magic in {
+                    b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe",
+                    b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe",
+                    b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca",
+                }
+            )
+            return native_binary and self.executable.is_file() and sha256_file(self.executable) == self.sha256
+        except OSError:
+            return False
 
     async def generate(self, model: RegisteredModel, request: ImageRequest, output: Path,
                        cancel: asyncio.Event, mode: str = "cpu") -> AsyncIterator[ImageProgress]:
