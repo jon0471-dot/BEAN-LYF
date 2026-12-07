@@ -102,7 +102,9 @@ export function analyzePersonality(description: string): PersonalityProfile {
 /** A seeded selector makes behaviour tests repeatable while still allowing varied idle actions. */
 export function chooseBehaviour(description: string, seed = 0): PetBehaviour {
   const profile = analyzePersonality(description);
-  const choices = BEHAVIOURS[profile.primaryTrait];
-  const index = Math.abs(Math.trunc(seed)) % choices.length;
-  return choices[index];
+  const safeSeed = Math.abs(Math.trunc(seed));
+  const trait = profile.traits[safeSeed % profile.traits.length] ?? profile.primaryTrait;
+  const choices = BEHAVIOURS[trait];
+  const actionIndex = Math.floor(safeSeed / profile.traits.length) % choices.length;
+  return choices[actionIndex];
 }
