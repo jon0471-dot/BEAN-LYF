@@ -75,6 +75,142 @@ let toastTimer: number | undefined;
 let freeCreatures: FreeCreature[] = [];
 let selectedPreset = "beryl";
 
+let selectedPromptCategory = "wonder-beasts";
+
+interface FreePromptIdea { id: string; name: string; concept: string; prompt: string; }
+interface FreePromptCategory { id: string; label: string; icon: string; style: string; note: string; ideas: FreePromptIdea[]; }
+const FREE_PROMPT_CATEGORIES: FreePromptCategory[] = [
+  { id:"wonder-beasts", label:"Wonder Beasts", icon:"✧", style:"whimsical fantasy creature mascot", note:"Impossible little creatures with big personalities.", ideas:[
+    ["waffle-wyrm","Waffle Wyrm","A tiny cinnamon dragon whose scale plates look like crisp waffles and whose nostrils puff maple-scented clouds."],
+    ["sir-hopsalot","Sir Hops-a-Lot","A round moon rabbit knight in a teacup-sized acorn helmet, carrying a ridiculously tiny foam sword."],
+    ["professor-puffclaw","Professor Puffclaw","A fluffy owl-bear scholar with oversized spectacles, ink-stained paws and a backpack full of shiny rocks."],
+    ["noodlehorn","Noodlehorn","A cheerful unicorn with a bendy spaghetti horn, marshmallow hooves and a rainbow tail tied in a bow."],
+    ["biscuit-basilisk","Biscuit Basilisk","A harmless biscuit-scaled lizard whose huge eyes turn grumpy rocks into soft cookies."],
+    ["blorbo-bloomtail","Blorbo Bloomtail","A fuzzy blue forest beast with flower-shaped ears, leaf wings and a tail that sprouts tiny daisies."],
+    ["pickle-pegasus","Pickle Pegasus","A mint-green winged pony with feathery celery wings and a proud, slightly crooked smile."],
+    ["fluffernaut","Fluffernaut","A floating cosmic sheep in a bubble helmet, with starry wool and tiny rocket slippers."],
+    ["toastasaurus","Toastasaurus","A baby dinosaur with golden toast-like plates, butter-yellow spots and a tail shaped like a question mark."],
+    ["snifflescale","Sir Snifflescale","A polite mini sea-serpent with a knitted scarf, round glasses and a permanent sneeze sparkle."]
+  ]},
+  { id:"people-pals", label:"People & Pals", icon:"☺", style:"stylized friendly adult human character mascot", note:"Original grown-up characters, from everyday heroes to lovable oddballs.", ideas:[
+    ["captain-napkin","Captain Napkin","A cheerful adult café owner superhero wearing an apron cape, carrying snacks and a notebook of terrible puns."],
+    ["auntie-wifi","Auntie Wi-Fi","A stylish adult grandma inventor with silver curls, bright sneakers and a router-shaped handbag."],
+    ["uncle-sidequest","Uncle Sidequest","A friendly adult delivery cyclist with a huge backpack, colorful patches and the expression of someone who took a wrong turn."],
+    ["professor-pajamas","Professor Pajamas","An eccentric adult astronomer in star-print pajamas, fuzzy slippers and a coat full of little telescopes."],
+    ["chef-chappal","Chef Chappal","A confident adult street-food chef wearing a spotless apron, dramatic moustache and comically oversized kitchen sandals."],
+    ["mister-monday","Mister Monday","A sleepy adult office worker with a tiny coffee thermos, rumpled tie and heroic under-eye circles."],
+    ["madam-mango","Madam Mango","A warm adult botanist in bright overalls, sun hat and a belt full of seed packets and garden tools."],
+    ["detective-dosa","Detective Dosa","A clever adult detective in a folded-paper trench coat, round magnifying glasses and a crisp breakfast badge."],
+    ["battery-bhai","Battery Bhai","An upbeat adult repair-shop tinkerer with colorful tool pockets, protective goggles and a pocket-sized fan."],
+    ["dj-dandelion","DJ Dandelion","A joyful adult music-lover with headphones, flower-print jacket and a portable turntable backpack."]
+  ]},
+  { id:"anime-originals", label:"Anime Originals", icon:"✦", style:"original anime-inspired character design", note:"Fresh anime-style original characters, not existing franchise characters.", ideas:[
+    ["ramen-ronin","Ramen Ronin","A young adult wandering noodle swordsman with a broth-bowl hat, steam-swirled scarf and a wooden ladle katana."],
+    ["mecha-mochi","Mecha Mochi","A tiny adult pilot in a rounded pastel mecha suit with mochi-shaped shoulder armor and glowing friendship buttons."],
+    ["neon-ninja-nila","Neon Ninja Nila","A confident adult night courier with teal-violet streetwear, glowing ribbon tools and a tiny holographic cat companion."],
+    ["sakura-socks","Sakura Socks","A cheerful adult shrine-garden caretaker with blossom hair clips, mismatched socks and a basket of magical seed packets."],
+    ["senpai-sardine","Senpai Sardine","A dramatic anime-style fish-shop apprentice in a crisp jacket, starry eyes and a tiny fish-shaped messenger bag."],
+    ["pixel-princess-pia","Pixel Princess Pia","A brave adult arcade champion with a pixel crown, oversized jacket and a glowing handheld game console."],
+    ["kawaii-kaiju-keeper","Kawaii Kaiju Keeper","A gentle adult monster caretaker in a utility jumpsuit, holding a miniature friendly kaiju on one palm."],
+    ["thunder-tea-taro","Thunder Tea Taro","An energetic adult tea mage with lightning-shaped hair, a teapot staff and storm-cloud sleeves."],
+    ["cosplay-capybara","Cosplay Capybara","An adult anime convention fan in an elaborate capybara mascot hoodie, carrying badges and a stack of manga."],
+    ["moonlight-masala","Moonlight Masala","A calm adult spell-cook with crescent hair ornaments, a spice satchel and a floating glowing recipe book."]
+  ]},
+  { id:"animal-antics", label:"Animal Antics", icon:"🐾", style:"adorable expressive animal mascot illustration", note:"Familiar animals with very unserious jobs and hobbies.", ideas:[
+    ["purrito","Purrito","A plump tabby cat curled like a burrito in a soft blanket tortilla, with only its delighted face and paws showing."],
+    ["bark-twain","Bark Twain","A thoughtful beagle author wearing round spectacles, holding a tiny notebook and sitting beside one oversized pencil."],
+    ["hedgehog-holmes","Hedgehog Holmes","A curious hedgehog detective with a magnifying glass, miniature cape and one leaf stuck to its quills."],
+    ["corgi-mcflurry","Corgi McFlurry","A fluffy corgi wearing a tiny ice-cream vendor hat, with a wagging sprinkle-covered tail."],
+    ["frogatha-christie","Frogatha Christie","A green frog mystery writer in a polka-dot scarf, balancing a lily-pad notebook on its knees."],
+    ["otter-space","Otter Space","A playful river otter in a clear bubble helmet, hugging a floating pebble like a precious moon."],
+    ["meowzart","Meowzart","A tuxedo cat composer at a toy piano, wearing a dramatic powdered wig and looking extremely serious."],
+    ["capybaraista","Capybaraista","A relaxed capybara barista with a tiny apron, serving a cup of warm leaf tea from a miniature cart."],
+    ["duckworth","Duckworth","A proud yellow duck in an oversized bow tie, carrying a briefcase full of absolutely useless feathers."],
+    ["llama-drama","Llama Drama","A fluffy llama theatre star wearing a velvet cape, dramatic eyelashes and an expression fit for a standing ovation."]
+  ]},
+  { id:"plant-pals", label:"Plants & Greens", icon:"❀", style:"cute living plant mascot illustration", note:"Pocket-sized botanical friends with expressive faces.", ideas:[
+    ["sproutacus","Sproutacus","A tiny heroic bean sprout wearing a leaf cape, flexing two delicate roots like mighty arms."],
+    ["thyme-lord","Thyme Lord","A dignified thyme bush with a tiny clock monocle, curled herb moustache and a walking stick made from a twig."],
+    ["prickly-pete","Prickly Pete","A round cactus with soft rounded spines, rosy cheeks and a knitted scarf wrapped safely around its pot."],
+    ["fernando","Fern-ando","A floppy fern with a dramatic side part, expressive fronds and a miniature fan for hot afternoons."],
+    ["basil-fizz","Basil Fizz","A bubbly basil plant in a fizzy soda glass planter, with minty leaves and little carbonation sparkles."],
+    ["aloe-vera-wang","Aloe Vera Wang","A fashionable aloe plant wearing a tiny runway sash and elegant sunglasses, standing proudly in a terracotta pot."],
+    ["monstera-mash","Monstera Mash","A baby monstera with oversized split leaves, tiny dancing shoes and a very enthusiastic grin."],
+    ["pothos-potato","Pothos Potato","A sleepy pothos vine curled around a potato-shaped planter, with trailing leaves like messy hair."],
+    ["mint-condition","Mint Condition","A fresh mint sprig with polished green leaves, a cheeky smile and a little sparkle-cleaning brush."],
+    ["chilli-chuckles","Chilli Chuckles","A bright red chilli plant with tiny feet, leafy eyebrows and a mischievous grin, looking proud but not spicy."]
+  ]},
+  { id:"tree-spirits", label:"Tree Spirits", icon:"♧", style:"magical friendly tree spirit character illustration", note:"Old-soul trees, tiny saplings and forest guardians.", ideas:[
+    ["branch-manager","Branch Manager","A miniature oak tree wearing a tiny office tie, carrying a clipboard and growing one new leaf for every completed task."],
+    ["twiggy-stardust","Twiggy Stardust","A slender willow spirit with star-shaped leaves, glittering bark freckles and a flowing branch hairstyle."],
+    ["sir-oak-a-lot","Sir Oak-a-Lot","A stout old oak guardian with acorn pauldrons, a mossy beard and a warm grandfatherly smile."],
+    ["maple-mop","Maple Mop","A cheerful maple sapling with a leaf-shaped hairdo, autumn-colored foliage and a tiny broom made of twigs."],
+    ["willow-wobble","Willow Wobble","A shy willow tree spirit with long drooping branch arms, a flower crown and soft glowing eyes."],
+    ["bonsai-boss","Bonsai Boss","A confident miniature bonsai master tree with a curled trunk, neat cloud-like foliage and a tiny red tool belt."],
+    ["cedar-cheddar","Cedar Cheddar","A friendly cedar spirit with layered evergreen branches, a cheese-yellow scarf and a very serious woodland grin."],
+    ["palm-pudding","Palm Pudding","A tropical palm tree sprite with coconut cheeks, frond hair and tiny flip-flops."],
+    ["acorny","Acorny","A baby acorn tree with a huge acorn cap, two leaf ears and a wobbly root stance."],
+    ["the-great-barkini","The Great Barkini","A show-off forest magician tree with bark-patterned robes, branch-shaped arms and a cascade of floating leaves."]
+  ]},
+  { id:"snack-squad", label:"Snack Squad", icon:"🍡", style:"cute anthropomorphic snack mascot illustration", note:"Snack-shaped buddies who are always ready for a tiny party.", ideas:[
+    ["dumplington","Dumplington","A steamed dumpling with pleated cheeks, tiny sneakers and a paper crown that keeps sliding sideways."],
+    ["captain-crouton","Captain Crouton","A heroic golden crouton with a napkin cape, sesame freckles and a spoon-shaped shield."],
+    ["mochi-mischief","Mochi Mischief","A squishy pink mochi ball with powdered-sugar cheeks, tiny arms and a delightfully sneaky grin."],
+    ["nacho-average-pal","Nacho Average Pal","A cheerful tortilla chip wearing a melted-cheese cape and a tiny salsa-bowl backpack."],
+    ["waffle-wobble","Waffle Wobble","A square waffle mascot with syrupy hair, blueberry buttons and butter pat slippers."],
+    ["boba-bouncer","Boba Bouncer","A round milk-tea cup mascot with tapioca pearl freckles, a bubble wand and a straw like a jaunty antenna."],
+    ["samosa-sam","Samosa Sam","A triangular samosa adventurer with a crunchy golden jacket, chutney satchel and brave little boots."],
+    ["idli-billy","Idli Billy","A soft fluffy idli character with a tiny steamer-hat, coconut-chutney cape and gentle smile."],
+    ["popcorn-poppins","Popcorn Poppins","A happy popcorn bucket with fluffy popcorn hair, striped socks and a confetti kernel trail."],
+    ["pickle-poppins","Pickle Poppins","A bouncy pickle mascot in a tiny umbrella hat, with polka-dot cheeks and a pocket full of crunchy jokes."]
+  ]},
+  { id:"space-oddities", label:"Space Oddballs", icon:"✺", style:"whimsical cosmic alien mascot illustration", note:"Cosmic weirdos from the friendliest corner of the universe.", ideas:[
+    ["cosmo-noodle","Cosmo Noodle","A noodle-shaped alien wrapped around a tiny ringed planet, wearing a bubble helmet and smiling with three eyes."],
+    ["astro-potato","Astro Potato","A lumpy potato astronaut with moon-dust freckles, tiny thrusters and a proud explorer pose."],
+    ["nebula-nibbles","Nebula Nibbles","A fluffy purple space hamster with a glowing star tail and a snack pouch full of meteor crumbs."],
+    ["orbit-oops","Orbit Oops","A round blue alien with floating orbit rings, mismatched antennae and an apologetic smile."],
+    ["moonbean","Moonbean","A sleepy crescent-moon bean creature in a quilted space blanket, holding one tiny star like a nightlight."],
+    ["meteor-momo","Meteor Momo","A peach-colored comet buddy with a soft sparkling tail, round mittens and an excited open-mouth grin."],
+    ["galactic-goober","Galactic Goober","A one-eyed lime-green alien with four tiny boots, a floating backpack and a very enthusiastic wave."],
+    ["black-hole-biscuit","Black Hole Biscuit","A cookie-shaped cosmic creature with a harmless swirling cocoa center and orbiting sprinkle satellites."],
+    ["stardust-samosa","Stardust Samosa","A golden triangular space traveler with constellation crumbs, a glass helmet and tiny rocket fins."],
+    ["planet-pickle","Planet Pickle","A floating pickle-shaped planet pal with little crater dimples, leaf antennas and a ring made of cucumber ribbons."]
+  ]},
+  { id:"ocean-oddities", label:"Ocean Oddballs", icon:"≈", style:"adorable underwater sea creature mascot illustration", note:"Deep-sea pals with bright colors and absolutely no deadlines.", ideas:[
+    ["bloop-mcgill","Bloop McGill","A round translucent deep-sea fish with glowing cheeks, tiny fins and a lantern bulb shaped like a jellybean."],
+    ["shelldon","Shelldon","A baby sea turtle with a shell patterned like colorful patchwork tiles and a cheerful snorkel mask."],
+    ["squidney","Squidney","A shy lavender squid with eight neatly curled tentacles, a bow tie and a tiny waterproof sketchbook."],
+    ["clammy-davis","Clammy Davis","A smiling clam with pearl earrings, a velvet shell and the posture of a jazz lounge singer."],
+    ["jellybean-jelly","Jellybean Jelly","A rainbow jellyfish with soft glowing tendrils, a transparent bell and a happy floating expression."],
+    ["crabby-tabby","Crabby Tabby","A tiny orange crab with cat-ear-shaped claws, whisker freckles and a sideways shuffle."],
+    ["professor-bubbles","Professor Bubbles","A wise pufferfish scientist with round glasses, a tiny lab coat and floating bubble equations."],
+    ["narwhal-norman","Narwhal Norman","A plump pastel narwhal with a spiral party-horn tusk and a knitted ocean-blue scarf."],
+    ["seahorse-salsa","Seahorse Salsa","A bright coral seahorse with a curled tail, maraca-like fins and a tiny dancer's hat."],
+    ["tuna-turnip","Tuna Turnip","A goofy round tuna with turnip-shaped cheeks, leafy fins and an oversized grin."]
+  ]},
+  { id:"pocket-robots", label:"Pocket Robots", icon:"⌘", style:"cute original pocket robot mascot illustration", note:"Tiny machines with big feelings and questionable engineering.", ideas:[
+    ["beep-biscuit","Beep Biscuit","A toaster-sized robot with a biscuit-shaped body, blinking pixel eyes and springy little feet."],
+    ["toaster-dot-exe","Toaster.exe","A friendly retro toaster robot with chrome arms, warm toast antennae and a tiny glowing status screen."],
+    ["wobbletron-3000","Wobbletron 3000","A cheerful robot assembled from colorful mismatched parts, with one wheel, one spring leg and a wobble-ready stance."],
+    ["noodle-circuit","Noodle Circuit","A flexible noodle-shaped helper bot with bendy cable arms, LED freckles and a magnetized spoon tool."],
+    ["usbert","USBert","A tiny rectangular robot with a USB-plug backpack, oversized round eyes and a very proud charging cable tail."],
+    ["sprocket-pocket","Sprocket Pocket","A round brass pocket robot with gear-shaped ears, a wind-up key and a pouch of spare buttons."],
+    ["bleep-bloopington","Bleep Bloopington","A polished toy robot with two antennae, a speaker belly and a face that displays happy pixel expressions."],
+    ["four-oh-four-buddy","404 Buddy","A lovable little robot with a blank map screen, tiny explorer boots and a confused but optimistic wave."],
+    ["mister-beep","Mister Beep","A dapper mini robot in a bow tie, with a kettle-shaped head and a tiny umbrella attachment."],
+    ["clank-sprout","Clank Sprout","A garden helper robot with a watering-can backpack, soft moss patches and a seedling growing from its head."]
+  ]}
+];
+for (const category of FREE_PROMPT_CATEGORIES) {
+  category.ideas = category.ideas.map(([id,name,concept]) => ({
+    id, name, concept,
+    prompt: `Create an original ${category.style} named "${name}" for the BEAN LYF free companion collection. Design: ${concept} Render one complete, full-body character, centered and isolated, with a clear readable silhouette, expressive friendly face, polished premium character-concept art, soft studio lighting, crisp details and charming proportions. Transparent background, PNG with clean alpha edges. No scenery, no platform, no frame, no lettering, no logo, no watermark, no extra characters. Keep the entire character inside the canvas and readable as a small desktop pet.`
+  }));
+}
+const promptCount = FREE_PROMPT_CATEGORIES.reduce((count, category) => count + category.ideas.length, 0);
+if(FREE_PROMPT_CATEGORIES.length!==10 || FREE_PROMPT_CATEGORIES.some(category=>category.ideas.length!==10) || promptCount!==100) throw new Error("Prompt collection count must be exactly 10 categories x 10 ideas.");
+
+
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (char) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -247,7 +383,45 @@ function freeCollectionPageMarkup(): string {
     '<section id="free-collection" aria-label="Free creature collection">' +
     (freeCreatures.length ? '<div class="free-creature-grid">' + tiles + '</div>' : '<p>Loading free creatures from this device…</p>') +
     preview + '<button class="secondary-button" data-restore-companion' + (!isDesktop ? ' disabled' : '') + '>Restore previous companion</button>' +
-    '<p class="library-footnote">Illustrations are built-in artwork, not AI-generated model output. Adoption saves an identity only when you choose Adopt.</p></section>';
+    '<p class="library-footnote">The six adoptable starter creatures include built-in artwork. The 100 prompt ideas below are free to browse and copy; copying a prompt does not generate or purchase artwork.</p></section>' + promptLibraryMarkup();
+}
+
+
+function promptLibraryMarkup(): string {
+  const category = FREE_PROMPT_CATEGORIES.find((item) => item.id === selectedPromptCategory) ?? FREE_PROMPT_CATEGORIES[0];
+  const categoryButtons = FREE_PROMPT_CATEGORIES.map((item) =>
+    '<button class="prompt-category-button ' + (item.id === category.id ? 'selected' : '') + '" type="button" data-prompt-category="' + item.id + '" aria-pressed="' + String(item.id === category.id) + '">' +
+    '<span class="prompt-category-icon">' + item.icon + '</span><span class="prompt-category-label">' + escapeHtml(item.label) + '</span><small>10 ideas</small></button>'
+  ).join('');
+  const cards = category.ideas.map((idea, index) =>
+    '<article class="prompt-idea-card"><div class="prompt-idea-index">' + String(index + 1).padStart(2, '0') + '</div>' +
+    '<div class="prompt-idea-copy"><h3>' + escapeHtml(idea.name) + '</h3><p>' + escapeHtml(idea.concept) + '</p><small>' + escapeHtml(category.label) + ' · Original character</small></div>' +
+    '<button class="secondary-button" type="button" data-copy-prompt="' + idea.id + '">Copy prompt</button></article>'
+  ).join('');
+  return '<section class="free-prompt-library" aria-label="Free image prompt library" data-prompt-count="' + promptCount + '">' +
+    '<div class="prompt-library-heading"><div><span class="eyebrow">100 ORIGINAL IDEAS · FREE PLAN</span><h2>Dream up your next <em>little friend.</em></h2><p>Pick a world, meet ten funny characters, then copy a ready-to-use image prompt.</p></div><button class="secondary-button" type="button" data-copy-category="' + category.id + '">Copy all 10 prompts</button></div>' +
+    '<div class="prompt-category-grid" aria-label="Prompt categories">' + categoryButtons + '</div>' +
+    '<div class="prompt-category-title"><div><span class="eyebrow">' + escapeHtml(category.label.toUpperCase()) + '</span><h3>' + escapeHtml(category.note) + '</h3></div><span class="prompt-count">10 PROMPTS</span></div>' +
+    '<div class="prompt-idea-grid">' + cards + '</div>' +
+    '<p class="library-footnote">All prompts are original concepts. Anime-style entries are original characters, not copies of existing series or characters. Image generation runs only when you choose a compatible generation workflow.</p>' +
+    '</section>';
+}
+
+async function copyPromptText(value: string): Promise<void> {
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    await navigator.clipboard.writeText(value);
+    return;
+  }
+  const helper = document.createElement("textarea");
+  helper.value = value;
+  helper.setAttribute("readonly", "");
+  helper.style.position = "fixed";
+  helper.style.opacity = "0";
+  document.body.append(helper);
+  helper.select();
+  const copied = typeof document.execCommand === "function" && document.execCommand("copy");
+  helper.remove();
+  if (!copied) throw new Error("Clipboard permission is unavailable");
 }
 
 async function loadFreeCollection(): Promise<void> {
@@ -261,6 +435,36 @@ async function loadFreeCollection(): Promise<void> {
 }
 
 function bindFreeCollection(): void {
+  appRoot?.querySelectorAll<HTMLButtonElement>("[data-prompt-category]").forEach((button) => {
+    button.addEventListener("click", () => {
+      selectedPromptCategory = button.dataset.promptCategory ?? "wonder-beasts";
+      renderShell();
+    });
+  });
+  appRoot?.querySelectorAll<HTMLButtonElement>("[data-copy-prompt]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const idea = FREE_PROMPT_CATEGORIES.flatMap((category) => category.ideas).find((item) => item.id === button.dataset.copyPrompt);
+      if (!idea) { toast("This prompt could not be found."); return; }
+      try {
+        await copyPromptText(idea.prompt);
+        toast(idea.name + " prompt copied.");
+      } catch (error) {
+        toast("Could not copy prompt: " + String(error));
+      }
+    });
+  });
+  appRoot?.querySelectorAll<HTMLButtonElement>("[data-copy-category]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const category = FREE_PROMPT_CATEGORIES.find((item) => item.id === button.dataset.copyCategory);
+      if (!category) { toast("This prompt category could not be found."); return; }
+      try {
+        await copyPromptText(category.ideas.map((idea, index) => (index + 1) + ". " + idea.name + "\\n" + idea.prompt).join("\\n\\n"));
+        toast("All 10 " + category.label + " prompts copied.");
+      } catch (error) {
+        toast("Could not copy prompts: " + String(error));
+      }
+    });
+  });
   appRoot?.querySelectorAll<HTMLButtonElement>("[data-preview-preset]").forEach((button) => {
     button.addEventListener("click", () => {
       selectedPreset = button.dataset.previewPreset ?? "beryl";
