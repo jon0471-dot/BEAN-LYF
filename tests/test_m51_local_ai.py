@@ -540,5 +540,33 @@ class ConversationConsentTests(unittest.IsolatedAsyncioTestCase):
                 await platform.close()
 
 
+
+class SpecialistConversationRoutingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_giftz_uses_its_own_route_and_default_system_prompt(self):
+        with tempfile.TemporaryDirectory() as folder:
+            memory = MemoryStore(Path(folder) / "memory.sqlite")
+            selected = []
+
+            async def fake_stream(specialist_id, request, *, cancel=None, queue_timeout=None):
+                selected.append(specialist_id)
+                self.assertEqual(specialist_id, "GIFTZ")
+                self.assertIn("programming", request.messages[0]["content"].lower())
+                yield RuntimeEvent("started", "request", model_id="giftz-test")
+                yield RuntimeEvent("token", "request", text="def answer(): pass", model_id="giftz-test")
+                yield RuntimeEvent("done", "request", model_id="giftz-test")
+
+            try:
+                service = RiiSheConversationService(memory, fake_stream)
+                events = [event async for event in service.stream_turn(
+                    specialist_id="GIFTZ", model_id="giftz-test",
+                    conversation_id="giftz-thread", prompt="Write a function",
+                )]
+                self.assertEqual(selected, ["GIFTZ"])
+                self.assertEqual([event.kind for event in events], ["started", "token", "done"])
+                self.assertEqual(events[-1].metadata["memory_persisted"], False)
+            finally:
+                memory.close()
+
+
 if __name__ == "__main__":
     unittest.main()

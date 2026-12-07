@@ -10,6 +10,17 @@ type CloudSettings = {
   preferredSide: "auto" | CloudSide;
 };
 type CloudMessage = { role: "user" | "assistant"; content: string };
+type SpecialistStatus = {
+  id: string;
+  responsibility: string;
+  modalities: string[];
+  status: string;
+  operational: boolean;
+  route_available: boolean;
+  chat_supported: boolean;
+  chat_available: boolean;
+  reason: string;
+};
 type CloudReply = {
   status: string;
   error?: string;
@@ -22,6 +33,7 @@ type CloudReply = {
   has_more?: boolean;
   conversations?: Array<{ conversation_id: string; message_count: number }>;
   messages?: Array<{ role: string; content: string }>;
+  specialists?: SpecialistStatus[];
 };
 
 const root = document.querySelector<HTMLElement>("#app");
@@ -52,6 +64,8 @@ let settings = readSettings();
 let conversationId = crypto.randomUUID();
 let messages: CloudMessage[] = [];
 let activeRequestId = "";
+let selectedSpecialist = "RIISHE";
+let specialistStatuses: SpecialistStatus[] = [];
 let lastSide: CloudSide = "right";
 let unlistenFocus: (() => void) | undefined;
 const attached = new WeakSet<HTMLElement>();
@@ -136,20 +150,73 @@ async function request(method: string, params: Record<string, unknown> = {}): Pr
   return invoke<CloudReply>("riishe_request", { method, params });
 }
 
-async function checkAssistant(): Promise<void> {
+function updateSelectedSpecialist(surface?: HTMLElement): void {
+  const select = surface?.querySelector<HTMLSelectElement>("#cloud-specialist") ??
+    root?.querySelector<HTMLSelectElement>("#cloud-specialist");
+  const send = surface?.querySelector<HTMLButtonElement>("#cloud-send") ??
+    root?.querySelector<HTMLButtonElement>("#cloud-send");
+  const help = surface?.querySelector<HTMLElement>("#cloud-specialist-status") ??
+    root?.querySelector<HTMLElement>("#cloud-specialist-status");
+  const selected = specialistStatuses.find((item) => item.id === selectedSpecialist);
+  if (!selected) {
+    if (help) help.textContent = "No specialist route information is available.";
+    if (send) send.disabled = true;
+    setStatus("The local specialist gateway could not return its route list.");
+    return;
+  }
+  if (help) {
+    help.textContent = selected.chat_available
+      ? selected.operational
+        ? selected.id + " has a successful local inference proof."
+        : selected.id + " has a configured local route; its first completed reply will establish operational proof."
+      : selected.chat_supported
+        ? selected.reason
+        : selected.id + " handles " + selected.modalities.join("/") + " work, not text chat.";
+  }
+  if (send) send.disabled = !selected.chat_available || Boolean(activeRequestId);
+  if (!selected.chat_available) setStatus(selected.reason);
+  else if (selected.operational) setStatus(selected.id + " is ready for local chat.");
+  else setStatus(selected.id + " has a configured local route. A successful reply is required to prove it operational.");
+}
+
+async function checkAssistant(surface?: HTMLElement): Promise<void> {
   try {
-    const result = await request("status");
-    if (result.provider_remote) {
-      setStatus("This assistant uses local inference on this device.");
-    } else if (result.available && result.operational) {
-      setStatus("I'm here. What would you like to work on?");
-    } else if (result.available) {
-      setStatus("RIISHE is configured; a successful local reply is still needed to verify it.");
-    } else {
-      setStatus(result.reason ?? result.error ?? "Local RIISHE setup is needed before replies can be generated.");
+    const result = await request("specialists.list");
+    if (result.status !== "success") {
+      setStatus(result.error ?? "The local specialist gateway could not be queried.");
+      const send = surface?.querySelector<HTMLButtonElement>("#cloud-send");
+      if (send) send.disabled = true;
+      return;
     }
+    specialistStatuses = result.specialists ?? [];
+    const select = surface?.querySelector<HTMLSelectElement>("#cloud-specialist") ??
+      root?.querySelector<HTMLSelectElement>("#cloud-specialist");
+    if (select) {
+      select.replaceChildren();
+      for (const specialist of specialistStatuses) {
+        const option = document.createElement("option");
+        option.value = specialist.id;
+        const capability = specialist.modalities.join("/");
+        const state = !specialist.chat_supported
+          ? " · " + capability + " specialist"
+          : specialist.chat_available
+            ? specialist.operational ? " · operational" : " · configured"
+            : " · not connected";
+        option.textContent = specialist.id + " · " + specialist.responsibility + state;
+        option.disabled = !specialist.chat_available;
+        select.append(option);
+      }
+      const current = specialistStatuses.find((item) => item.id === selectedSpecialist);
+      if (!current?.chat_available) {
+        selectedSpecialist = specialistStatuses.find((item) => item.chat_available)?.id ?? "RIISHE";
+      }
+      select.value = selectedSpecialist;
+    }
+    updateSelectedSpecialist(surface);
   } catch (error) {
-    setStatus("RIISHE could not be reached: " + String(error));
+    setStatus("The local specialist gateway could not be reached: " + String(error));
+    const send = surface?.querySelector<HTMLButtonElement>("#cloud-send");
+    if (send) send.disabled = true;
   }
 }
 
@@ -168,7 +235,7 @@ async function openCloud(surface: HTMLElement): Promise<void> {
   surface.classList.add("cloud-open");
   toggle?.setAttribute("aria-expanded", "true");
   toggle?.setAttribute("aria-label", "Close Imagination Cloud");
-  void checkAssistant();
+  void checkAssistant(surface);
   root?.querySelector<HTMLTextAreaElement>("#cloud-prompt")?.focus();
 }
 
@@ -288,6 +355,11 @@ async function showSavedConversations(surface: HTMLElement): Promise<void> {
 }
 
 function bindChat(surface: HTMLElement): void {
+  const specialistSelect = surface.querySelector<HTMLSelectElement>("#cloud-specialist");
+  specialistSelect?.addEventListener("change", () => {
+    selectedSpecialist = specialistSelect.value;
+    updateSelectedSpecialist(surface);
+  });
   const form = surface.querySelector<HTMLFormElement>("#cloud-form");
   const prompt = surface.querySelector<HTMLTextAreaElement>("#cloud-prompt");
   const send = surface.querySelector<HTMLButtonElement>("#cloud-send");
@@ -321,10 +393,16 @@ function bindChat(surface: HTMLElement): void {
     if (activeRequestId) return;
     const message = prompt.value.trim();
     if (!message || message.length > 60000) return;
+    const selected = specialistStatuses.find((item) => item.id === selectedSpecialist);
+    if (!selected?.chat_available) {
+      updateSelectedSpecialist(surface);
+      return;
+    }
     send.disabled = true;
     prompt.disabled = true;
     try {
-      const started = await request("chat.start", {
+      const started = await request("specialist.chat.start", {
+        specialist_id: selectedSpecialist,
         conversation_id: conversationId,
         prompt: message,
         history_consent: settings.historyConsent,
@@ -364,7 +442,7 @@ function bindChat(surface: HTMLElement): void {
         activeRequestId = "";
         try { await request("chat.close", { request_id: finishedId }); } catch { /* worker may have exited */ }
       }
-      send.disabled = false;
+      send.disabled = !specialistStatuses.find((item) => item.id === selectedSpecialist)?.chat_available;
       prompt.disabled = false;
       stop.disabled = true;
       prompt.focus();
@@ -399,7 +477,7 @@ function attachCloud(): void {
       if (!payload && settings.closeOnBlur && surface.classList.contains("cloud-open")) void closeCloud(surface);
     }).then((unlisten) => { unlistenFocus = unlisten; }).catch(() => { /* optional focus events */ });
   }
-  void checkAssistant();
+  void checkAssistant(surface);
 }
 
 const observer = new MutationObserver(attachCloud);

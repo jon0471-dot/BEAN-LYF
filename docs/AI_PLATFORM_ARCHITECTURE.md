@@ -30,3 +30,8 @@ A specialist may be described as operational only after a successful local infer
 ## Offline guarantees
 
 The desktop shell and routine companion experience use local storage and do not require a server, account, telemetry or cloud inference. Model downloads are explicit user actions. Normal companion behavior must remain available when all optional models are absent. Verify actual network isolation on Windows before release.
+
+
+## Shared desktop specialist gateway
+
+The desktop private JSONL protocol exposes a bounded \`specialists.list\` query and \`specialist.chat.start\` request. Both Pet Creation and Imagination Cloud use the same route, stream, cancellation and consent-gated conversation memory. Text chat is accepted only for specialists whose immutable ownership policy includes the text modality and whose exact local model/backend route is registered. RIISHE additionally retains the desktop's approved model lock. GIFTZ uses its own text route and system prompt. A completed inference records proof for the exact model/backend; configured-but-unproven routes are not described as operational. Non-text specialists are reported with their owned modalities but cannot be submitted through the text-chat endpoint.

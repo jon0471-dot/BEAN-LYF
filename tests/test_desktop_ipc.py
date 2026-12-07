@@ -146,6 +146,89 @@ class DesktopIPCTests(unittest.IsolatedAsyncioTestCase):
         await protocol.close()
 
 
+    async def test_specialists_list_reports_all_six_owned_modalities_and_chat_support(self):
+        with tempfile.TemporaryDirectory() as folder:
+            platform = LocalAIPlatform(AppConfig(Path(folder) / "ai"))
+            await platform.start()
+            protocol = DesktopProtocol(platform)
+            try:
+                result = await protocol.dispatch("specialists.list", {})
+                self.assertEqual(result["status"], "success")
+                self.assertEqual({item["id"] for item in result["specialists"]},
+                                 {"RIISHE", "GIFTZ", "LAXII", "JAZMII", "NIIKI", "GANGZII"})
+                by_id = {item["id"]: item for item in result["specialists"]}
+                self.assertTrue(by_id["RIISHE"]["chat_supported"])
+                self.assertTrue(by_id["GIFTZ"]["chat_supported"])
+                self.assertFalse(by_id["LAXII"]["chat_supported"])
+                self.assertFalse(by_id["JAZMII"]["chat_supported"])
+                self.assertFalse(by_id["NIIKI"]["chat_supported"])
+                self.assertFalse(by_id["GANGZII"]["chat_supported"])
+                self.assertFalse(by_id["GIFTZ"]["chat_available"])
+            finally:
+                await protocol.close()
+
+    async def test_specialist_chat_rejects_non_text_and_unknown_specialists(self):
+        class FakePlatform:
+            provider_id = "local"
+            def _rpc_riishe_status(self, _):
+                return {"available": False, "provider_remote": False, "reason": "RIISHE model missing"}
+            def _rpc_specialists(self, _):
+                return [{"id": "RIISHE", "status": "unavailable", "reason": "missing"}]
+            async def close(self):
+                pass
+
+        protocol = DesktopProtocol(FakePlatform())
+        non_text = await protocol.dispatch("specialist.chat.start", {
+            "specialist_id": "GANGZII", "conversation_id": "c",
+            "prompt": "make a sound", "history_consent": False,
+        })
+        unknown = await protocol.dispatch("specialist.chat.start", {
+            "specialist_id": "UNKNOWN", "conversation_id": "c",
+            "prompt": "hello", "history_consent": False,
+        })
+        self.assertEqual(non_text["status"], "unsupported")
+        self.assertEqual(unknown["status"], "error")
+        await protocol.close()
+
+    async def test_shared_specialist_chat_dispatches_to_selected_local_text_route(self):
+        class FakePlatform:
+            provider_id = "local"
+            def __init__(self):
+                self.selected = []
+            def _rpc_riishe_status(self, _):
+                return {"available": False, "provider_remote": False, "reason": "RIISHE model missing"}
+            def _rpc_specialists(self, _):
+                return [
+                    {"id": "RIISHE", "status": "unavailable", "reason": "missing"},
+                    {"id": "GIFTZ", "status": "configured_unverified", "reason": "first local inference required"},
+                ]
+            async def stream_chat(self, *, specialist_id, cancel, **_):
+                self.selected.append(specialist_id)
+                yield RuntimeEvent("started", "test", model_id="giftz-test")
+                if cancel.is_set():
+                    raise InferenceCancelled("cancelled")
+                yield RuntimeEvent("token", "test", text="GIFTZ response", model_id="giftz-test")
+                yield RuntimeEvent("done", "test", model_id="giftz-test")
+            async def close(self):
+                pass
+
+        platform = FakePlatform()
+        protocol = DesktopProtocol(platform)
+        accepted = await protocol.dispatch("specialist.chat.start", {
+            "specialist_id": "GIFTZ", "conversation_id": "coding-thread",
+            "prompt": "Write a helper", "history_consent": False,
+        })
+        self.assertEqual(accepted["status"], "accepted")
+        await protocol.jobs[accepted["request_id"]]["task"]
+        polled = await protocol.dispatch("chat.poll", {"request_id": accepted["request_id"]})
+        self.assertEqual(polled["status"], "completed")
+        self.assertEqual(platform.selected, ["GIFTZ"])
+        self.assertIn("GIFTZ response", "".join(event["text"] for event in polled["events"]))
+        await protocol.dispatch("chat.close", {"request_id": accepted["request_id"]})
+        await protocol.close()
+
+
+
 class DesktopCancellationTests(unittest.IsolatedAsyncioTestCase):
     async def test_cancel_active_stream_and_no_fake_completion(self):
         class SlowPlatform:
