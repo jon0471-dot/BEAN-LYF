@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import "./styles.css";
+import { analyzePersonality, chooseBehaviour } from "./behavior";
 
 // Public assets are served unchanged by Vite and remain compatible with the classic-script UI harness.
 const beanLyfDarkLogo = "/branding/bean-lyf-logo-dark.png";
@@ -72,6 +73,7 @@ let reviewRequest = 0;
 let companions: Companion[] = [];
 let localStatus: LocalStatus | null = null;
 let toastTimer: number | undefined;
+let companionBehaviourTimer: number | undefined;
 let freeCreatures: FreeCreature[] = [];
 let selectedPreset = "beryl";
 
@@ -209,7 +211,7 @@ function createPageMarkup(): string {
     <form class="create-layout" id="create-form">
       <div class="form-panel"><div class="form-step"><span>01</span><div><h2>Give them a name</h2><p>What should we call your new friend?</p></div></div><label class="field-label" for="companion-name">COMPANION NAME</label><input id="companion-name" name="name" maxlength="48" required placeholder="e.g. Miso" autocomplete="off" />
       <div class="form-step second"><span>02</span><div><h2>Describe their look</h2><p>Write what you picture. This is your creative brief.</p></div></div><label class="field-label" for="companion-appearance">APPEARANCE NOTES</label><textarea id="companion-appearance" name="appearance" maxlength="1200" required rows="4" placeholder="A tiny cloud fox with soft round ears, warm amber eyes and a tail that glows like a lantern..."></textarea>
-      <div class="two-fields"><div><label class="field-label" for="companion-personality">PERSONALITY</label><input id="companion-personality" name="personality" maxlength="500" required placeholder="Curious, gentle, playful" /></div><div><label class="field-label" for="companion-purpose">PURPOSE</label><input id="companion-purpose" name="purpose" maxlength="500" required placeholder="Keep me company while I work" /></div></div>
+      <div class="two-fields"><div><label class="field-label" for="companion-personality">PERSONALITY</label><input id="companion-personality" name="personality" maxlength="500" required placeholder="Curious, gentle, playful" /><p class="personality-feedback" id="personality-feedback" role="status">Their personality will shape their little habits and reactions.</p></div><div><label class="field-label" for="companion-purpose">PURPOSE</label><input id="companion-purpose" name="purpose" maxlength="500" required placeholder="Keep me company while I work" /></div></div>
       <div class="field-label">SIGNATURE COLOUR</div><div class="colour-row"><label class="colour-choice selected"><input type="radio" name="accent" value="#c99b52" checked /><span style="--swatch:#c99b52"></span>Amber</label><label class="colour-choice"><input type="radio" name="accent" value="#7da9a0" /><span style="--swatch:#7da9a0"></span>Sage</label><label class="colour-choice"><input type="radio" name="accent" value="#a58bc7" /><span style="--swatch:#a58bc7"></span>Lavender</label><label class="colour-choice"><input type="radio" name="accent" value="#d98788" /><span style="--swatch:#d98788"></span>Rose</label></div>
       <div class="form-footer"><span>Saved locally on this device.</span><button class="primary-button" type="submit">Save companion identity <span>→</span></button></div></div>
       <aside class="creation-preview"><div class="preview-label">A LITTLE PREVIEW</div><div class="preview-stage" id="creation-avatar">${avatarMarkup("#c99b52", "hero")}</div><div class="preview-caption"><strong id="preview-name">Your new friend</strong><span id="preview-mood">Waiting to meet you</span></div><div class="preview-note">This illustrated starter appearance is a UI preview, not AI-generated artwork.</div></aside>
@@ -732,6 +734,16 @@ function bindCreateForm(): void {
   const form = appRoot?.querySelector<HTMLFormElement>("#create-form");
   if (!form) return;
   const nameInput = form.elements.namedItem("name") as HTMLInputElement;
+  const personalityInput = form.elements.namedItem("personality") as HTMLInputElement;
+  const personalityFeedback = appRoot?.querySelector<HTMLElement>("#personality-feedback");
+  const updatePersonalityPreview = () => {
+    if (!personalityFeedback) return;
+    const profile = analyzePersonality(personalityInput.value);
+    const trait = profile.primaryTrait === "balanced" ? "balanced" : profile.primaryTrait;
+    personalityFeedback.textContent = `Detected style: ${trait}. Their idle moments, greetings and reactions will follow this personality.`;
+  };
+  personalityInput.addEventListener("input", updatePersonalityPreview);
+  updatePersonalityPreview();
   const previewName = appRoot?.querySelector<HTMLElement>("#preview-name");
   nameInput.addEventListener("input", () => {
     if (previewName) previewName.textContent = nameInput.value.trim() || "Your new friend";
@@ -804,10 +816,24 @@ function renderShell(): void {
 
 function companionWindowMarkup(active: Companion | undefined): string {
   if (!active) return `<div class="companion-window empty-companion"><div class="companion-window-top"><span>BEAN LYF</span><button data-close aria-label="Close">×</button></div><div class="empty-symbol">✳</div><h2>Your companion is waiting.</h2><button class="companion-pill" data-open-main>Create a companion</button></div>`;
-  return `<div class="companion-window" data-companion-id="${escapeHtml(active.id)}" data-name="${escapeHtml(active.name)}" data-personality="${escapeHtml(active.personality)}" data-resting="${active.resting ? "true" : "false"}" data-interaction-count="${active.interactionCount}" style="--creature-accent:${safeAccent(active.accent)}"><div class="companion-window-top" data-tauri-drag-region><span data-tauri-drag-region>BEAN <b>LYF</b> · drag here</span><div class="window-controls"><details class="companion-menu"><summary aria-label="Companion controls">⋯</summary><div class="companion-menu-items"><button data-open-section="riishe">Chat</button><button data-open-section="settings">Settings</button><button data-top-toggle aria-pressed="${localStatus?.companionAlwaysOnTop !== false}">Stay on top: ${localStatus?.companionAlwaysOnTop !== false ? "On" : "Off"}</button><button data-close>Hide companion</button></div></details><button data-open-main title="Open BEAN LYF">↗</button><button data-close title="Close companion">×</button></div></div><div class="companion-bubble" id="companion-bubble">RIISHE replies will appear here after a completed chat turn.</div><button class="floating-creature-button" id="floating-creature" data-portrait="${escapeHtml(active.id)}" aria-label="Pet ${escapeHtml(active.name)}">${avatarMarkup(active.accent, "floating", active.id, active.name)}</button><div class="companion-window-name">${escapeHtml(active.name)}</div><div class="companion-window-caption">${escapeHtml(active.personality)}</div><div class="companion-window-actions"><button class="companion-pill" data-pet>♡ Say hello</button><button class="companion-icon-button" data-open-main title="Open BEAN LYF">✧</button></div></div>`;
+  return `<div class="companion-window" data-companion-id="${escapeHtml(active.id)}" data-name="${escapeHtml(active.name)}" data-personality="${escapeHtml(active.personality)}" data-resting="${active.resting ? "true" : "false"}" data-interaction-count="${active.interactionCount}" style="--creature-accent:${safeAccent(active.accent)}"><div class="companion-window-top" data-tauri-drag-region><span data-tauri-drag-region>BEAN <b>LYF</b> · drag here</span><div class="window-controls"><details class="companion-menu"><summary aria-label="Companion controls">⋯</summary><div class="companion-menu-items"><button data-open-section="riishe">Chat</button><button data-open-section="settings">Settings</button><button data-top-toggle aria-pressed="${localStatus?.companionAlwaysOnTop !== false}">Stay on top: ${localStatus?.companionAlwaysOnTop !== false ? "On" : "Off"}</button><button data-close>Hide companion</button></div></details><button data-open-main title="Open BEAN LYF">↗</button><button data-close title="Close companion">×</button></div></div><div class="companion-bubble" id="companion-bubble" aria-live="polite">I am happy to be here with you.</div><button class="floating-creature-button" id="floating-creature" data-behaviour="${chooseBehaviour(active.personality).animation}" data-portrait="${escapeHtml(active.id)}" aria-label="Pet ${escapeHtml(active.name)}">${avatarMarkup(active.accent, "floating", active.id, active.name)}</button><div class="companion-window-name">${escapeHtml(active.name)}</div><div class="companion-window-caption">${escapeHtml(active.personality)}</div><div class="companion-window-actions"><button class="companion-pill" data-pet>♡ Say hello</button><button class="companion-icon-button" data-open-main title="Open BEAN LYF">✧</button></div></div>`;
+}
+
+function playCompanionBehaviour(personality: string, seed: number): void {
+  const creature = appRoot?.querySelector<HTMLButtonElement>("#floating-creature");
+  const bubble = appRoot?.querySelector<HTMLElement>("#companion-bubble");
+  if (!creature) return;
+  const behaviour = chooseBehaviour(personality, seed);
+  creature.dataset.behaviour = behaviour.animation;
+  creature.classList.remove("behaviour-playing");
+  void creature.offsetWidth;
+  creature.classList.add("behaviour-playing");
+  if (bubble) bubble.textContent = behaviour.message;
+  window.setTimeout(() => creature.classList.remove("behaviour-playing"), 1500);
 }
 
 async function renderCompanionWindow(): Promise<void> {
+  if (companionBehaviourTimer !== undefined) window.clearInterval(companionBehaviourTimer);
   await refreshData();
   await loadFreeCollection();
   const active = activeCompanion();
@@ -841,6 +867,15 @@ async function renderCompanionWindow(): Promise<void> {
   });
   if (active) {
     document.title = `${active.name} · BEAN LYF`;
+    let behaviourTick = 0;
+    const greet = () => playCompanionBehaviour(active.personality, behaviourTick++);
+    appRoot.querySelectorAll<HTMLButtonElement>("[data-pet], #floating-creature").forEach((button) => {
+      button.addEventListener("click", greet);
+    });
+    greet();
+    companionBehaviourTimer = window.setInterval(() => {
+      if (!document.hidden) greet();
+    }, 9000);
   }
 }
 
