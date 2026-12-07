@@ -22,13 +22,23 @@ Pet Life is a local companion-life layer shared by every saved companion identit
 
 The desktop application stores Pet Life profiles in a new SQLite table keyed to the existing companion ID. The migration is additive and uses `CREATE TABLE IF NOT EXISTS`; it does not rewrite or delete existing companion records. Browser preview uses a companion-keyed localStorage record.
 
+### Pet Home and play space
+
+- **Illustrated room:** a separate Pet Home page renders a lightweight 2D room using local CSS and inline artwork, with the selected home theme.
+- **Furnishings:** bed, rug, window, plant, lamp and shelf can be placed or removed. The layout is saved per companion.
+- **Interactive toy box:** ball, feather wand, puzzle box, plush friend and bubbles each change needs and bond by a different amount.
+- **Play progress:** toy sessions update play count, favourite/recent toy, experience, memories and the diary.
+- **Reduced motion:** room idle and toy motion respect the system reduced-motion preference.
+- **Window separation:** this room exists only in the main app. It does not add a box or background to the always-transparent floating desktop companion.
+- **Profile compatibility:** the Pet Life JSON decoder supplies defaults for new room/toy fields so older local profiles can be opened without a destructive migration.
+
 ## Honest boundaries
 
 This is a working first layer, not the final simulation or complete animation asset pack.
 
 - Accessory selection and unlocks are saved, but character-specific clothing meshes/layers and artwork have not been created yet.
-- Home themes currently style the Pet Life home panel. A full explorable room, furniture placement and environmental animation are future work.
-- The toy/play action updates the pet's life state; animated toy objects and a physics-based play scene are future work.
+- The Pet Home room is a lightweight illustrated 2D scene with fixed furniture positions, not a freely walkable 3D space. Furniture can be toggled in and out; free dragging and rotation are future work.
+- Toy buttons update the saved Pet Life state and trigger a small scene animation. Physics-based toy movement, pet navigation/pathfinding, and character-specific play cycles remain future work.
 - Routine phases are shown, but scheduled autonomous actions/notifications are not enabled.
 - The diary records actions from the app; it is not an AI-generated daily narrative.
 - Voice input, speech output, sound effects, and OS activity awareness are not included. They should be separate, opt-in integrations with local processing and clear privacy controls.
