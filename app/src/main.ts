@@ -350,6 +350,8 @@ function petHomePageMarkup(): string {
     `<button class="pet-furniture-chip ${life.roomFurniture.includes(item.id) ? "placed" : ""}" type="button" data-home-furniture="${item.id}" aria-pressed="${life.roomFurniture.includes(item.id)}"><span>${item.icon}</span><strong>${item.name}</strong><small>${life.roomFurniture.includes(item.id) ? "In the room · Remove" : "Add to room"}</small></button>`
   ).join("");
   const toyIcon = toys.find((toy) => toy.id === life.lastToyPlayed)?.icon ?? "";
+  const favouriteToyName = toys.find((toy) => toy.id === life.favoriteToy)?.name ?? "Not picked yet";
+  const lastToyName = toys.find((toy) => toy.id === life.lastToyPlayed)?.name ?? "No toy yet";
   const personality = analyzePersonality(active.personality).primaryTrait;
   return `
     <div class="page-intro pet-home-intro">
@@ -359,7 +361,7 @@ function petHomePageMarkup(): string {
     </div>
     <section class="pet-home-status">
       <div><span class="eyebrow">HOME MOOD</span><strong>${escapeHtml(life.mood)}</strong><small>${escapeHtml(life.currentActivity)}</small></div>
-      <div><span class="eyebrow">FAVOURITE TOY</span><strong>${escapeHtml(life.favoriteToy ?? "Not picked yet")}</strong><small>${life.toyPlayCount} toy play sessions</small></div>
+      <div><span class="eyebrow">FAVOURITE TOY</span><strong>${escapeHtml(favouriteToyName)}</strong><small>${life.toyPlayCount} toy play sessions</small></div>
       <div><span class="eyebrow">ROOM STYLE</span><strong>${escapeHtml(life.homeTheme)}</strong><small>Level ${life.level} · ${life.bond}% bond</small></div>
     </section>
     <section class="pet-room-shell">
@@ -391,7 +393,7 @@ function petHomePageMarkup(): string {
       <div class="pet-furniture-grid">${furnitureMarkup}</div>
     </section>
     <div class="pet-home-bottom-row">
-      <section class="pet-home-note"><span class="eyebrow">A LITTLE MEMORY</span><strong>${escapeHtml(life.lastToyPlayed ? `Last played with the ${life.lastToyPlayed}` : "The first playtime is waiting")}</strong><p>${life.memories[0] ? escapeHtml(life.memories[0].text) : "Choose a toy to create your first Pet Home memory."}</p></section>
+      <section class="pet-home-note"><span class="eyebrow">A LITTLE MEMORY</span><strong>${escapeHtml(life.lastToyPlayed ? `Last played with the ${lastToyName}` : "The first playtime is waiting")}</strong><p>${life.memories[0] ? escapeHtml(life.memories[0].text) : "Choose a toy to create your first Pet Home memory."}</p></section>
       <button class="secondary-button" type="button" data-page="pet-life">Open Pet Life needs and diary →</button>
     </div>
   `;
