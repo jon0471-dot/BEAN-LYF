@@ -99,15 +99,14 @@ class DesktopProtocol:
             chat_available = route_available and chat_supported and not provider_remote
             if specialist.specialist_id == "RIISHE":
                 readiness = self._desktop_status()
-                route_available = route_available or readiness.get("available") is True
+                if not route_available and readiness.get("available") is True:
+                    route_status = "configured_unverified"
+                    route_available = True
                 chat_available = readiness.get("available") is True and not readiness.get("provider_remote", False)
                 if not chat_available:
                     reason = readiness.get("reason") or (
                         "The desktop text assistant requires its approved local RIISHE model and runtime."
                     )
-                elif not route_available:
-                    route_status = "configured_unverified"
-                    route_available = True
             elif not chat_supported:
                 reason = "This specialist owns a non-text modality and does not accept chat requests."
             elif provider_remote:
