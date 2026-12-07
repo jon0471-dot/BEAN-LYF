@@ -276,7 +276,7 @@ function petLifePageMarkup(): string {
         <button type="button" data-life-action="pet"><span>♡</span><strong>Give a cuddle</strong><small>Affection and bonding</small></button>
         <button type="button" data-life-action="feed"><span>✿</span><strong>Give a snack</strong><small>Refill fullness</small></button>
         <button type="button" data-life-action="play"><span>⚽</span><strong>Play together</strong><small>Fun and friendship</small></button>
-        <button type="button" data-life-action="nap"><span>☾</span><strong>Take a nap</strong><small>Restore energy</small></button>
+        <button type="button" data-life-action="${active.resting ? "wake" : "nap"}"><span>${active.resting ? "☀" : "☾"}</span><strong>${active.resting ? "Wake up" : "Take a nap"}</strong><small>${active.resting ? "Start the day together" : "Restore energy"}</small></button>
         <button type="button" data-life-action="clean"><span>✧</span><strong>Freshen up</strong><small>Restore freshness</small></button>
         <button type="button" data-life-action="train"><span>★</span><strong>Learn a trick</strong><small>Earn experience</small></button>
         <button type="button" data-life-action="celebrate"><span>🎉</span><strong>Celebrate</strong><small>Share a little joy</small></button>
@@ -362,8 +362,13 @@ function bindPetLife(): void {
           petLifeSnapshot = await invoke<PetLifeSnapshot>("pet_life_action", {
             companionId: active.id, action, item: item ?? null, targetCompanionId: targetCompanionId ?? null,
           });
+          if (action === "nap" || action === "wake") await refreshData();
         } else {
           petLifeSnapshot = applyLocalPetAction(petLifeSnapshot, action, item, friend ? {id:friend.id,name:friend.name} : undefined);
+          if (action === "nap" || action === "wake") {
+            companions = companions.map((item) => ({ ...item, resting: item.id === active.id ? action === "nap" : item.resting }));
+            localStorage.setItem("bean-lyf-companions", JSON.stringify(companions));
+          }
           saveBrowserPetLife();
         }
         renderShell();
