@@ -176,7 +176,8 @@ pub fn snapshot(db: &Connection, id: &str) -> Result<PetLifeSnapshot, String> {
     ).optional().map_err(|error| error.to_string())?;
 
     let Some((encoded, updated_at)) = stored else {
-        let fresh = PetLifeSnapshot::default();
+        let mut fresh = PetLifeSnapshot::default();
+        fresh.routine_phase = routine_phase(&fresh.routine).to_string();
         store(db, id, &fresh)?;
         return Ok(fresh);
     };
