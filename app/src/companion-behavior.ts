@@ -1,6 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import "./companion-behavior.css";
 import { initialLivingState, transitionLiving, moodMessage } from "./living-state";
+import { chooseBehaviour } from "./behavior";
 
 const app = document.querySelector<HTMLElement>("#app");
 if (!app) throw new Error("BEAN LYF companion root is missing");
@@ -40,6 +41,16 @@ function attachLivingBehaviour(): void {
     bubble.classList.remove("bubble-pop");
     void bubble.offsetWidth;
     bubble.classList.add("bubble-pop");
+  };
+
+  const playPersonalityReaction = (seed: number): void => {
+    const reaction = chooseBehaviour(personality, seed);
+    creature.dataset.behaviour = reaction.animation;
+    creature.classList.remove("behaviour-playing");
+    void creature.offsetWidth;
+    creature.classList.add("behaviour-playing");
+    setBubble(reaction.message);
+    window.setTimeout(() => creature.classList.remove("behaviour-playing"), 1500);
   };
 
   const setMood = (next: typeof living.mood): void => {
@@ -91,7 +102,7 @@ function attachLivingBehaviour(): void {
         living = transitionLiving(living, "pet", personality);
       }
       setMood(living.mood);
-      setBubble(moodMessage(living.mood, name));
+      playPersonalityReaction(living.touches);
       moodReset = window.setTimeout(() => {
         living = transitionLiving(living, "settle", personality);
         setMood(living.mood);
@@ -155,6 +166,7 @@ function attachLivingBehaviour(): void {
     if (attentionTick % 3 !== 0) return;
     living = transitionLiving(living, "attention", personality);
     setMood(living.mood);
+    playPersonalityReaction(living.touches + attentionTick);
     moodReset = window.setTimeout(() => {
       living = transitionLiving(living, "settle", personality);
       setMood(living.mood);
