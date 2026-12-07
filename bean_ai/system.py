@@ -709,6 +709,7 @@ class LocalAIPlatform:
             yield event
 
     async def stream_chat(self, *, conversation_id: str, prompt: str,
+                          specialist_id: str = "RIISHE",
                           user_approved_history: bool = False,
                           model_id: str | None = None, max_tokens: int = 512,
                           temperature: float = 0.7, top_p: float = 0.95,
@@ -719,7 +720,7 @@ class LocalAIPlatform:
                           remote_consent: bool = False,
                           context_messages: tuple[dict[str, str], ...] | None = None,
                           active_context_messages: tuple[dict[str, str], ...] | None = None) -> AsyncIterator[RuntimeEvent]:
-        """Stream one RIISHE turn through the explicitly selected provider only."""
+        """Stream one text-specialist turn through the explicitly selected provider."""
         self._require_running()
         assert self.registry is not None and self.runtime is not None
         assert self.router is not None and self.conversations is not None
@@ -735,16 +736,20 @@ class LocalAIPlatform:
                                or not isinstance(item.get("content"), str) for item in active_context_messages)
                         or sum(len(item["content"].encode("utf-8")) for item in active_context_messages) > 64 * 1024):
                     raise ValueError("Invalid bounded active desktop conversation context")
-            route = self.router.resolve("RIISHE", self.registry, self.runtime._backends.keys())
+            route = self.router.resolve(specialist_id, self.registry, self.runtime._backends.keys())
+            if "text" not in route.specialist.modalities:
+                raise RuntimeError(f"{specialist_id} does not accept text chat requests")
             if route.model is None or route.status not in {"configured_unverified", "operational"}:
-                raise RuntimeError(f"RIISHE route unavailable: {route.reason}")
+                raise RuntimeError(f"{specialist_id} route unavailable: {route.reason}")
             selected_model = model_id or route.model.manifest.model_id
             if selected_model != route.model.manifest.model_id:
-                raise RuntimeError("Selected model is not the unique configured RIISHE route")
+                raise RuntimeError(f"Selected model is not the unique configured {specialist_id} route")
             assert isinstance(self.riishe_provider, LocalRuntimeProvider)
             self.riishe_provider.model_id = selected_model
             callback = self.riishe_provider.stream
         else:
+            if specialist_id != "RIISHE":
+                raise RuntimeError("The remote provider is restricted to RIISHE; this specialist requires a local route")
             if active_context_messages is not None:
                 raise RuntimeError("Desktop active context is local-only and cannot be sent remotely")
             if remote_consent is not True:
@@ -763,6 +768,7 @@ class LocalAIPlatform:
             provider_context = context_messages if context_messages is not None else ()
         async for event in self.conversations.stream_turn(
             model_id=selected_model, conversation_id=conversation_id, prompt=prompt,
+            specialist_id=specialist_id,
             max_tokens=max_tokens, temperature=temperature, top_p=top_p, stop=stop,
             seed=seed, system_prompt=system_prompt,
             user_approved_history=user_approved_history, cancel=cancel,

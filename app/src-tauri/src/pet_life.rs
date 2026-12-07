@@ -231,8 +231,7 @@ pub fn snapshot(db: &Connection, id: &str) -> Result<PetLifeSnapshot, String> {
     if let Ok(last) = DateTime::parse_from_rfc3339(&updated_at) {
         let elapsed_hours = (Utc::now() - last.with_timezone(&Utc))
             .num_minutes()
-            .max(0)
-            .min(720) as f32
+            .clamp(0, 720) as f32
             / 60.0;
         if elapsed_hours >= 0.05 {
             state.needs.hunger = clamp(state.needs.hunger as i32 - (elapsed_hours * 1.2) as i32);

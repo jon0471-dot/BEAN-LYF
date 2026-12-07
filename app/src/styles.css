@@ -768,3 +768,9 @@ body[data-surface="companion"] .companion-window .creature-shadow { background-c
 @media(prefers-reduced-motion:reduce){
   .imagination-cloud,.cloud-message,.cloud-send,.cloud-stop{backdrop-filter:none;transition:none;animation:none}
 }
+
+.cloud-specialist-label{display:block;margin:0 1px -5px;color:#c9bd9f;font-size:9px}
+#cloud-specialist{width:100%;min-width:0;padding:8px 10px;border:1px solid rgba(218,190,143,.2);border-radius:9px;background:rgba(8,12,10,.5);color:#e8dfce;font-size:9px}
+#cloud-specialist option{background:#1b211d;color:#e8dfce}
+#cloud-specialist option:disabled{color:#747c72}
+.cloud-specialist-status{display:block;margin:-5px 1px 0;color:#929d8f;font-size:8px;line-height:1.4}

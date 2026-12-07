@@ -20,6 +20,7 @@ from .creation_draft import parse_model_draft
 from .llama_server import LlamaCppServerConfig
 from .model_lock import MODEL_FILENAME, MODEL_REVISION, MODEL_SHA256
 from .runtime import InferenceCancelled
+from .specialists import SPECIALISTS
 from .system import LocalAIPlatform
 
 MAX_LINE = 65536
@@ -78,9 +79,57 @@ class DesktopProtocol:
             }
         return status
 
+    def _desktop_specialists(self) -> list[dict[str, Any]]:
+        try:
+            routes = self.platform._rpc_specialists({})
+        except Exception:  # noqa: BLE001 - an unavailable route must not expose model internals
+            routes = []
+        routes_by_id = {
+            item.get("id"): item for item in routes
+            if isinstance(item, dict) and isinstance(item.get("id"), str)
+        }
+        provider_remote = getattr(self.platform, "provider_id", "local") != "local"
+        results: list[dict[str, Any]] = []
+        for specialist in SPECIALISTS:
+            route = routes_by_id.get(specialist.specialist_id, {})
+            route_status = route.get("status", "unavailable")
+            route_available = route_status in {"configured_unverified", "operational"}
+            reason = str(route.get("reason", "No verified local model route is registered."))
+            chat_supported = "text" in specialist.modalities
+            chat_available = route_available and chat_supported and not provider_remote
+            if specialist.specialist_id == "RIISHE":
+                readiness = self._desktop_status()
+                if not route_available and readiness.get("available") is True:
+                    route_status = "configured_unverified"
+                    route_available = True
+                chat_available = readiness.get("available") is True and not readiness.get("provider_remote", False)
+                if not chat_available:
+                    reason = readiness.get("reason") or (
+                        "The desktop text assistant requires its approved local RIISHE model and runtime."
+                    )
+            elif not chat_supported:
+                reason = "This specialist owns a non-text modality and does not accept chat requests."
+            elif provider_remote:
+                reason = "This desktop specialist requires local inference."
+            results.append({
+                "id": specialist.specialist_id,
+                "responsibility": specialist.responsibility,
+                "modalities": list(specialist.modalities),
+                "tasks": list(specialist.tasks),
+                "status": route_status,
+                "operational": route_status == "operational",
+                "route_available": route_available,
+                "chat_supported": chat_supported,
+                "chat_available": chat_available,
+                "reason": reason,
+            })
+        return results
+
     async def dispatch(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         if method == "status" and not params:
             return self._desktop_status()
+        if method == "specialists.list" and not params:
+            return {"status": "success", "specialists": self._desktop_specialists()}
         if method == "history.list":
             result = self.platform._rpc_conversations_list(params)
             if result.get("status") == "success":
@@ -117,22 +166,37 @@ class DesktopProtocol:
             except ValueError as exc:
                 return {"status": "invalid", "error": str(exc)}
             return {"status": "review_required", "draft": draft, "request_id": params["request_id"]}
-        if method == "chat.start":
-            base_fields = {"conversation_id", "prompt", "history_consent"}
-            if set(params) not in (base_fields, base_fields | {"creation_mode", "proposal_mode"}):
-                return {"status": "error", "error": "Unsupported chat request fields"}
+        if method in {"chat.start", "specialist.chat.start"}:
+            if method == "chat.start":
+                base_fields = {"conversation_id", "prompt", "history_consent"}
+                if set(params) not in (base_fields, base_fields | {"creation_mode", "proposal_mode"}):
+                    return {"status": "error", "error": "Unsupported chat request fields"}
+                specialist_id = "RIISHE"
+            else:
+                base_fields = {"specialist_id", "conversation_id", "prompt", "history_consent"}
+                if set(params) not in (base_fields, base_fields | {"creation_mode", "proposal_mode"}):
+                    return {"status": "error", "error": "Unsupported specialist chat request fields"}
+                specialist_id = params.get("specialist_id")
             cid, prompt, consent = (params[key] for key in ("conversation_id", "prompt", "history_consent"))
             creation_mode, proposal_mode = params.get("creation_mode", False), params.get("proposal_mode", False)
             if (not isinstance(cid, str) or not 1 <= len(cid) <= 96 or not isinstance(prompt, str)
                     or not prompt.strip() or len(prompt.encode("utf-8")) > MAX_LINE - 512
                     or type(consent) is not bool or type(creation_mode) is not bool
                     or type(proposal_mode) is not bool or (proposal_mode and not creation_mode)):
-                return {"status": "error", "error": "Invalid bounded chat request"}
-            status = self._desktop_status()
-            if status.get("provider_remote"):
-                return {"status": "unavailable", "error": "Desktop conversation creation requires local inference"}
-            if not status["available"]:
-                return {"status": "unavailable", "error": status["reason"]}
+                return {"status": "error", "error": "Invalid bounded specialist chat request"}
+            specialist = next((item for item in SPECIALISTS if item.specialist_id == specialist_id), None)
+            if specialist is None:
+                return {"status": "error", "error": "Unknown official specialist"}
+            if "text" not in specialist.modalities:
+                return {"status": "unsupported", "error": "This specialist uses a non-text modality and cannot receive chat requests"}
+            if (creation_mode or proposal_mode) and specialist_id != "RIISHE":
+                return {"status": "error", "error": "Companion identity creation is reserved for RIISHE"}
+            routes = {item["id"]: item for item in self._desktop_specialists()}
+            route = routes.get(specialist_id, {})
+            if getattr(self.platform, "provider_id", "local") != "local":
+                return {"status": "unavailable", "error": "Desktop specialist chat requires local inference"}
+            if not route.get("chat_available", False):
+                return {"status": "unavailable", "error": route.get("reason") or "No verified local text route is available for this specialist"}
             if any(job["status"] == "running" and job["conversation_id"] == cid
                    for job in self.jobs.values()):
                 return {"status": "busy", "error": "Wait for the current conversation turn to finish"}
@@ -147,11 +211,13 @@ class DesktopProtocol:
                 return {"status": "busy", "error": "Too many chat requests; close completed sessions"}
             request_id = uuid.uuid4().hex
             job: dict[str, Any] = {"status": "running", "events": [],
-                                   "conversation_id": cid, "proposal_mode": proposal_mode,
+                                   "conversation_id": cid, "specialist_id": specialist_id,
+                                   "proposal_mode": proposal_mode,
                                    "cancel": asyncio.Event(), "error": ""}
             self.jobs[request_id] = job
-            job["task"] = asyncio.create_task(self._generate(job, cid, prompt, consent,
-                                                                 creation_mode, proposal_mode))
+            job["task"] = asyncio.create_task(self._generate(
+                job, specialist_id, cid, prompt, consent, creation_mode, proposal_mode
+            ))
             return {"status": "accepted", "request_id": request_id}
         if method in {"chat.poll", "chat.cancel", "chat.close"}:
             if set(params) != {"request_id"} or not isinstance(params.get("request_id"), str):
@@ -199,14 +265,14 @@ class DesktopProtocol:
             total += size
         return list(reversed(selected))
 
-    async def _generate(self, job: dict[str, Any], cid: str, prompt: str, consent: bool,
+    async def _generate(self, job: dict[str, Any], specialist_id: str, cid: str, prompt: str, consent: bool,
                         creation_mode: bool, proposal_mode: bool) -> None:
         output_size = 0
         generated: list[str] = []
         context = self._bounded_context(self.active_contexts.get(cid, []))
         try:
             async for event in self.platform.stream_chat(
-                conversation_id=cid, prompt=prompt, user_approved_history=consent,
+                specialist_id=specialist_id, conversation_id=cid, prompt=prompt, user_approved_history=consent,
                 active_context_messages=tuple(context), cancel=job["cancel"], max_tokens=512,
                 system_prompt=PROPOSAL_SYSTEM if proposal_mode else CREATION_SYSTEM if creation_mode else None,
             ):

@@ -27,7 +27,7 @@ npm run tauri -- build
 
 The Tauri bundler is configured for a Windows NSIS installer. It assumes WebView2 is installed on the target system. The active companion window is transparent, frameless and always-on-top.
 
-The starter portrait is authored CSS artwork, not an AI generation result. RIISHE chat is wired to a private, bounded JSONL Python child process; no desktop HTTP listener is opened. The worker delegates to the existing verified local model registry and conversation service. Without a compatible installed model and trusted local llama-cli binary it reports unavailable, never a generated answer. Other specialists are not integrated here. No real RIISHE model inference has been verified by this M6 change.
+The starter portrait is authored CSS artwork, not an AI generation result. The desktop uses a private, bounded JSONL Python child process and does not start a desktop HTTP listener. Pet Creation and Imagination Cloud share the specialist catalog and text-chat gateway. RIISHE remains bound to its approved local model lock; GIFTZ is text-chat-capable only when its own compatible model manifest and backend route are installed. LAXII, JAZMII, NIIKI and GANGZII are listed by their owned modalities but are not accepted by the text-chat endpoint. A model route is not described as operational until real local inference completes and records proof. No real RIISHE or GIFTZ model inference is claimed by this milestone.
 
 
 ## Companion state

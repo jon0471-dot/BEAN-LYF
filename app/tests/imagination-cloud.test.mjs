@@ -26,7 +26,9 @@ test("pet click opens the adjacent Imagination Cloud, sends through local RIISHE
     '<input type="checkbox" data-cloud-setting="historyConsent">' +
     '<input type="checkbox" data-cloud-setting="closeOnBlur" checked>' +
     '<select data-cloud-setting="preferredSide"><option value="auto">Auto</option><option value="left">Left</option><option value="right">Right</option></select></div>' +
-    '<div id="cloud-history" hidden></div><p id="cloud-status"></p><div id="cloud-messages"></div>' +
+    '<div id="cloud-history" hidden></div><label for="cloud-specialist">Assistant</label>' +
+    '<select id="cloud-specialist"><option value="RIISHE">RIISHE</option></select>' +
+    '<small id="cloud-specialist-status"></small><p id="cloud-status"></p><div id="cloud-messages"></div>' +
     '<form id="cloud-form"><textarea id="cloud-prompt"></textarea><button id="cloud-send" type="submit">Send</button>' +
     '<button id="cloud-stop" type="button">Stop</button></form>' +
     '<button data-cloud-history type="button">History</button><button data-cloud-new type="button">New</button>' +
@@ -47,8 +49,16 @@ test("pet click opens the adjacent Imagination Cloud, sends through local RIISHE
   dom.window.__invoke = async (command, args) => {
     calls.push({ command, args });
     if (command !== "riishe_request") throw Error("unexpected command " + command);
-    if (args.method === "status") return { status: "success", available: true, operational: true };
-    if (args.method === "chat.start") return { status: "accepted", request_id: "request-1" };
+    if (args.method === "specialists.list") return { status: "success", specialists: [
+      { id: "RIISHE", responsibility: "conversation and reasoning", modalities: ["text"],
+        status: "operational", operational: true, route_available: true, chat_supported: true,
+        chat_available: true, reason: "" },
+      { id: "GIFTZ", responsibility: "coding", modalities: ["text"], status: "configured_unverified",
+        operational: false, route_available: true, chat_supported: true, chat_available: true, reason: "" },
+      { id: "LAXII", responsibility: "image creation", modalities: ["image"], status: "unavailable",
+        operational: false, route_available: false, chat_supported: false, chat_available: false, reason: "No image route" }
+    ] };
+    if (args.method === "specialist.chat.start") return { status: "accepted", request_id: "request-1" };
     if (args.method === "chat.poll") return { status: "completed", events: [{ kind: "token", text: "Hello from RIISHE." }], has_more: false };
     return { status: "closed" };
   };
@@ -77,13 +87,18 @@ test("pet click opens the adjacent Imagination Cloud, sends through local RIISHE
   consent.dispatchEvent(new dom.window.Event("change"));
   assert.equal(JSON.parse(dom.window.localStorage.getItem("bean-lyf-imagination-cloud-settings")).historyConsent, true);
 
+  const specialist = dom.window.document.querySelector("#cloud-specialist");
+  assert.equal(specialist.querySelector('option[value="LAXII"]').disabled, true);
+  specialist.value = "GIFTZ";
+  specialist.dispatchEvent(new dom.window.Event("change"));
   const prompt = dom.window.document.querySelector("#cloud-prompt");
-  prompt.value = "Help me plan my day";
+  prompt.value = "Help me write a Python function";
   dom.window.document.querySelector("#cloud-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
   await tick(); await tick(); await tick();
   assert.match(dom.window.document.querySelector("#cloud-messages").textContent, /Hello from RIISHE\./);
-  const startCall = calls.find(item => item.args && item.args.method === "chat.start");
-  assert.ok(startCall, "cloud must start a local RIISHE generation");
+  const startCall = calls.find(item => item.args && item.args.method === "specialist.chat.start");
+  assert.ok(startCall, "cloud must start a local specialist generation");
+  assert.equal(startCall.args.params.specialist_id, "GIFTZ");
   assert.equal(startCall.args.params.history_consent, true);
 
   dom.window.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape" }));

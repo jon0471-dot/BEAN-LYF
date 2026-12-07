@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator, Callable
 
 from .memory import MemoryStore
 from .runtime import InferenceRequest, RuntimeEvent
+from .specialists import SPECIALISTS
 from .providers import MAX_REMOTE_CONTEXT_BYTES, MAX_REMOTE_CONTEXT_MESSAGES
 
 
@@ -36,6 +37,7 @@ class RiiSheConversationService:
         *,
         model_id: str,
         conversation_id: str,
+        specialist_id: str = "RIISHE",
         prompt: str,
         max_tokens: int = 512,
         temperature: float = 0.7,
@@ -55,7 +57,25 @@ class RiiSheConversationService:
             raise ConversationError("history consent must be an explicit boolean")
         if not isinstance(prompt, str) or not prompt.strip():
             raise ConversationError("prompt must be non-empty text")
-        system = self.DEFAULT_SYSTEM_PROMPT if system_prompt is None else system_prompt
+        specialist = next((item for item in SPECIALISTS if item.specialist_id == specialist_id), None)
+        if specialist is None or "text" not in specialist.modalities:
+            raise ConversationError("This specialist does not accept text chat requests")
+        if system_prompt is None:
+            if specialist_id == "RIISHE":
+                system = self.DEFAULT_SYSTEM_PROMPT
+            elif specialist_id == "GIFTZ":
+                system = (
+                    "You are GIFTZ, BEAN LYF's programming, coding and technical execution specialist. "
+                    "Help the user design, write, debug and review code. Explain assumptions and risks. "
+                    "Do not claim you ran code, changed files or executed tools unless the system reports it."
+                )
+            else:
+                system = (
+                    f"You are {specialist_id}, BEAN LYF's {specialist.responsibility} specialist. "
+                    "Help with the user's request. Do not claim that tools ran or files changed unless the system reports it."
+                )
+        else:
+            system = system_prompt
         if not isinstance(system, str) or not system.strip() or len(system.encode("utf-8")) > 16_384:
             raise ConversationError("system_prompt must be non-empty and at most 16 KiB")
 
@@ -94,7 +114,7 @@ class RiiSheConversationService:
         completed = False
         callback = stream_callback or self.stream_callback
         async for event in callback(
-            "RIISHE", request, cancel=cancel, queue_timeout=queue_timeout,
+            specialist_id, request, cancel=cancel, queue_timeout=queue_timeout,
         ):
             if event.kind == "token":
                 output.extend(event.text.encode("utf-8"))
@@ -108,7 +128,7 @@ class RiiSheConversationService:
                 continue
             if event.kind == "done":
                 if not output:
-                    raise ConversationError("RIISHE completed without generated text")
+                    raise ConversationError("Specialist completed without generated text")
                 persisted = False
                 # MemoryStore caps individual records at 64 KiB; do not truncate silently.
                 if user_approved_history and len(prompt.encode("utf-8")) <= 65_536 and len(output) <= 65_536:
