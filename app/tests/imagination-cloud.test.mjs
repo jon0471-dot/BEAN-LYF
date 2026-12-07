@@ -86,7 +86,7 @@ test("pet click opens the adjacent Imagination Cloud, sends through local RIISHE
   assert.ok(startCall, "cloud must start a local RIISHE generation");
   assert.equal(startCall.args.params.history_consent, true);
 
-  dom.window.document.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape" }));
+  dom.window.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape" }));
   await tick();
   assert.equal(surface.classList.contains("cloud-open"), false);
   assert.equal(cloud.hidden, true);
