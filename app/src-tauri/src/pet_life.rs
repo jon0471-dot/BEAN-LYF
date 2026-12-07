@@ -116,12 +116,7 @@ impl Default for PetLifeSnapshot {
             toy_play_count: 0,
             favorite_toy: None,
             last_toy_played: None,
-            room_furniture: vec![
-                "bed".into(),
-                "rug".into(),
-                "window".into(),
-                "plant".into(),
-            ],
+            room_furniture: vec!["bed".into(), "rug".into(), "window".into(), "plant".into()],
         }
     }
 }
