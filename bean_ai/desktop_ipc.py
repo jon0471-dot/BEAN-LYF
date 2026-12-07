@@ -9,6 +9,7 @@ import argparse
 import asyncio
 import json
 import os
+import stat
 import sys
 import uuid
 from collections import OrderedDict
@@ -19,6 +20,7 @@ from .core import AppConfig
 from .creation_draft import parse_model_draft
 from .llama_server import LlamaCppServerConfig
 from .model_lock import MODEL_FILENAME, MODEL_REVISION, MODEL_SHA256
+from .image_runtime import CreatureVisualBrief, ImageModelLock, ImageProgress, ImageResult, ImageRequest
 from .runtime import InferenceCancelled
 from .specialists import SPECIALISTS
 from .system import LocalAIPlatform
@@ -26,6 +28,7 @@ from .system import LocalAIPlatform
 MAX_LINE = 65536
 MAX_EVENTS = 1024
 MAX_RESULT = 262144
+MAX_IMAGE_EVENTS = 128
 CREATION_SYSTEM = (
     "You are RIISHE, BEAN LYF's local companion creation guide. Discuss the user's idea "
     "and ask one relevant follow-up question at a time when details are missing. "
@@ -44,6 +47,7 @@ class DesktopProtocol:
     def __init__(self, platform: LocalAIPlatform):
         self.platform = platform
         self.jobs: dict[str, dict[str, Any]] = {}
+        self.image_jobs: dict[str, dict[str, Any]] = {}
         # RAM only: no-consent messages never reach SQLite or the filesystem.
         self.active_contexts: OrderedDict[str, list[dict[str, str]]] = OrderedDict()
 
@@ -78,6 +82,11 @@ class DesktopProtocol:
                 "runtime_configured": self.platform.llama_server_config is not None,
             }
         return status
+
+    def _laxii_model_id(self) -> str | None:
+        selector = getattr(self.platform, "laxii_model_id", None)
+        model_id = selector() if callable(selector) else None
+        return model_id if isinstance(model_id, str) and 1 <= len(model_id) <= 96 else None
 
     def _desktop_specialists(self) -> list[dict[str, Any]]:
         try:
@@ -130,6 +139,61 @@ class DesktopProtocol:
             return self._desktop_status()
         if method == "specialists.list" and not params:
             return {"status": "success", "specialists": self._desktop_specialists()}
+        if method == "image.generate.start":
+            required = {"companion_id", "name", "appearance"}
+            allowed = required | {"style", "width", "height", "steps", "seed"}
+            if not required <= set(params) or set(params) - allowed:
+                return {"status": "error", "error": "Unsupported local image request fields"}
+            model_id = self._laxii_model_id()
+            if model_id is None:
+                return {"status": "unavailable", "error": "Local artwork creation is not configured"}
+            if any(job["status"] == "running" for job in self.image_jobs.values()):
+                return {"status": "busy", "error": "An artwork generation is already running"}
+            if len(self.image_jobs) >= 8:
+                return {"status": "busy", "error": "Close a completed artwork request first"}
+            try:
+                brief = CreatureVisualBrief(
+                    params["companion_id"], params["name"], params["appearance"],
+                    params.get("style", "friendly illustrated creature portrait"),
+                )
+                request = ImageRequest.from_brief(
+                    model_id, brief,
+                    width=params.get("width", 512), height=params.get("height", 512),
+                    steps=params.get("steps", 20), seed=params.get("seed", 42),
+                )
+            except (TypeError, ValueError, UnicodeError) as exc:
+                return {"status": "error", "error": str(exc)}
+            request_id = uuid.uuid4().hex
+            job: dict[str, Any] = {
+                "status": "running", "events": [], "cancel": asyncio.Event(), "error": "",
+            }
+            self.image_jobs[request_id] = job
+            job["task"] = asyncio.create_task(self._generate_image(job, model_id, brief, request))
+            return {"status": "accepted", "request_id": request_id}
+        if method in {"image.poll", "image.cancel", "image.close"}:
+            if set(params) != {"request_id"} or not isinstance(params.get("request_id"), str):
+                return {"status": "error", "error": "Invalid image request ID"}
+            request_id = params["request_id"]
+            job = self.image_jobs.get(request_id)
+            if job is None:
+                return {"status": "error", "error": "Unknown image request ID"}
+            if method == "image.poll":
+                batch = job["events"][:8]
+                del job["events"][:len(batch)]
+                return {"status": job["status"], "events": batch,
+                        "has_more": bool(job["events"]), "error": job["error"]}
+            if method == "image.cancel":
+                job["cancel"].set()
+                return {"status": "cancelling" if job["status"] == "running" else job["status"]}
+            if job["status"] == "running":
+                job["cancel"].set()
+                try:
+                    await asyncio.wait_for(job["task"], timeout=5)
+                except TimeoutError:
+                    job["task"].cancel()
+                    await asyncio.gather(job["task"], return_exceptions=True)
+            del self.image_jobs[request_id]
+            return {"status": "closed"}
         if method == "history.list":
             result = self.platform._rpc_conversations_list(params)
             if result.get("status") == "success":
@@ -311,8 +375,57 @@ class DesktopProtocol:
             job["status"] = "failed"
             job["error"] = "Local inference failed; check the installed model and runtime"
 
+    async def _generate_image(self, job: dict[str, Any], model_id: str,
+                              brief: CreatureVisualBrief, request: ImageRequest) -> None:
+        saw_result = False
+        last_progress = -1.0
+        try:
+            async for event in self.platform.generate_creature_artwork(
+                model_id, brief, width=request.width, height=request.height,
+                steps=request.steps, seed=request.seed, cancel=job["cancel"],
+            ):
+                if job["cancel"].is_set():
+                    raise InferenceCancelled("Image generation stopped")
+                if isinstance(event, ImageProgress):
+                    elapsed = max(0.0, min(float(event.elapsed_seconds), 300.0))
+                    if last_progress < 0.0 or elapsed - last_progress >= 1.0:
+                        progress = {"kind": "progress", "stage": "running", "elapsed_seconds": elapsed}
+                        if job["events"] and job["events"][-1]["kind"] == "progress":
+                            job["events"][-1] = progress
+                        elif len(job["events"]) < MAX_IMAGE_EVENTS:
+                            job["events"].append(progress)
+                        last_progress = elapsed
+                elif isinstance(event, ImageResult):
+                    if event.origin != "generated-unapproved" or len(event.asset_id) != 64:
+                        raise ValueError("Image runtime returned an invalid stored proposal")
+                    job["events"].append({
+                        "kind": "result", "asset_id": event.asset_id, "sha256": event.sha256,
+                        "width": event.width, "height": event.height, "size_bytes": event.size_bytes,
+                    })
+                    saw_result = True
+                else:
+                    raise ValueError("Image runtime returned an unsupported event")
+            if job["cancel"].is_set():
+                raise InferenceCancelled("Image generation stopped")
+            if not saw_result:
+                raise RuntimeError("Image runtime ended without a stored proposal")
+            job["status"] = "completed"
+        except (InferenceCancelled, asyncio.CancelledError):
+            job["status"] = "cancelled"
+            job["error"] = "Artwork generation stopped"
+        except Exception:  # noqa: BLE001 - never expose local paths, model files or raw prompts
+            job["status"] = "failed"
+            job["error"] = "Local artwork generation failed; check the local LAXII setup"
+
     async def close(self) -> None:
         self.active_contexts.clear()
+        for job in self.image_jobs.values():
+            job["cancel"].set()
+            if job.get("task") and not job["task"].done():
+                job["task"].cancel()
+        await asyncio.gather(*(job["task"] for job in self.image_jobs.values() if job.get("task")),
+                             return_exceptions=True)
+        self.image_jobs.clear()
         for job in self.jobs.values():
             job["cancel"].set()
             if job.get("task") and not job["task"].done():
@@ -350,17 +463,50 @@ async def serve(reader: BinaryIO, writer: BinaryIO, protocol: DesktopProtocol) -
         await protocol.close()
 
 
+def load_image_model_lock(path: Path) -> ImageModelLock:
+    """Read one bounded, explicitly supplied LAXII curator lock; never follow symlinks."""
+    metadata = path.lstat()
+    if path.is_symlink() or not stat.S_ISREG(metadata.st_mode) or metadata.st_size > 8192:
+        raise ValueError("LAXII model lock must be a small regular local file")
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError("LAXII model lock must be one JSON object")
+    lock = ImageModelLock(**raw)
+    lock.validate()
+    return lock
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", type=Path, required=True)
     parser.add_argument("--model-dir", type=Path, action="append", required=True)
     parser.add_argument("--llama-cli", type=Path)
     parser.add_argument("--llama-server", type=Path)
+    parser.add_argument("--image-cli", type=Path)
+    parser.add_argument("--image-cli-sha256")
+    parser.add_argument("--image-lock", type=Path)
+    parser.add_argument("--image-mode", choices=("cpu", "cuda"), default="cpu")
     args = parser.parse_args()
     os.environ["BEAN_RIISHE_PROVIDER"] = "local"
+    image_cli = None
+    image_cli_sha256 = None
+    image_locks: tuple[ImageModelLock, ...] = ()
+    digest = args.image_cli_sha256
+    digest_valid = (isinstance(digest, str) and len(digest) == 64
+                    and all(char in "0123456789abcdef" for char in digest))
+    if (args.image_cli is not None and args.image_lock is not None and digest_valid
+            and args.image_cli.is_file() and not args.image_cli.is_symlink()):
+        try:
+            image_lock = load_image_model_lock(args.image_lock)
+        except (OSError, UnicodeError, json.JSONDecodeError, TypeError, ValueError):
+            image_lock = None
+        if image_lock is not None:
+            image_cli, image_cli_sha256, image_locks = args.image_cli, digest, (image_lock,)
     platform = LocalAIPlatform(
         AppConfig(args.data_dir, tuple(args.model_dir)), llama_cli=args.llama_cli,
         llama_server=LlamaCppServerConfig(args.llama_server) if args.llama_server else None,
+        image_cli=image_cli, image_cli_sha256=image_cli_sha256,
+        image_locks=image_locks, image_mode=args.image_mode,
     )
 
     async def run() -> None:
