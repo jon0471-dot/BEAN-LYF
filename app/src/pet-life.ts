@@ -20,6 +20,7 @@ export interface PetLifeSnapshot {
   experience: number;
   totalInteractions: number;
   routine: PetRoutine;
+  routinePhase: string;
   currentActivity: string;
   homeTheme: string;
   unlockedItems: string[];
@@ -34,6 +35,7 @@ export function defaultPetLife(): PetLifeSnapshot {
     needs: { hunger: 86, energy: 88, fun: 82, cleanliness: 96 },
     mood: "content", bond: 0, level: 1, experience: 0, totalInteractions: 0,
     routine: { wakeHour: 8, sleepHour: 22, playMinutes: 20 },
+    routinePhase: "morning hello",
     currentActivity: "wandering", homeTheme: "cozy",
     unlockedItems: ["cap", "glasses", "scarf", "bow"], equippedItems: [],
     friends: [], memories: [], diary: [],
@@ -131,6 +133,8 @@ export function applyLocalRoutine(
   }
   const state = JSON.parse(JSON.stringify(current)) as PetLifeSnapshot;
   state.routine = { wakeHour, sleepHour, playMinutes };
+  const hour = new Date().getHours();
+  state.routinePhase = hour >= sleepHour || hour < wakeHour ? "quiet time" : hour < wakeHour + 2 ? "morning hello" : "little adventures";
   record(state, "Routine updated", "Your companion's daily rhythm was updated.", "A new daily routine was set");
   return state;
 }
