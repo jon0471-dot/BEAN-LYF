@@ -586,6 +586,9 @@ mod tests {
     #[test]
     fn waking_restores_energy_and_is_saved_to_the_diary() {
         let db = db_with_two_pets();
+        let mut tired = snapshot(&db, "one").unwrap();
+        tired.needs.energy = 40;
+        store(&db, "one", &tired).unwrap();
         let sleeping = interact(&db, "one", "nap", None, None).unwrap();
         let awake = interact(&db, "one", "wake", None, None).unwrap();
         assert!(awake.needs.energy > sleeping.needs.energy);
