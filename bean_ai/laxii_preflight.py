@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -11,7 +12,20 @@ from typing import Sequence
 from .image_runtime import ImageError, ImageModelLock, StableDiffusionCliBackend, verify_model
 from .models import ModelRegistry
 
-_SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+_SHA256 = re.compile(r"[0-9a-f]{64}\\Z")
+
+
+def _reject_symlink_components(label: str, path: Path) -> None:
+    """Reject symlinks in every existing component, not only the leaf path."""
+    absolute = Path(os.path.abspath(path))
+    current = Path(absolute.anchor)
+    for part in absolute.parts[1:]:
+        current = current / part
+        try:
+            if current.is_symlink():
+                raise ImageError(f"The supplied {label} path contains a symlink")
+        except OSError as exc:
+            raise ImageError(f"The supplied {label} path could not be inspected safely") from exc
 
 
 def verify_laxii_local_setup(
@@ -42,8 +56,7 @@ def verify_laxii_local_setup(
         ("runtime executable", runtime_executable),
         ("runtime SHA-256 file", runtime_sha256_file),
     ):
-        if path.is_symlink():
-            raise ImageError(f"The supplied {label} cannot be a symlink")
+        _reject_symlink_components(label, path)
 
     if not model_directory.is_dir():
         raise ImageError("The supplied model directory does not exist")

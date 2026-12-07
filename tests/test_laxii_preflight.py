@@ -17,7 +17,7 @@ def synthetic_container() -> bytes:
     header = json.dumps({
         "weight": {"dtype": "F32", "shape": [1], "data_offsets": [0, 4]}
     }).encode("utf-8")
-    return struct.pack("<Q", len(header)) + header + b"\x00" * 4
+    return struct.pack("<Q", len(header)) + header + b"\\x00" * 4
 
 
 def synthetic_lock(data: bytes) -> ImageModelLock:
@@ -35,7 +35,7 @@ def synthetic_pe() -> bytes:
     image = bytearray(0x84)
     image[:2] = b"MZ"
     image[0x3C:0x40] = (0x80).to_bytes(4, "little")
-    image[0x80:0x84] = b"PE\0\0"
+    image[0x80:0x84] = b"PE\\0\\0"
     return bytes(image)
 
 
@@ -54,13 +54,12 @@ class LaxiiPreflightTests(unittest.TestCase):
         executable = folder / "sd-cli.exe"
         executable.write_bytes(synthetic_pe())
         sidecar = folder / "sd-cli.sha256"
-        sidecar.write_text(hashlib.sha256(executable.read_bytes()).hexdigest() + "\n", encoding="ascii")
+        sidecar.write_text(hashlib.sha256(executable.read_bytes()).hexdigest() + "\\n", encoding="ascii")
         return registered.root, lock_path, executable, sidecar, lock
 
     def test_valid_files_remain_configured_unverified_not_operational(self):
         with tempfile.TemporaryDirectory() as temp:
-            prepared = self.prepare(Path(temp))
-            model_dir, lock_path, executable, sidecar, lock = prepared
+            model_dir, lock_path, executable, sidecar, lock = self.prepare(Path(temp))
             report = verify_laxii_local_setup(
                 model_dir, lock_path, executable, sidecar, license_accepted=True
             )
@@ -97,19 +96,59 @@ class LaxiiPreflightTests(unittest.TestCase):
     def test_script_test_double_and_malformed_sidecar_are_rejected(self):
         with tempfile.TemporaryDirectory() as temp:
             model_dir, lock_path, executable, sidecar, _lock = self.prepare(Path(temp))
-            executable.write_text("#!/usr/bin/env python3\nprint('synthetic')\n", encoding="utf-8")
+            executable.write_text("#!/usr/bin/env python3\\nprint('synthetic')\\n", encoding="utf-8")
             executable.chmod(0o700)
-            sidecar.write_text(hashlib.sha256(executable.read_bytes()).hexdigest() + "\n", encoding="ascii")
+            sidecar.write_text(hashlib.sha256(executable.read_bytes()).hexdigest() + "\\n", encoding="ascii")
             with self.assertRaises(ImageError):
                 verify_laxii_local_setup(
                     model_dir, lock_path, executable, sidecar, license_accepted=True
                 )
         with tempfile.TemporaryDirectory() as temp:
             model_dir, lock_path, executable, sidecar, _lock = self.prepare(Path(temp))
-            sidecar.write_text("not-a-sha256\n", encoding="ascii")
+            sidecar.write_text("not-a-sha256\\n", encoding="ascii")
             with self.assertRaises(ImageError):
                 verify_laxii_local_setup(
                     model_dir, lock_path, executable, sidecar, license_accepted=True
+                )
+
+    def test_symlinked_parent_of_lock_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            model_dir, lock_path, executable, sidecar, _lock = self.prepare(folder)
+            real_dir = folder / "real-locks"
+            real_dir.mkdir()
+            moved_lock = real_dir / "image-model-lock.json"
+            moved_lock.write_bytes(lock_path.read_bytes())
+            link_dir = folder / "linked-locks"
+            try:
+                link_dir.symlink_to(real_dir, target_is_directory=True)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest(f"Directory symlinks unavailable on this runner: {exc}")
+            with self.assertRaisesRegex(ImageError, "contains a symlink"):
+                verify_laxii_local_setup(
+                    model_dir, link_dir / moved_lock.name, executable, sidecar,
+                    license_accepted=True,
+                )
+
+    def test_symlinked_parent_of_runtime_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            model_dir, lock_path, executable, sidecar, _lock = self.prepare(folder)
+            real_dir = folder / "real-runtime"
+            real_dir.mkdir()
+            moved_exe = real_dir / "sd-cli.exe"
+            moved_exe.write_bytes(executable.read_bytes())
+            moved_sidecar = real_dir / "sd-cli.sha256"
+            moved_sidecar.write_bytes(sidecar.read_bytes())
+            link_dir = folder / "linked-runtime"
+            try:
+                link_dir.symlink_to(real_dir, target_is_directory=True)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest(f"Directory symlinks unavailable on this runner: {exc}")
+            with self.assertRaisesRegex(ImageError, "contains a symlink"):
+                verify_laxii_local_setup(
+                    model_dir, lock_path, link_dir / moved_exe.name,
+                    link_dir / moved_sidecar.name, license_accepted=True,
                 )
 
 
