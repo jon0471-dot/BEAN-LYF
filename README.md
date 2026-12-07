@@ -79,3 +79,8 @@ BEAN LYF is expanding into a cross-platform character creation studio for animal
 ## Pet Life and transparent companion
 
 The first Pet Life milestone adds locally persisted needs, moods, care activities, daily routine preferences, home themes, accessory progression, friendships, memories and a companion diary. The floating Tauri companion surface is configured as a transparent native window with transparent web content and controls. See [Pet Life system and transparent companion](docs/PET_LIFE_SYSTEM_AND_TRANSPARENT_COMPANION.md) for implemented scope and current boundaries.
+
+
+## Pet Home and interactive toys
+
+The next Pet Life stage adds a dedicated Pet Home page with a lightweight illustrated room, selectable furnishings, and five interactive toys. Toy sessions update locally saved needs, bond, experience, favourite toy, play count, memory and diary. Room furnishings are saved per companion. The room appears only inside the main app; the floating desktop companion remains a separate transparent window.
