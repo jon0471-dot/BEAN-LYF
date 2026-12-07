@@ -375,9 +375,18 @@ pub fn set_home_theme(db: &Connection, id: &str, theme: &str) -> Result<PetLifeS
 /// The current local routine phase is descriptive and never forces a pet to remain awake or active.
 pub fn routine_phase(routine: &Routine) -> &'static str {
     let hour = Local::now().hour() as u8;
-    if hour >= routine.sleep_hour || hour < routine.wake_hour { "quiet time" }
-    else if hour < routine.wake_hour.saturating_add(2) { "morning hello" }
-    else { "little adventures" }
+    let awake = if routine.wake_hour < routine.sleep_hour {
+        hour >= routine.wake_hour && hour < routine.sleep_hour
+    } else {
+        hour >= routine.wake_hour || hour < routine.sleep_hour
+    };
+    if !awake {
+        "quiet time"
+    } else if (hour + 24 - routine.wake_hour) % 24 < 2 {
+        "morning hello"
+    } else {
+        "little adventures"
+    }
 }
 
 #[cfg(test)]
