@@ -1,13 +1,14 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import "./styles.css";
 import { analyzePersonality, chooseBehaviour } from "./behavior";
+import { applyLocalHomeTheme, applyLocalPetAction, applyLocalRoutine, defaultPetLife, type PetLifeSnapshot } from "./pet-life";
 
 // Public assets are served unchanged by Vite and remain compatible with the classic-script UI harness.
 const beanLyfDarkLogo = "/branding/bean-lyf-logo-dark.png";
 const beanLyfLightLogo = "/branding/bean-lyf-logo-light.png";
 const beanLyfAppIcon = "/branding/bean-lyf-app-icon.png";
 
-type Page = "home" | "riishe" | "create" | "companions" | "collection" | "ai-team" | "library" | "settings";
+type Page = "home" | "riishe" | "create" | "companions" | "pet-life" | "collection" | "ai-team" | "library" | "settings";
 
 interface Companion {
   id: string;
@@ -61,6 +62,7 @@ const navItems: Array<{ id: Page; label: string; icon: string }> = [
   { id: "create", label: "Create a companion", icon: "✳" },
   { id: "riishe", label: "RIISHE chat", icon: "✧" },
   { id: "companions", label: "My companions", icon: "◉" },
+  { id: "pet-life", label: "Pet Life", icon: "♡" },
   { id: "collection", label: "Free creatures", icon: "✦" },
   { id: "ai-team", label: "AI team", icon: "✧" },
   { id: "library", label: "Library", icon: "▤" },
@@ -75,6 +77,8 @@ let localStatus: LocalStatus | null = null;
 let toastTimer: number | undefined;
 let companionBehaviourTimer: number | undefined;
 let freeCreatures: FreeCreature[] = [];
+let petLifeSnapshot: PetLifeSnapshot | null = null;
+let petLifeCompanionId = "";
 let selectedPreset = "beryl";
 
 function escapeHtml(value: string): string {
@@ -178,6 +182,7 @@ function pageMarkup(active: Companion | undefined): string {
     case "create": return createPageMarkup();
     case "riishe": return chatPageMarkup();
     case "companions": return companionsPageMarkup();
+    case "pet-life": return petLifePageMarkup();
     case "collection": return freeCollectionPageMarkup();
     case "ai-team": return aiTeamPageMarkup();
     case "library": return libraryPageMarkup();
@@ -223,6 +228,167 @@ function companionsPageMarkup(): string {
   return `<div class="page-intro"><div class="eyebrow">YOUR CREATURES</div><h1>My <em>companions.</em></h1><p class="lead">The identities you have created and saved on this device.</p></div><div class="companion-list">${companions.map((item) => `<article class="companion-list-card"><div class="list-avatar" data-portrait="${escapeHtml(item.id)}">${avatarMarkup(item.accent, "small", item.id, item.name)}</div><div class="list-copy"><div class="list-title-row"><h2>${escapeHtml(item.name)}</h2>${item.isActive ? '<span class="active-pill">ACTIVE</span>' : ""}</div><p>${escapeHtml(item.personality)}</p><small>${escapeHtml(item.appearance)}</small></div><div class="list-actions"><button class="secondary-button" data-review="${escapeHtml(item.id)}" type="button" aria-label="Review artwork for ${escapeHtml(item.name)}">Review artwork</button>${item.isActive ? '<span class="current-label">CURRENT COMPANION</span>' : `<button class="secondary-button" data-activate="${item.id}">Make active</button>`}</div></article>`).join("")}</div><section id="artwork-review" class="artwork-review" aria-label="Companion artwork review" aria-live="polite"></section><button class="secondary-button add-another" data-go="create">+ Create another companion</button>`;
 }
 
+
+
+function petLifePageMarkup(): string {
+  const active = activeCompanion();
+  if (!active) {
+    return `<div class="page-intro"><div class="eyebrow">A LIVING LITTLE WORLD</div><h1>Pet <em>Life.</em></h1><p class="lead">Create a companion first, then build its daily life together.</p><button class="primary-button" data-go="create">Create your first pet →</button></div>`;
+  }
+  if (!petLifeSnapshot || petLifeCompanionId !== active.id) {
+    return `<div class="page-intro"><div class="eyebrow">A LIVING LITTLE WORLD</div><h1>${escapeHtml(active.name)}'s <em>little life.</em></h1><p class="lead">Loading your companion's local life profile…</p></div>`;
+  }
+  const life = petLifeSnapshot;
+  const need = (label: string, value: number, key: string) =>
+    `<div class="pet-need"><div><span>${label}</span><strong>${Math.round(value)}%</strong></div><div class="pet-need-track"><span class="pet-need-fill ${key}" style="width:${Math.max(0, Math.min(100, value))}%"></span></div></div>`;
+  const accessoryLabels: Record<string, string> = {
+    cap: "Cap", glasses: "Glasses", scarf: "Scarf", bow: "Bow", crown: "Crown", backpack: "Backpack",
+  };
+  const accessories = life.unlockedItems.map((item) =>
+    `<button class="pet-chip ${life.equippedItems.includes(item) ? "selected" : ""}" type="button" data-life-action="${life.equippedItems.includes(item) ? "unequip" : "equip"}" data-life-item="${escapeHtml(item)}">${life.equippedItems.includes(item) ? "✓ " : "+ "}${escapeHtml(accessoryLabels[item] ?? item)}</button>`
+  ).join("");
+  const friendOptions = companions.filter((item) => item.id !== active.id)
+    .map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join("");
+  const friends = life.friends.length
+    ? life.friends.map((friend) => `<span class="pet-friend-chip">♡ ${escapeHtml(friend.name)} · ${friend.affinity}% friendship</span>`).join("")
+    : '<p class="pet-muted">Your pet has not made any friends yet.</p>';
+  const diary = life.diary.slice(0, 5).map((entry) =>
+    `<article class="pet-journal-entry"><strong>${escapeHtml(entry.title)}</strong><p>${escapeHtml(entry.detail)}</p><small>${escapeHtml(new Date(entry.createdAt).toLocaleString())}</small></article>`
+  ).join("") || '<p class="pet-muted">Your shared story starts with the first little moment.</p>';
+  const memories = life.memories.slice(0, 6).map((memory) =>
+    `<li>${escapeHtml(memory.text)}</li>`
+  ).join("") || "<li>There are no saved memories yet.</li>";
+  const themes = ["cozy", "meadow", "moonlit", "sunny", "rainy"].map((theme) =>
+    `<button class="pet-chip ${life.homeTheme === theme ? "selected" : ""}" type="button" data-home-theme="${theme}">${theme[0].toUpperCase() + theme.slice(1)}</button>`
+  ).join("");
+  const xpProgress = life.level >= 50 ? 100 : Math.round((life.experience / (life.level * 100)) * 100);
+  const hour = new Date().getHours();
+  const routineLabel = hour >= life.routine.sleepHour || hour < life.routine.wakeHour
+    ? "Quiet time" : hour < life.routine.wakeHour + 2 ? "Morning hello" : "Little adventures";
+  return `
+    <div class="page-intro pet-life-intro"><div class="eyebrow">YOUR PET'S WORLD</div><h1>${escapeHtml(active.name)}'s <em>little life.</em></h1><p class="lead">Care for them, play together, build memories and watch their personality shine.</p></div>
+    <section class="pet-life-hero" data-home-theme-current="${escapeHtml(life.homeTheme)}">
+      <div><span class="eyebrow">RIGHT NOW</span><h2>${escapeHtml(active.name)}</h2><p class="pet-mood-line">Feeling <strong>${escapeHtml(life.mood)}</strong> · ${escapeHtml(life.currentActivity)}</p><p class="pet-muted">${escapeHtml(active.personality)}</p></div>
+      <div class="pet-level"><strong>LV ${life.level}</strong><span>${life.bond}% bond</span><div class="pet-need-track"><span class="pet-need-fill xp" style="width:${xpProgress}%"></span></div><small>${life.experience} / ${life.level * 100} XP</small></div>
+    </section>
+    <section class="pet-life-section"><div class="section-heading"><div><div class="eyebrow">HOW THEY FEEL</div><h2>Little needs</h2></div><span class="pet-muted">Gentle care, never punishment</span></div>
+      <div class="pet-needs-grid">${need("Fullness", life.needs.hunger, "hunger")}${need("Energy", life.needs.energy, "energy")}${need("Fun", life.needs.fun, "fun")}${need("Freshness", life.needs.cleanliness, "clean")}</div>
+    </section>
+    <section class="pet-life-section"><div class="section-heading"><div><div class="eyebrow">SPEND TIME TOGETHER</div><h2>Activities</h2></div><span class="pet-muted">${life.totalInteractions} shared moments</span></div>
+      <div class="pet-action-grid">
+        <button type="button" data-life-action="pet"><span>♡</span><strong>Give a cuddle</strong><small>Affection and bonding</small></button>
+        <button type="button" data-life-action="feed"><span>✿</span><strong>Give a snack</strong><small>Refill fullness</small></button>
+        <button type="button" data-life-action="play"><span>⚽</span><strong>Play together</strong><small>Fun and friendship</small></button>
+        <button type="button" data-life-action="nap"><span>☾</span><strong>Take a nap</strong><small>Restore energy</small></button>
+        <button type="button" data-life-action="clean"><span>✧</span><strong>Freshen up</strong><small>Restore freshness</small></button>
+        <button type="button" data-life-action="train"><span>★</span><strong>Learn a trick</strong><small>Earn experience</small></button>
+        <button type="button" data-life-action="celebrate"><span>🎉</span><strong>Celebrate</strong><small>Share a little joy</small></button>
+      </div>
+    </section>
+    <div class="pet-life-two-column">
+      <section class="pet-life-panel"><div class="eyebrow">DAILY RHYTHM</div><h2>${routineLabel}</h2><p class="pet-muted">A gentle routine that follows your pet's own pace.</p>
+        <form id="pet-routine-form" class="pet-routine-form">
+          <label>Wake-up <select name="wakeHour">${Array.from({length:24},(_,i)=>`<option value="${i}" ${i===life.routine.wakeHour?"selected":""}>${String(i).padStart(2,"0")}:00</option>`).join("")}</select></label>
+          <label>Bedtime <select name="sleepHour">${Array.from({length:24},(_,i)=>`<option value="${i}" ${i===life.routine.sleepHour?"selected":""}>${String(i).padStart(2,"0")}:00</option>`).join("")}</select></label>
+          <label>Play time <select name="playMinutes">${[5,10,15,20,30,45,60,90].map((v)=>`<option value="${v}" ${v===life.routine.playMinutes?"selected":""}>${v} min</option>`).join("")}</select></label>
+          <button class="secondary-button" type="submit">Save routine</button>
+        </form>
+      </section>
+      <section class="pet-life-panel"><div class="eyebrow">MAKE A HOME</div><h2>Their little corner</h2><p class="pet-muted">Pick a theme for their personal space.</p><div class="pet-chip-row">${themes}</div><p class="pet-home-caption">Current home: <strong>${escapeHtml(life.homeTheme)}</strong></p></section>
+    </div>
+    <div class="pet-life-two-column">
+      <section class="pet-life-panel"><div class="eyebrow">STYLE & ACCESSORIES</div><h2>Dress them up</h2><p class="pet-muted">A few starter accessories are ready. New items unlock as they grow.</p><div class="pet-chip-row">${accessories}</div></section>
+      <section class="pet-life-panel"><div class="eyebrow">FRIENDSHIP</div><h2>Meet a companion</h2><p class="pet-muted">Let two pets visit and build a friendship on this device.</p>
+        ${friendOptions ? `<div class="pet-social-row"><select id="pet-friend-select">${friendOptions}</select><button class="secondary-button" type="button" data-life-action="socialize">Visit friend</button></div>` : '<p class="pet-muted">Create another companion to unlock pet-to-pet visits.</p>'}
+        <div class="pet-friends-list">${friends}</div>
+      </section>
+    </div>
+    <div class="pet-life-two-column">
+      <section class="pet-life-panel"><div class="eyebrow">MILESTONES</div><h2>Growing together</h2><p class="pet-growth-stat">Level <strong>${life.level}</strong> · Bond <strong>${life.bond}%</strong> · ${life.totalInteractions} interactions</p><p class="pet-muted">Shared activities earn experience and unlock new accessories. There are no fail states or pet deaths.</p><div class="pet-unlocks">Unlocked: ${life.unlockedItems.map((x)=>escapeHtml(x)).join(" · ")}</div></section>
+      <section class="pet-life-panel"><div class="eyebrow">MEMORIES</div><h2>Little things remembered</h2><ul class="pet-memory-list">${memories}</ul></section>
+    </div>
+    <section class="pet-life-panel pet-diary-panel"><div class="eyebrow">YOUR SHARED STORY</div><h2>Pet diary</h2><div class="pet-diary-list">${diary}</div></section>
+  `;
+}
+
+async function loadPetLife(): Promise<void> {
+  const active = activeCompanion();
+  if (!active) { petLifeSnapshot = null; petLifeCompanionId = ""; return; }
+  try {
+    if (isDesktop) {
+      petLifeSnapshot = await invoke<PetLifeSnapshot>("pet_life_state", { companionId: active.id });
+    } else {
+      const saved = localStorage.getItem("bean-lyf-life:" + active.id);
+      petLifeSnapshot = saved ? JSON.parse(saved) as PetLifeSnapshot : defaultPetLife();
+    }
+    petLifeCompanionId = active.id;
+    if (currentPage === "pet-life") renderShell();
+  } catch (error) {
+    toast("Pet life data could not be loaded: " + String(error));
+  }
+}
+
+function saveBrowserPetLife(): void {
+  if (!isDesktop && petLifeSnapshot && petLifeCompanionId) {
+    localStorage.setItem("bean-lyf-life:" + petLifeCompanionId, JSON.stringify(petLifeSnapshot));
+  }
+}
+
+function bindPetLife(): void {
+  const active = activeCompanion();
+  if (!active || !petLifeSnapshot || petLifeCompanionId !== active.id) return;
+  appRoot?.querySelectorAll<HTMLButtonElement>("[data-life-action]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const action = button.dataset.lifeAction ?? "";
+      const item = button.dataset.lifeItem;
+      const friendSelect = appRoot?.querySelector<HTMLSelectElement>("#pet-friend-select");
+      const targetCompanionId = action === "socialize" ? friendSelect?.value : undefined;
+      const friend = targetCompanionId ? companions.find((item) => item.id === targetCompanionId) : undefined;
+      if (action === "socialize" && !friend) { toast("Choose another companion first."); return; }
+      button.disabled = true;
+      try {
+        if (isDesktop) {
+          petLifeSnapshot = await invoke<PetLifeSnapshot>("pet_life_action", {
+            companionId: active.id, action, item: item ?? null, targetCompanionId: targetCompanionId ?? null,
+          });
+        } else {
+          petLifeSnapshot = applyLocalPetAction(petLifeSnapshot, action, item, friend ? {id:friend.id,name:friend.name} : undefined);
+          saveBrowserPetLife();
+        }
+        renderShell();
+      } catch (error) {
+        toast("Could not update pet life: " + String(error));
+        button.disabled = false;
+      }
+    });
+  });
+  appRoot?.querySelector<HTMLFormElement>("#pet-routine-form")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    const values = new FormData(form);
+    const wakeHour = Number(values.get("wakeHour"));
+    const sleepHour = Number(values.get("sleepHour"));
+    const playMinutes = Number(values.get("playMinutes"));
+    try {
+      if (isDesktop) petLifeSnapshot = await invoke<PetLifeSnapshot>("set_pet_routine", {
+        companionId: active.id, wakeHour, sleepHour, playMinutes,
+      });
+      else petLifeSnapshot = applyLocalRoutine(petLifeSnapshot, wakeHour, sleepHour, playMinutes);
+      saveBrowserPetLife(); renderShell(); toast("Daily routine saved.");
+    } catch (error) { toast("Could not save routine: " + String(error)); }
+  });
+  appRoot?.querySelectorAll<HTMLButtonElement>("[data-home-theme]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const theme = button.dataset.homeTheme;
+      if (!theme) return;
+      try {
+        if (isDesktop) petLifeSnapshot = await invoke<PetLifeSnapshot>("set_pet_home_theme", {companionId:active.id,theme});
+        else petLifeSnapshot = applyLocalHomeTheme(petLifeSnapshot, theme);
+        saveBrowserPetLife(); renderShell(); toast("Pet home theme updated.");
+      } catch (error) { toast("Could not update home: " + String(error)); }
+    });
+  });
+}
 
 function freeCollectionPageMarkup(): string {
   const chosen = freeCreatures.find((item) => item.presetId === selectedPreset) ?? freeCreatures[0];
@@ -805,6 +971,7 @@ function navigate(page: Page): void {
   currentPage = page;
   renderShell();
   if (page === "collection") void loadFreeCollection();
+  if (page === "pet-life") void loadPetLife();
 }
 
 function renderShell(): void {
@@ -812,6 +979,7 @@ function renderShell(): void {
   appRoot.innerHTML = shellMarkup();
   bindShellEvents();
   if (currentPage === "collection") bindFreeCollection();
+  if (currentPage === "pet-life") bindPetLife();
 }
 
 function companionWindowMarkup(active: Companion | undefined): string {
