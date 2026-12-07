@@ -227,13 +227,13 @@ pub fn interact(
             state.bond = clamp(state.bond as i32 + 3);
             award_experience(&mut state, 3);
             state.current_activity = "sharing affection".into();
-            ("A little affection", "You spent a warm moment together.", "A kind moment with you".to_string())
+            ("A little affection".to_string(), "You spent a warm moment together.".to_string(), "A kind moment with you".to_string())
         }
         "feed" => {
             state.needs.hunger = clamp(state.needs.hunger as i32 + 32);
             award_experience(&mut state, 4);
             state.current_activity = "enjoying a snack".into();
-            ("Snack time", "A favourite snack made the day brighter.", "Shared a tasty snack".to_string())
+            ("Snack time".to_string(), "A favourite snack made the day brighter.".to_string(), "Shared a tasty snack".to_string())
         }
         "play" | "toy" => {
             state.needs.fun = clamp(state.needs.fun as i32 + 26);
@@ -242,32 +242,32 @@ pub fn interact(
             state.bond = clamp(state.bond as i32 + 2);
             award_experience(&mut state, 10);
             state.current_activity = "playing".into();
-            ("Playtime", "You played together and made a new little memory.", "Had a fun play session".to_string())
+            ("Playtime".to_string(), "You played together and made a new little memory.".to_string(), "Had a fun play session".to_string())
         }
         "nap" => {
             state.needs.energy = clamp(state.needs.energy as i32 + 34);
             state.current_activity = "taking a nap".into();
-            ("A peaceful nap", "Your companion had time to recharge.", "Enjoyed a peaceful nap".to_string())
+            ("A peaceful nap".to_string(), "Your companion had time to recharge.".to_string(), "Enjoyed a peaceful nap".to_string())
         }
         "clean" => {
             state.needs.cleanliness = clamp(state.needs.cleanliness as i32 + 42);
             award_experience(&mut state, 3);
             state.current_activity = "fresh and tidy".into();
-            ("Fresh and tidy", "A little care made your companion feel fresh.", "Had a freshen-up".to_string())
+            ("Fresh and tidy".to_string(), "A little care made your companion feel fresh.".to_string(), "Had a freshen-up".to_string())
         }
         "train" => {
             state.needs.energy = clamp(state.needs.energy as i32 - 8);
             state.needs.fun = clamp(state.needs.fun as i32 + 5);
             award_experience(&mut state, 14);
             state.current_activity = "learning a trick".into();
-            ("A new little trick", "Practice helped your companion learn.", "Practised a new trick".to_string())
+            ("A new little trick".to_string(), "Practice helped your companion learn.".to_string(), "Practised a new trick".to_string())
         }
         "celebrate" => {
             state.needs.fun = clamp(state.needs.fun as i32 + 12);
             state.bond = clamp(state.bond as i32 + 2);
             award_experience(&mut state, 12);
             state.current_activity = "celebrating".into();
-            ("A little celebration", "You celebrated a small victory together.", "Celebrated a little victory".to_string())
+            ("A little celebration".to_string(), "You celebrated a small victory together.".to_string(), "Celebrated a little victory".to_string())
         }
         "equip" => {
             let item = item.ok_or("Choose an accessory first")?;
@@ -277,12 +277,12 @@ pub fn interact(
             if !state.equipped_items.iter().any(|equipped| equipped == item) {
                 state.equipped_items.push(item.to_string());
             }
-            ("New look", "You changed your companion's accessories.", format!("Tried on {item}"))
+            ("New look".to_string(), "You changed your companion's accessories.".to_string(), format!("Tried on {item}"))
         }
         "unequip" => {
             let item = item.ok_or("Choose an accessory first")?;
             state.equipped_items.retain(|equipped| equipped != item);
-            ("A comfy change", "You updated your companion's outfit.", format!("Removed {item}"))
+            ("A comfy change".to_string(), "You updated your companion's outfit.".to_string(), format!("Removed {item}"))
         }
         "socialize" => {
             let friend_id = target_id.ok_or("Choose another companion first")?;
@@ -317,7 +317,7 @@ pub fn interact(
             other.mood = mood_for(&other.needs).to_string();
             store(db, friend_id, &other)?;
             let _ = affinity;
-            ("A friend visit", format!("Your companion spent time with {friend_name}." ).as_str(), format!("Visited {friend_name}"))
+            ("A friend visit".to_string(), format!("Your companion spent time with {friend_name}."), format!("Visited {friend_name}"))
         }
         other => return Err(format!("Unsupported pet activity: {other}")),
     };
