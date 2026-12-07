@@ -18,20 +18,29 @@ function running(pending = []) {
   const dom = new JSDOM('<!doctype html><body><div id="app"></div></body>', {
     url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
   const calls = [];
-  let current = null, revision = 0;
+  let current = null, revision = 0, generatedPending = [];
   dom.window.__invoke = async (method, args) => {
     calls.push({method, args});
     switch (method) {
       case 'list_companions': return [companion];
       case 'local_status': return { appVersion: 'test', dataDirectory: 'test', databaseFile: 'test', companionCount: 1 };
       case 'portrait_preview': return null;
-      case 'artwork_state': return { pending, currentAssetId: current, revision, canRollback: revision > 0 };
+      case 'artwork_state': return { pending: [...pending, ...generatedPending], currentAssetId: current, revision, canRollback: revision > 0 };
       case 'artwork_preview': return { assetId: args.assetId, dataUri: image, width: 64,
         height: 64, prompt: 'A cloud fox', generatedUnix: 1234567890 };
       case 'approve_artwork': assert.equal(args.expectedRevision, revision); revision++; current = args.assetId; pending = []; return {};
       case 'reject_artwork': pending = []; return {};
       case 'restore_previous_portrait': assert.equal(args.expectedRevision, revision);
         revision++; current = null; return {};
+      case 'riishe_request':
+        if (args.method === 'image.generate.start') return { status: 'accepted', request_id: 'image-request-1' };
+        if (args.method === 'image.poll') {
+          generatedPending = [{ assetId: 'd'.repeat(64), status: 'pending' }];
+          return { status: 'completed', events: [{ kind: 'result', asset_id: 'd'.repeat(64), sha256: 'd'.repeat(64), width: 512, height: 512 }], has_more: false };
+        }
+        if (args.method === 'image.close') return { status: 'closed' };
+        if (args.method === 'image.cancel') return { status: 'cancelling' };
+        throw Error('unexpected private worker method ' + args.method);
       default: throw Error(`unexpected mock IPC: ${method}`);
     }
   };
@@ -108,5 +117,29 @@ test('rollback control appears only after approval and is explicit', async () =>
   assert.equal(calls.some(c => c.method === 'restore_previous_portrait'), false);
   button.click(); await tick();
   assert.equal(calls.filter(c => c.method === 'restore_previous_portrait').length, 1);
+  dom.window.close();
+});
+
+
+test('generation stores a pending artwork proposal and never auto-approves it', async () => {
+  const { dom, calls } = running();
+  await tick(); dom.window.document.querySelector('[data-page="companions"]').click();
+  await tick(); dom.window.document.querySelector('[data-review]').click();
+  await tick();
+  const panel = dom.window.document.querySelector('#artwork-review');
+  const appearance = panel.querySelector('#artwork-appearance');
+  appearance.value = 'A small silver cloud fox with amber eyes';
+  panel.querySelector('#artwork-generate').click();
+  for (let i = 0; i < 12; i++) await tick();
+  const start = calls.find(c => c.method === 'riishe_request' && c.args.method === 'image.generate.start');
+  assert.ok(start, 'explicit create action must start the private LAXII worker route');
+  assert.equal(start.args.params.companion_id, 'creature-1');
+  assert.equal(start.args.params.name, 'Miso');
+  assert.equal(start.args.params.appearance, 'A small silver cloud fox with amber eyes');
+  assert.ok(calls.some(c => c.method === 'riishe_request' && c.args.method === 'image.poll'));
+  assert.ok(calls.some(c => c.method === 'riishe_request' && c.args.method === 'image.close'));
+  assert.ok(dom.window.document.querySelector('#artwork-review').textContent.includes('Open pending artwork preview'));
+  assert.equal(calls.some(c => c.method === 'approve_artwork'), false);
+  assert.equal(calls.some(c => c.method === 'restore_previous_portrait'), false);
   dom.window.close();
 });
