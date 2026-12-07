@@ -979,10 +979,24 @@ fn pet_life_action(
     action: String,
     item: Option<String>,
     target_companion_id: Option<String>,
+    app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<pet_life::PetLifeSnapshot, String> {
-    let connection = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
-    pet_life::interact(&connection, &companion_id, &action, item.as_deref(), target_companion_id.as_deref())
+    let mut connection = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    let snapshot = pet_life::interact(
+        &connection,
+        &companion_id,
+        &action,
+        item.as_deref(),
+        target_companion_id.as_deref(),
+    )?;
+    if action == "nap" || action == "wake" {
+        set_resting_state(&mut connection, &companion_id, action == "nap")?;
+        if let Some(window) = app.get_webview_window("companion") {
+            window.eval("window.location.reload()").map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(snapshot)
 }
 
 #[tauri::command]
