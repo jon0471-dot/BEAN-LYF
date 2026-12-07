@@ -481,3 +481,8 @@ body[data-surface="companion"] .window-controls button:hover,
 body[data-surface="companion"] .companion-pill:hover { background:rgba(255,255,255,.08)!important; }
 body[data-surface="companion"] .companion-window .creature-avatar,
 body[data-surface="companion"] .companion-window .creature-shadow { background-color:transparent; }
+
+.pet-life-hero[data-home-theme-current="meadow"] { background:linear-gradient(120deg,rgba(90,145,105,.18),rgba(125,169,160,.07)); }
+.pet-life-hero[data-home-theme-current="moonlit"] { background:linear-gradient(120deg,rgba(105,91,157,.2),rgba(79,97,139,.08)); }
+.pet-life-hero[data-home-theme-current="sunny"] { background:linear-gradient(120deg,rgba(195,153,67,.2),rgba(201,155,82,.07)); }
+.pet-life-hero[data-home-theme-current="rainy"] { background:linear-gradient(120deg,rgba(76,125,158,.2),rgba(103,139,161,.07)); }
