@@ -74,3 +74,8 @@ The active Tauri app now has a private JSON Lines Python child bridge and a chat
 ## Universal Creation System 1.0
 
 BEAN LYF is expanding into a cross-platform character creation studio for animals, original fictional characters and user-owned human avatars. See the [Universal Creation System 1.0](UNIVERSAL_CREATION_SYSTEM_1_0.md), [creator data contract](CREATOR_DATA_CONTRACT.md), and [platform and GitHub distribution plan](PLATFORM_DISTRIBUTION.md). These documents define the next implementation stages; they do not claim that image/video generation or mobile builds are already complete.
+
+
+## Pet Life and transparent companion
+
+The first Pet Life milestone adds locally persisted needs, moods, care activities, daily routine preferences, home themes, accessory progression, friendships, memories and a companion diary. The floating Tauri companion surface is configured as a transparent native window with transparent web content and controls. See [Pet Life system and transparent companion](docs/PET_LIFE_SYSTEM_AND_TRANSPARENT_COMPANION.md) for implemented scope and current boundaries.
