@@ -7,6 +7,8 @@ use uuid::Uuid;
 const STARTER_ITEMS: &[&str] = &["cap", "glasses", "scarf", "bow"];
 const ALL_ITEMS: &[&str] = &["cap", "glasses", "scarf", "bow", "crown", "backpack"];
 const HOME_THEMES: &[&str] = &["cozy", "meadow", "moonlit", "sunny", "rainy"];
+const PET_TOYS: &[&str] = &["ball", "feather", "puzzle", "plush", "bubbles"];
+const ROOM_FURNITURE: &[&str] = &["bed", "rug", "window", "plant", "lamp", "shelf"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -70,7 +72,7 @@ pub struct Friendship {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct PetLifeSnapshot {
     pub needs: Needs,
     pub mood: String,
@@ -87,6 +89,10 @@ pub struct PetLifeSnapshot {
     pub friends: Vec<Friendship>,
     pub memories: Vec<PetMemory>,
     pub diary: Vec<DiaryEntry>,
+    pub toy_play_count: u32,
+    pub favorite_toy: Option<String>,
+    pub last_toy_played: Option<String>,
+    pub room_furniture: Vec<String>,
 }
 
 impl Default for PetLifeSnapshot {
@@ -107,6 +113,10 @@ impl Default for PetLifeSnapshot {
             friends: Vec::new(),
             memories: Vec::new(),
             diary: Vec::new(),
+            toy_play_count: 0,
+            favorite_toy: None,
+            last_toy_played: None,
+            room_furniture: vec!["bed".into(), "rug".into(), "window".into(), "plant".into()],
         }
     }
 }
@@ -296,6 +306,51 @@ pub fn interact(
                 "Playtime".to_string(),
                 "You played together and made a new little memory.".to_string(),
                 "Had a fun play session".to_string(),
+            )
+        }
+        "play_toy" => {
+            let toy = item.ok_or("Choose a toy first")?;
+            if !PET_TOYS.contains(&toy) {
+                return Err("That toy is not in the Pet Home toy box".into());
+            }
+            let (fun_gain, energy_cost, bond_gain) = match toy {
+                "ball" => (23, 12, 2),
+                "feather" => (18, 9, 2),
+                "puzzle" => (16, 4, 3),
+                "plush" => (14, 0, 4),
+                "bubbles" => (25, 10, 2),
+                _ => unreachable!("validated toy id"),
+            };
+            state.needs.fun = clamp(state.needs.fun as i32 + fun_gain);
+            state.needs.energy = clamp(state.needs.energy as i32 - energy_cost);
+            state.needs.hunger = clamp(state.needs.hunger as i32 - 3);
+            state.bond = clamp(state.bond as i32 + bond_gain);
+            state.toy_play_count = state.toy_play_count.saturating_add(1);
+            state.favorite_toy = Some(toy.to_string());
+            state.last_toy_played = Some(toy.to_string());
+            award_experience(&mut state, 8);
+            state.current_activity = format!("playing with the {toy}");
+            (
+                "Toy time".to_string(),
+                format!("You played with the {toy} together."),
+                format!("Played with the {toy}"),
+            )
+        }
+        "decorate" => {
+            let furniture = item.ok_or("Choose a room item first")?;
+            if !ROOM_FURNITURE.contains(&furniture) {
+                return Err("That room item is not available".into());
+            }
+            if let Some(index) = state.room_furniture.iter().position(|placed| placed == furniture) {
+                state.room_furniture.remove(index);
+            } else {
+                state.room_furniture.push(furniture.to_string());
+            }
+            state.current_activity = "making the room feel like home".into();
+            (
+                "A little room refresh".to_string(),
+                format!("You updated the {furniture} in your companion's room."),
+                format!("Changed the room: {furniture}"),
             )
         }
         "nap" => {
