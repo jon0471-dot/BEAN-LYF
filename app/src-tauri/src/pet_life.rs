@@ -18,7 +18,12 @@ pub struct Needs {
 }
 impl Default for Needs {
     fn default() -> Self {
-        Self { hunger: 86, energy: 88, fun: 82, cleanliness: 96 }
+        Self {
+            hunger: 86,
+            energy: 88,
+            fun: 82,
+            cleanliness: 96,
+        }
     }
 }
 
@@ -31,7 +36,11 @@ pub struct Routine {
 }
 impl Default for Routine {
     fn default() -> Self {
-        Self { wake_hour: 8, sleep_hour: 22, play_minutes: 20 }
+        Self {
+            wake_hour: 8,
+            sleep_hour: 22,
+            play_minutes: 20,
+        }
     }
 }
 
@@ -109,7 +118,8 @@ pub fn migrate(db: &Connection) -> Result<(), String> {
             state_json TEXT NOT NULL,
             updated_at TEXT NOT NULL
         );",
-    ).map_err(|error| error.to_string())
+    )
+    .map_err(|error| error.to_string())
 }
 
 fn now() -> String {
@@ -121,16 +131,23 @@ fn clamp(value: i32) -> u8 {
 }
 
 fn ensure_companion(db: &Connection, id: &str) -> Result<(), String> {
-    let exists: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM companions WHERE id=?1)",
-        [id],
-        |row| row.get(0),
-    ).map_err(|error| error.to_string())?;
-    if exists { Ok(()) } else { Err("Companion not found".into()) }
+    let exists: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM companions WHERE id=?1)",
+            [id],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    if exists {
+        Ok(())
+    } else {
+        Err("Companion not found".into())
+    }
 }
 
 fn store(db: &Connection, id: &str, state: &PetLifeSnapshot) -> Result<(), String> {
-    let encoded = serde_json::to_string(state).map_err(|_| "Could not encode companion life state")?;
+    let encoded =
+        serde_json::to_string(state).map_err(|_| "Could not encode companion life state")?;
     db.execute(
         "INSERT INTO companion_life(companion_id,state_json,updated_at) VALUES (?1,?2,?3)
          ON CONFLICT(companion_id) DO UPDATE SET state_json=excluded.state_json,updated_at=excluded.updated_at",
@@ -140,40 +157,56 @@ fn store(db: &Connection, id: &str, state: &PetLifeSnapshot) -> Result<(), Strin
 }
 
 fn mood_for(needs: &Needs) -> &'static str {
-    if needs.energy < 22 { "sleepy" }
-    else if needs.hunger < 22 { "hungry" }
-    else if needs.fun < 22 { "bored" }
-    else if needs.cleanliness < 22 { "messy" }
-    else if needs.hunger > 75 && needs.energy > 75 && needs.fun > 75 { "happy" }
-    else { "content" }
+    if needs.energy < 22 {
+        "sleepy"
+    } else if needs.hunger < 22 {
+        "hungry"
+    } else if needs.fun < 22 {
+        "bored"
+    } else if needs.cleanliness < 22 {
+        "messy"
+    } else if needs.hunger > 75 && needs.energy > 75 && needs.fun > 75 {
+        "happy"
+    } else {
+        "content"
+    }
 }
 
 fn add_memory(state: &mut PetLifeSnapshot, text: String, created_at: &str) {
-    state.memories.insert(0, PetMemory {
-        id: Uuid::new_v4().to_string(),
-        text,
-        created_at: created_at.to_string(),
-    });
+    state.memories.insert(
+        0,
+        PetMemory {
+            id: Uuid::new_v4().to_string(),
+            text,
+            created_at: created_at.to_string(),
+        },
+    );
     state.memories.truncate(40);
 }
 
 fn add_diary(state: &mut PetLifeSnapshot, title: &str, detail: &str, created_at: &str) {
-    state.diary.insert(0, DiaryEntry {
-        id: Uuid::new_v4().to_string(),
-        title: title.to_string(),
-        detail: detail.to_string(),
-        created_at: created_at.to_string(),
-    });
+    state.diary.insert(
+        0,
+        DiaryEntry {
+            id: Uuid::new_v4().to_string(),
+            title: title.to_string(),
+            detail: detail.to_string(),
+            created_at: created_at.to_string(),
+        },
+    );
     state.diary.truncate(90);
 }
 
 pub fn snapshot(db: &Connection, id: &str) -> Result<PetLifeSnapshot, String> {
     ensure_companion(db, id)?;
-    let stored: Option<(String, String)> = db.query_row(
-        "SELECT state_json,updated_at FROM companion_life WHERE companion_id=?1",
-        [id],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    ).optional().map_err(|error| error.to_string())?;
+    let stored: Option<(String, String)> = db
+        .query_row(
+            "SELECT state_json,updated_at FROM companion_life WHERE companion_id=?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
 
     let Some((encoded, updated_at)) = stored else {
         let mut fresh = PetLifeSnapshot::default();
@@ -186,12 +219,17 @@ pub fn snapshot(db: &Connection, id: &str) -> Result<PetLifeSnapshot, String> {
 
     // A short bounded offline simulation keeps needs alive without punishing long absences.
     if let Ok(last) = DateTime::parse_from_rfc3339(&updated_at) {
-        let elapsed_hours = (Utc::now() - last.with_timezone(&Utc)).num_minutes().max(0).min(720) as f32 / 60.0;
+        let elapsed_hours = (Utc::now() - last.with_timezone(&Utc))
+            .num_minutes()
+            .max(0)
+            .min(720) as f32
+            / 60.0;
         if elapsed_hours >= 0.05 {
             state.needs.hunger = clamp(state.needs.hunger as i32 - (elapsed_hours * 1.2) as i32);
             state.needs.energy = clamp(state.needs.energy as i32 - (elapsed_hours * 0.8) as i32);
             state.needs.fun = clamp(state.needs.fun as i32 - (elapsed_hours * 1.0) as i32);
-            state.needs.cleanliness = clamp(state.needs.cleanliness as i32 - (elapsed_hours * 0.35) as i32);
+            state.needs.cleanliness =
+                clamp(state.needs.cleanliness as i32 - (elapsed_hours * 0.35) as i32);
         }
     }
     state.mood = mood_for(&state.needs).to_string();
@@ -231,13 +269,21 @@ pub fn interact(
             state.bond = clamp(state.bond as i32 + 3);
             award_experience(&mut state, 3);
             state.current_activity = "sharing affection".into();
-            ("A little affection".to_string(), "You spent a warm moment together.".to_string(), "A kind moment with you".to_string())
+            (
+                "A little affection".to_string(),
+                "You spent a warm moment together.".to_string(),
+                "A kind moment with you".to_string(),
+            )
         }
         "feed" => {
             state.needs.hunger = clamp(state.needs.hunger as i32 + 32);
             award_experience(&mut state, 4);
             state.current_activity = "enjoying a snack".into();
-            ("Snack time".to_string(), "A favourite snack made the day brighter.".to_string(), "Shared a tasty snack".to_string())
+            (
+                "Snack time".to_string(),
+                "A favourite snack made the day brighter.".to_string(),
+                "Shared a tasty snack".to_string(),
+            )
         }
         "play" | "toy" => {
             state.needs.fun = clamp(state.needs.fun as i32 + 26);
@@ -246,64 +292,113 @@ pub fn interact(
             state.bond = clamp(state.bond as i32 + 2);
             award_experience(&mut state, 10);
             state.current_activity = "playing".into();
-            ("Playtime".to_string(), "You played together and made a new little memory.".to_string(), "Had a fun play session".to_string())
+            (
+                "Playtime".to_string(),
+                "You played together and made a new little memory.".to_string(),
+                "Had a fun play session".to_string(),
+            )
         }
         "nap" => {
             state.needs.energy = clamp(state.needs.energy as i32 + 34);
             state.current_activity = "taking a nap".into();
-            ("A peaceful nap".to_string(), "Your companion had time to recharge.".to_string(), "Enjoyed a peaceful nap".to_string())
+            (
+                "A peaceful nap".to_string(),
+                "Your companion had time to recharge.".to_string(),
+                "Enjoyed a peaceful nap".to_string(),
+            )
         }
         "wake" => {
             state.needs.energy = clamp(state.needs.energy as i32 + 12);
             state.current_activity = "waking up".into();
-            ("Good morning".to_string(), "Your companion is ready to spend time with you.".to_string(), "Woke up for a new day".to_string())
+            (
+                "Good morning".to_string(),
+                "Your companion is ready to spend time with you.".to_string(),
+                "Woke up for a new day".to_string(),
+            )
         }
         "clean" => {
             state.needs.cleanliness = clamp(state.needs.cleanliness as i32 + 42);
             award_experience(&mut state, 3);
             state.current_activity = "fresh and tidy".into();
-            ("Fresh and tidy".to_string(), "A little care made your companion feel fresh.".to_string(), "Had a freshen-up".to_string())
+            (
+                "Fresh and tidy".to_string(),
+                "A little care made your companion feel fresh.".to_string(),
+                "Had a freshen-up".to_string(),
+            )
         }
         "train" => {
             state.needs.energy = clamp(state.needs.energy as i32 - 8);
             state.needs.fun = clamp(state.needs.fun as i32 + 5);
             award_experience(&mut state, 14);
             state.current_activity = "learning a trick".into();
-            ("A new little trick".to_string(), "Practice helped your companion learn.".to_string(), "Practised a new trick".to_string())
+            (
+                "A new little trick".to_string(),
+                "Practice helped your companion learn.".to_string(),
+                "Practised a new trick".to_string(),
+            )
         }
         "celebrate" => {
             state.needs.fun = clamp(state.needs.fun as i32 + 12);
             state.bond = clamp(state.bond as i32 + 2);
             award_experience(&mut state, 12);
             state.current_activity = "celebrating".into();
-            ("A little celebration".to_string(), "You celebrated a small victory together.".to_string(), "Celebrated a little victory".to_string())
+            (
+                "A little celebration".to_string(),
+                "You celebrated a small victory together.".to_string(),
+                "Celebrated a little victory".to_string(),
+            )
         }
         "equip" => {
             let item = item.ok_or("Choose an accessory first")?;
-            if !ALL_ITEMS.contains(&item) || !state.unlocked_items.iter().any(|owned| owned == item) {
+            if !ALL_ITEMS.contains(&item) || !state.unlocked_items.iter().any(|owned| owned == item)
+            {
                 return Err("That accessory has not been unlocked".into());
             }
             if !state.equipped_items.iter().any(|equipped| equipped == item) {
                 state.equipped_items.push(item.to_string());
             }
-            ("New look".to_string(), "You changed your companion's accessories.".to_string(), format!("Tried on {item}"))
+            (
+                "New look".to_string(),
+                "You changed your companion's accessories.".to_string(),
+                format!("Tried on {item}"),
+            )
         }
         "unequip" => {
             let item = item.ok_or("Choose an accessory first")?;
             state.equipped_items.retain(|equipped| equipped != item);
-            ("A comfy change".to_string(), "You updated your companion's outfit.".to_string(), format!("Removed {item}"))
+            (
+                "A comfy change".to_string(),
+                "You updated your companion's outfit.".to_string(),
+                format!("Removed {item}"),
+            )
         }
         "socialize" => {
             let friend_id = target_id.ok_or("Choose another companion first")?;
-            if friend_id == id { return Err("A companion cannot visit itself".into()); }
-            let friend_name: String = db.query_row("SELECT name FROM companions WHERE id=?1", [friend_id], |row| row.get(0))
-                .optional().map_err(|error| error.to_string())?
+            if friend_id == id {
+                return Err("A companion cannot visit itself".into());
+            }
+            let friend_name: String = db
+                .query_row(
+                    "SELECT name FROM companions WHERE id=?1",
+                    [friend_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|error| error.to_string())?
                 .ok_or("That companion was not found")?;
-            let affinity = if let Some(friend) = state.friends.iter_mut().find(|friend| friend.companion_id == friend_id) {
+            let affinity = if let Some(friend) = state
+                .friends
+                .iter_mut()
+                .find(|friend| friend.companion_id == friend_id)
+            {
                 friend.affinity = clamp(friend.affinity as i32 + 5);
                 friend.affinity
             } else {
-                state.friends.push(Friendship { companion_id: friend_id.into(), name: friend_name.clone(), affinity: 5 });
+                state.friends.push(Friendship {
+                    companion_id: friend_id.into(),
+                    name: friend_name.clone(),
+                    affinity: 5,
+                });
                 5
             };
             state.needs.fun = clamp(state.needs.fun as i32 + 14);
@@ -312,21 +407,45 @@ pub fn interact(
             award_experience(&mut state, 8);
 
             let mut other = snapshot(db, friend_id)?;
-            if let Some(link) = other.friends.iter_mut().find(|entry| entry.companion_id == id) {
+            if let Some(link) = other
+                .friends
+                .iter_mut()
+                .find(|entry| entry.companion_id == id)
+            {
                 link.affinity = clamp(link.affinity as i32 + 5);
             } else {
-                let owner_name: String = db.query_row("SELECT name FROM companions WHERE id=?1", [id], |row| row.get(0))
+                let owner_name: String = db
+                    .query_row("SELECT name FROM companions WHERE id=?1", [id], |row| {
+                        row.get(0)
+                    })
                     .map_err(|error| error.to_string())?;
-                other.friends.push(Friendship { companion_id: id.into(), name: owner_name, affinity: 5 });
+                other.friends.push(Friendship {
+                    companion_id: id.into(),
+                    name: owner_name,
+                    affinity: 5,
+                });
             }
             other.needs.fun = clamp(other.needs.fun as i32 + 10);
             other.current_activity = "visiting a friend".into();
-            add_memory(&mut other, format!("Spent time with {}", state_name(db, id)?), &stamp);
-            add_diary(&mut other, "A friend visited", "A companion friend stopped by for a visit.", &stamp);
+            add_memory(
+                &mut other,
+                format!("Spent time with {}", state_name(db, id)?),
+                &stamp,
+            );
+            add_diary(
+                &mut other,
+                "A friend visited",
+                "A companion friend stopped by for a visit.",
+                &stamp,
+            );
             other.mood = mood_for(&other.needs).to_string();
             store(db, friend_id, &other)?;
             let _ = affinity;
-            ("A friend visit".to_string(), format!("Your companion spent time with {friend_name}."), format!("Visited {friend_name}"))
+            (
+                "A friend visit".to_string(),
+                format!("Your companion spent time with {friend_name}."),
+                format!("Visited {friend_name}"),
+            )
         }
         other => return Err(format!("Unsupported pet activity: {other}")),
     };
@@ -339,8 +458,10 @@ pub fn interact(
 }
 
 fn state_name(db: &Connection, id: &str) -> Result<String, String> {
-    db.query_row("SELECT name FROM companions WHERE id=?1", [id], |row| row.get(0))
-        .map_err(|error| error.to_string())
+    db.query_row("SELECT name FROM companions WHERE id=?1", [id], |row| {
+        row.get(0)
+    })
+    .map_err(|error| error.to_string())
 }
 
 pub fn set_routine(
@@ -357,10 +478,19 @@ pub fn set_routine(
     if wake_hour == sleep_hour {
         return Err("Wake-up and bedtime must be different".into());
     }
-    state.routine = Routine { wake_hour, sleep_hour, play_minutes };
+    state.routine = Routine {
+        wake_hour,
+        sleep_hour,
+        play_minutes,
+    };
     state.routine_phase = routine_phase(&state.routine).to_string();
     let stamp = now();
-    add_diary(&mut state, "Routine updated", "Your companion's daily rhythm was updated.", &stamp);
+    add_diary(
+        &mut state,
+        "Routine updated",
+        "Your companion's daily rhythm was updated.",
+        &stamp,
+    );
     store(db, id, &state)?;
     Ok(state)
 }
@@ -372,8 +502,17 @@ pub fn set_home_theme(db: &Connection, id: &str, theme: &str) -> Result<PetLifeS
     let mut state = snapshot(db, id)?;
     state.home_theme = theme.to_string();
     let stamp = now();
-    add_memory(&mut state, format!("Made a home in the {theme} theme"), &stamp);
-    add_diary(&mut state, "Home refreshed", &format!("Your companion's home is now {theme}."), &stamp);
+    add_memory(
+        &mut state,
+        format!("Made a home in the {theme} theme"),
+        &stamp,
+    );
+    add_diary(
+        &mut state,
+        "Home refreshed",
+        &format!("Your companion's home is now {theme}."),
+        &stamp,
+    );
     store(db, id, &state)?;
     Ok(state)
 }
@@ -401,8 +540,13 @@ mod tests {
 
     fn db_with_two_pets() -> Connection {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch("CREATE TABLE companions (id TEXT PRIMARY KEY, name TEXT NOT NULL);").unwrap();
-        db.execute("INSERT INTO companions(id,name) VALUES ('one','Miso'),('two','Pip')", []).unwrap();
+        db.execute_batch("CREATE TABLE companions (id TEXT PRIMARY KEY, name TEXT NOT NULL);")
+            .unwrap();
+        db.execute(
+            "INSERT INTO companions(id,name) VALUES ('one','Miso'),('two','Pip')",
+            [],
+        )
+        .unwrap();
         migrate(&db).unwrap();
         db
     }
