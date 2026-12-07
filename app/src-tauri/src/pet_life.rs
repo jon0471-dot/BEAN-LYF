@@ -116,7 +116,12 @@ impl Default for PetLifeSnapshot {
             toy_play_count: 0,
             favorite_toy: None,
             last_toy_played: None,
-            room_furniture: vec!["bed".into(), "rug".into(), "window".into(), "plant".into()],
+            room_furniture: vec![
+                "bed".into(),
+                "rug".into(),
+                "window".into(),
+                "plant".into(),
+            ],
         }
     }
 }
@@ -341,7 +346,11 @@ pub fn interact(
             if !ROOM_FURNITURE.contains(&furniture) {
                 return Err("That room item is not available".into());
             }
-            if let Some(index) = state.room_furniture.iter().position(|placed| placed == furniture) {
+            if let Some(index) = state
+                .room_furniture
+                .iter()
+                .position(|placed| placed == furniture)
+            {
                 state.room_furniture.remove(index);
             } else {
                 state.room_furniture.push(furniture.to_string());
