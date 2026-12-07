@@ -64,11 +64,13 @@ test("pet click opens the adjacent Imagination Cloud, routes to the selected loc
   };
   dom.window.__isTauri = () => true;
   dom.window.__getCurrentWindow = () => windowApi;
+  dom.window.__currentMonitor = async () => ({ position: { x: 0, y: 0 }, size: { width: 1920, height: 1080 } });
   dom.window.__LogicalSize = class { constructor(width, height) { this.width = width; this.height = height; } };
   dom.window.__LogicalPosition = class { constructor(x, y) { this.x = x; this.y = y; } };
   dom.window.crypto.randomUUID = () => "cloud-conversation";
   dom.window.eval("const invoke = window.__invoke; const isTauri = window.__isTauri;" +
-    "const getCurrentWindow = window.__getCurrentWindow; const LogicalSize = window.__LogicalSize;" +
+    "const getCurrentWindow = window.__getCurrentWindow; const currentMonitor = window.__currentMonitor;" +
+    "const LogicalSize = window.__LogicalSize;" +
     "const LogicalPosition = window.__LogicalPosition;\n" + js);
   await tick();
   dom.window.document.querySelector("#floating-creature").click();
@@ -95,7 +97,7 @@ test("pet click opens the adjacent Imagination Cloud, routes to the selected loc
   prompt.value = "Help me write a Python function";
   dom.window.document.querySelector("#cloud-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
   await tick(); await tick(); await tick();
-  assert.match(dom.window.document.querySelector("#cloud-messages").textContent, /Hello from RIISHE\./);
+  assert.match(dom.window.document.querySelector("#cloud-messages").textContent, /Hello from GIFTZ\./);
   const startCall = calls.find(item => item.args && item.args.method === "specialist.chat.start");
   assert.ok(startCall, "cloud must start a local specialist generation");
   assert.equal(startCall.args.params.specialist_id, "GIFTZ");

@@ -1,5 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
 import { LogicalPosition, LogicalSize } from "@tauri-apps/api/dpi";
 
 type CloudSide = "left" | "right";
@@ -61,7 +61,7 @@ function readSettings(): CloudSettings {
 }
 
 let settings = readSettings();
-let conversationId = crypto.randomUUID();
+let conversationId: string = crypto.randomUUID();
 let messages: CloudMessage[] = [];
 let activeRequestId = "";
 let selectedSpecialist = "RIISHE";
@@ -85,7 +85,7 @@ async function resizeCompanion(expanded: boolean, sideHint?: CloudSide): Promise
     windowHandle.outerPosition(),
     windowHandle.outerSize(),
     windowHandle.scaleFactor(),
-    windowHandle.currentMonitor(),
+    currentMonitor(),
   ]);
   const position = values[0];
   const size = values[1];
@@ -151,8 +151,6 @@ async function request(method: string, params: Record<string, unknown> = {}): Pr
 }
 
 function updateSelectedSpecialist(surface?: HTMLElement): void {
-  const select = surface?.querySelector<HTMLSelectElement>("#cloud-specialist") ??
-    root?.querySelector<HTMLSelectElement>("#cloud-specialist");
   const send = surface?.querySelector<HTMLButtonElement>("#cloud-send") ??
     root?.querySelector<HTMLButtonElement>("#cloud-send");
   const help = surface?.querySelector<HTMLElement>("#cloud-specialist-status") ??
