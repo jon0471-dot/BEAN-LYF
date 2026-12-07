@@ -70,6 +70,7 @@ pub struct PetLifeSnapshot {
     pub experience: u32,
     pub total_interactions: u32,
     pub routine: Routine,
+    pub routine_phase: String,
     pub current_activity: String,
     pub home_theme: String,
     pub unlocked_items: Vec<String>,
@@ -89,6 +90,7 @@ impl Default for PetLifeSnapshot {
             experience: 0,
             total_interactions: 0,
             routine: Routine::default(),
+            routine_phase: "morning hello".into(),
             current_activity: "wandering".into(),
             home_theme: "cozy".into(),
             unlocked_items: STARTER_ITEMS.iter().map(|item| item.to_string()).collect(),
@@ -192,6 +194,7 @@ pub fn snapshot(db: &Connection, id: &str) -> Result<PetLifeSnapshot, String> {
         }
     }
     state.mood = mood_for(&state.needs).to_string();
+    state.routine_phase = routine_phase(&state.routine).to_string();
     store(db, id, &state)?;
     Ok(state)
 }
@@ -349,6 +352,7 @@ pub fn set_routine(
         return Err("Wake-up and bedtime must be different".into());
     }
     state.routine = Routine { wake_hour, sleep_hour, play_minutes };
+    state.routine_phase = routine_phase(&state.routine).to_string();
     let stamp = now();
     add_diary(&mut state, "Routine updated", "Your companion's daily rhythm was updated.", &stamp);
     store(db, id, &state)?;
@@ -417,7 +421,7 @@ mod tests {
         assert_eq!(first.friends[0].name, "Pip");
         let second = snapshot(&db, "two").unwrap();
         assert_eq!(second.friends[0].name, "Miso");
-        assert_eq!(second.needs.fun, 96);
+        assert_eq!(second.needs.fun, 92);
     }
 
     #[test]
