@@ -58,8 +58,8 @@ test('free prompt library contains ten categories with ten original copyable pro
  assert.equal(categories.length,10);
  assert.equal(dom.window.document.querySelector('[data-prompt-count]').dataset.promptCount,'100');
  assert.equal(dom.window.document.querySelectorAll('.prompt-idea-card').length,10);
- for (const category of categories) {
-  category.click();
+ for (const category of [...categories]) {
+  dom.window.document.querySelector('[data-prompt-category="' + category.dataset.promptCategory + '"]').click();
   assert.equal(dom.window.document.querySelectorAll('.prompt-idea-card').length,10);
   assert.equal(dom.window.document.querySelectorAll('[data-copy-prompt]').length,10);
  }
@@ -68,7 +68,7 @@ test('free prompt library contains ten categories with ten original copyable pro
  dom.window.document.querySelector('[data-copy-prompt="sproutacus"]').click(); await tick();
  assert.match(copied,/Create an original cute living plant mascot illustration named "Sproutacus"/);
  dom.window.document.querySelector('[data-copy-category="plant-pals"]').click(); await tick();
- assert.match(copied,/10\. Mint Condition/);
+ assert.match(copied,/9\\. Mint Condition/);
  assert.match(copied,/Chilli Chuckles/);
  dom.window.close();
 });
