@@ -966,10 +966,15 @@ fn close_companion_window(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-
 #[tauri::command]
-fn pet_life_state(companion_id: String, state: State<'_, AppState>) -> Result<pet_life::PetLifeSnapshot, String> {
-    let connection = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+fn pet_life_state(
+    companion_id: String,
+    state: State<'_, AppState>,
+) -> Result<pet_life::PetLifeSnapshot, String> {
+    let connection = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
     pet_life::snapshot(&connection, &companion_id)
 }
 
@@ -982,7 +987,10 @@ fn pet_life_action(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<pet_life::PetLifeSnapshot, String> {
-    let mut connection = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    let mut connection = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
     let snapshot = pet_life::interact(
         &connection,
         &companion_id,
@@ -993,7 +1001,9 @@ fn pet_life_action(
     if action == "nap" || action == "wake" {
         set_resting_state(&mut connection, &companion_id, action == "nap")?;
         if let Some(window) = app.get_webview_window("companion") {
-            window.eval("window.location.reload()").map_err(|error| error.to_string())?;
+            window
+                .eval("window.location.reload()")
+                .map_err(|error| error.to_string())?;
         }
     }
     Ok(snapshot)
@@ -1007,8 +1017,17 @@ fn set_pet_routine(
     play_minutes: u8,
     state: State<'_, AppState>,
 ) -> Result<pet_life::PetLifeSnapshot, String> {
-    let connection = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
-    pet_life::set_routine(&connection, &companion_id, wake_hour, sleep_hour, play_minutes)
+    let connection = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
+    pet_life::set_routine(
+        &connection,
+        &companion_id,
+        wake_hour,
+        sleep_hour,
+        play_minutes,
+    )
 }
 
 #[tauri::command]
@@ -1017,7 +1036,10 @@ fn set_pet_home_theme(
     theme: String,
     state: State<'_, AppState>,
 ) -> Result<pet_life::PetLifeSnapshot, String> {
-    let connection = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    let connection = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
     pet_life::set_home_theme(&connection, &companion_id, &theme)
 }
 
