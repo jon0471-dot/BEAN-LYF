@@ -8,7 +8,7 @@ const beanLyfDarkLogo = "/branding/bean-lyf-logo-dark.png";
 const beanLyfLightLogo = "/branding/bean-lyf-logo-light.png";
 const beanLyfAppIcon = "/branding/bean-lyf-app-icon.png";
 
-type Page = "home" | "riishe" | "create" | "companions" | "pet-life" | "collection" | "ai-team" | "library" | "settings";
+type Page = "home" | "riishe" | "create" | "companions" | "pet-life" | "pet-home" | "collection" | "ai-team" | "library" | "settings";
 
 interface Companion {
   id: string;
@@ -63,6 +63,7 @@ const navItems: Array<{ id: Page; label: string; icon: string }> = [
   { id: "riishe", label: "RIISHE chat", icon: "✧" },
   { id: "companions", label: "My companions", icon: "◉" },
   { id: "pet-life", label: "Pet Life", icon: "♡" },
+  { id: "pet-home", label: "Pet Home", icon: "⌂" },
   { id: "collection", label: "Free creatures", icon: "✦" },
   { id: "ai-team", label: "AI team", icon: "✧" },
   { id: "library", label: "Library", icon: "▤" },
@@ -182,6 +183,7 @@ function pageMarkup(active: Companion | undefined): string {
     case "riishe": return chatPageMarkup();
     case "companions": return companionsPageMarkup();
     case "pet-life": return petLifePageMarkup();
+    case "pet-home": return petHomePageMarkup();
     case "collection": return freeCollectionPageMarkup();
     case "ai-team": return aiTeamPageMarkup();
     case "library": return libraryPageMarkup();
@@ -306,6 +308,121 @@ function petLifePageMarkup(): string {
     </div>
     <section class="pet-life-panel pet-diary-panel"><div class="eyebrow">YOUR SHARED STORY</div><h2>Pet diary</h2><div class="pet-diary-list">${diary}</div></section>
   `;
+}
+
+
+function petHomePageMarkup(): string {
+  const active = activeCompanion();
+  if (!active) {
+    return `<div class="page-intro"><div class="eyebrow">A LITTLE PLACE OF THEIR OWN</div><h1>Pet <em>Home.</em></h1><p class="lead">Create a companion first, then decorate a room and play together.</p><button class="primary-button" data-go="create">Create your first pet →</button></div>`;
+  }
+  if (!petLifeSnapshot || petLifeCompanionId !== active.id) {
+    return `<div class="page-intro"><div class="eyebrow">A LITTLE PLACE OF THEIR OWN</div><h1>${escapeHtml(active.name)}'s <em>home.</em></h1><p class="lead">Preparing the room…</p></div>`;
+  }
+
+  const life = petLifeSnapshot;
+  const toys = [
+    { id: "ball", icon: "⚽", name: "Bouncy ball", detail: "A lively chase that uses a little energy" },
+    { id: "feather", icon: "🪶", name: "Feather wand", detail: "A gentle pounce-and-follow game" },
+    { id: "puzzle", icon: "🧩", name: "Puzzle box", detail: "A thoughtful little challenge" },
+    { id: "plush", icon: "🧸", name: "Plush friend", detail: "A comforting cuddle and play" },
+    { id: "bubbles", icon: "🫧", name: "Bubbles", detail: "A joyful floating-bubble chase" },
+  ];
+  const furniture = [
+    { id: "bed", icon: "🛏️", name: "Cozy bed", slot: "bed" },
+    { id: "rug", icon: "🟣", name: "Soft rug", slot: "rug" },
+    { id: "window", icon: "🪟", name: "Window", slot: "window" },
+    { id: "plant", icon: "🪴", name: "Little plant", slot: "plant" },
+    { id: "lamp", icon: "💡", name: "Warm lamp", slot: "lamp" },
+    { id: "shelf", icon: "📚", name: "Book shelf", slot: "shelf" },
+  ];
+  const placedFurniture = furniture.filter((item) => life.roomFurniture.includes(item.id));
+  const props = placedFurniture.map((item) =>
+    `<div class="pet-room-object object-${item.slot}" aria-label="${item.name}" title="${item.name}">${item.icon}</div>`
+  ).join("");
+  const toysMarkup = toys.map((toy) =>
+    `<button class="pet-toy-card ${life.favoriteToy === toy.id ? "favorite" : ""}" type="button" data-home-toy="${toy.id}" aria-label="Play with ${toy.name}"><span class="pet-toy-icon">${toy.icon}</span><strong>${toy.name}</strong><small>${toy.detail}</small><span class="pet-toy-action">Play together ↗</span></button>`
+  ).join("");
+  const furnitureMarkup = furniture.map((item) =>
+    `<button class="pet-furniture-chip ${life.roomFurniture.includes(item.id) ? "placed" : ""}" type="button" data-home-furniture="${item.id}" aria-pressed="${life.roomFurniture.includes(item.id)}"><span>${item.icon}</span><strong>${item.name}</strong><small>${life.roomFurniture.includes(item.id) ? "In the room · Remove" : "Add to room"}</small></button>`
+  ).join("");
+  const toyIcon = toys.find((toy) => toy.id === life.lastToyPlayed)?.icon ?? "";
+  const toyName = toys.find((toy) => toy.id === life.lastToyPlayed)?.name ?? "No toy yet";
+  const personality = analyzePersonality(active.personality).primaryTrait;
+  return `
+    <div class="page-intro pet-home-intro">
+      <div class="eyebrow">A LITTLE PLACE OF THEIR OWN</div>
+      <h1>${escapeHtml(active.name)}'s <em>home.</em></h1>
+      <p class="lead">A cozy room for your companion to rest, explore and play. Their home and favourite toys are saved on this device.</p>
+    </div>
+    <section class="pet-home-status">
+      <div><span class="eyebrow">HOME MOOD</span><strong>${escapeHtml(life.mood)}</strong><small>${escapeHtml(life.currentActivity)}</small></div>
+      <div><span class="eyebrow">FAVOURITE TOY</span><strong>${escapeHtml(life.favoriteToy ?? "Not picked yet")}</strong><small>${life.toyPlayCount} toy play sessions</small></div>
+      <div><span class="eyebrow">ROOM STYLE</span><strong>${escapeHtml(life.homeTheme)}</strong><small>Level ${life.level} · ${life.bond}% bond</small></div>
+    </section>
+    <section class="pet-room-shell">
+      <div class="pet-room-heading"><div><div class="eyebrow">YOUR COMPANION'S ROOM</div><h2>A space to call home</h2></div><span class="pet-room-theme-label">${escapeHtml(life.homeTheme)} · ${placedFurniture.length} furnishings</span></div>
+      <div class="pet-room-scene theme-${escapeHtml(life.homeTheme)} trait-${escapeHtml(personality)}" data-last-toy="${escapeHtml(life.lastToyPlayed ?? "")}">
+        <div class="pet-room-wall"></div>
+        <div class="pet-room-window-glow"></div>
+        <div class="pet-room-window-frame"><span class="window-pane pane-one"></span><span class="window-pane pane-two"></span><span class="window-sky-sun"></span></div>
+        <div class="pet-room-wall-art">✦</div>
+        <div class="pet-room-props">${props}</div>
+        <div class="pet-room-companion">
+          ${avatarMarkup(active.accent, "hero", active.id, active.name)}
+          <strong>${escapeHtml(active.name)}</strong>
+          <small>${life.currentActivity === "wandering" ? "Looking around their room" : escapeHtml(life.currentActivity)}</small>
+        </div>
+        <div class="pet-room-floor"></div>
+        <div class="pet-room-rug-shadow"></div>
+        <div class="pet-room-toy ${life.lastToyPlayed ? "toy-in-motion" : ""}" aria-hidden="true">${toyIcon}</div>
+        <div class="pet-room-caption"><span class="pet-room-online-dot"></span> ${escapeHtml(active.name)} is at home</div>
+      </div>
+      <div class="pet-room-footnote">The floating desktop pet stays transparent. This illustrated room is only shown inside the Pet Home page.</div>
+    </section>
+    <section class="pet-home-section">
+      <div class="pet-room-heading"><div><div class="eyebrow">PLAY TOGETHER</div><h2>Pick a toy</h2></div><span class="pet-muted">Each toy creates a different play session</span></div>
+      <div class="pet-toy-grid">${toysMarkup}</div>
+    </section>
+    <section class="pet-home-section">
+      <div class="pet-room-heading"><div><div class="eyebrow">MAKE IT THEIRS</div><h2>Arrange the room</h2></div><span class="pet-muted">Add or remove furnishings any time</span></div>
+      <div class="pet-furniture-grid">${furnitureMarkup}</div>
+    </section>
+    <div class="pet-home-bottom-row">
+      <section class="pet-home-note"><span class="eyebrow">A LITTLE MEMORY</span><strong>${escapeHtml(life.lastToyPlayed ? `Last played with the ${life.lastToyPlayed}` : "The first playtime is waiting")}</strong><p>${life.memories[0] ? escapeHtml(life.memories[0].text) : "Choose a toy to create your first Pet Home memory."}</p></section>
+      <button class="secondary-button" type="button" data-page="pet-life">Open Pet Life needs and diary →</button>
+    </div>
+  `;
+}
+
+function bindPetHome(): void {
+  const active = activeCompanion();
+  if (!active || !petLifeSnapshot || petLifeCompanionId !== active.id) return;
+  appRoot?.querySelectorAll<HTMLButtonElement>("[data-home-toy],[data-home-furniture]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const toy = button.dataset.homeToy;
+      const furniture = button.dataset.homeFurniture;
+      const action = toy ? "play_toy" : "decorate";
+      const item = toy ?? furniture;
+      if (!item) return;
+      button.disabled = true;
+      try {
+        if (isDesktop) {
+          petLifeSnapshot = await invoke<PetLifeSnapshot>("pet_life_action", {
+            companionId: active.id, action, item, targetCompanionId: null,
+          });
+        } else {
+          petLifeSnapshot = applyLocalPetAction(petLifeSnapshot, action, item);
+          saveBrowserPetLife();
+        }
+        renderShell();
+        toast(toy ? "Playtime saved to your companion's diary." : "Pet Home updated.");
+      } catch (error) {
+        toast("Pet Home could not be updated: " + String(error));
+        button.disabled = false;
+      }
+    });
+  });
 }
 
 async function loadPetLife(): Promise<void> {
@@ -987,7 +1104,7 @@ function navigate(page: Page): void {
   currentPage = page;
   renderShell();
   if (page === "collection") void loadFreeCollection();
-  if (page === "pet-life") void loadPetLife();
+  if (page === "pet-life" || page === "pet-home") void loadPetLife();
 }
 
 function renderShell(): void {
@@ -996,6 +1113,7 @@ function renderShell(): void {
   bindShellEvents();
   if (currentPage === "collection") bindFreeCollection();
   if (currentPage === "pet-life") bindPetLife();
+  if (currentPage === "pet-home") bindPetHome();
 }
 
 function companionWindowMarkup(active: Companion | undefined): string {
