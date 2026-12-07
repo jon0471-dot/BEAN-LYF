@@ -58,7 +58,7 @@ class NativeInferenceProofTests(unittest.TestCase):
     def test_scripted_test_executable_cannot_establish_operational_proof(self):
         with tempfile.TemporaryDirectory() as folder:
             script = Path(folder) / "fake-sd-cli"
-            script.write_text("#!/usr/bin/env python3\\nprint('synthetic only')\\n", encoding="utf-8")
+            script.write_text("#!/usr/bin/env python3\nprint('synthetic only')\n", encoding="utf-8")
             script.chmod(script.stat().st_mode | stat.S_IXUSR)
             backend = StableDiffusionCliBackend(script, sha256_file(script))
             self.assertFalse(backend.proof_eligible)
@@ -69,7 +69,7 @@ class NativeInferenceProofTests(unittest.TestCase):
             pe = bytearray(0x84)
             pe[:2] = b"MZ"
             pe[0x3C:0x40] = (0x80).to_bytes(4, "little")
-            pe[0x80:0x84] = b"PE\\0\\0"
+            pe[0x80:0x84] = b"PE\0\0"
             executable.write_bytes(pe)
             backend = StableDiffusionCliBackend(executable, sha256_file(executable))
             self.assertTrue(backend.proof_eligible)

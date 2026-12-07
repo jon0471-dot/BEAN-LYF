@@ -402,11 +402,11 @@ class StableDiffusionCliBackend:
                 magic = stream.read(4)
             native_binary = (
                 magic[:2] == b"MZ"
-                or magic == b"\\x7fELF"
+                or magic == b"\x7fELF"
                 or magic in {
-                    b"\\xfe\\xed\\xfa\\xce", b"\\xce\\xfa\\xed\\xfe",
-                    b"\\xfe\\xed\\xfa\\xcf", b"\\xcf\\xfa\\xed\\xfe",
-                    b"\\xca\\xfe\\xba\\xbe", b"\\xbe\\xba\\xfe\\xca",
+                    b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe",
+                    b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe",
+                    b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca",
                 }
             )
             return native_binary and self.executable.is_file() and sha256_file(self.executable) == self.sha256
