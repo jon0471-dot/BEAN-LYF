@@ -337,9 +337,12 @@ function petHomePageMarkup(): string {
     { id: "shelf", icon: "📚", name: "Book shelf", slot: "shelf" },
   ];
   const placedFurniture = furniture.filter((item) => life.roomFurniture.includes(item.id));
-  const props = placedFurniture.map((item) =>
+  const props = placedFurniture.filter((item) => item.id !== "window").map((item) =>
     `<div class="pet-room-object object-${item.slot}" aria-label="${item.name}" title="${item.name}">${item.icon}</div>`
   ).join("");
+  const windowMarkup = life.roomFurniture.includes("window")
+    ? '${windowMarkup}'
+    : "";
   const toysMarkup = toys.map((toy) =>
     `<button class="pet-toy-card ${life.favoriteToy === toy.id ? "favorite" : ""}" type="button" data-home-toy="${toy.id}" aria-label="Play with ${toy.name}"><span class="pet-toy-icon">${toy.icon}</span><strong>${toy.name}</strong><small>${toy.detail}</small><span class="pet-toy-action">Play together ↗</span></button>`
   ).join("");
