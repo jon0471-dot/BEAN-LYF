@@ -134,7 +134,8 @@ export function applyLocalRoutine(
   const state = JSON.parse(JSON.stringify(current)) as PetLifeSnapshot;
   state.routine = { wakeHour, sleepHour, playMinutes };
   const hour = new Date().getHours();
-  state.routinePhase = hour >= sleepHour || hour < wakeHour ? "quiet time" : hour < wakeHour + 2 ? "morning hello" : "little adventures";
+  const awake = wakeHour < sleepHour ? hour >= wakeHour && hour < sleepHour : hour >= wakeHour || hour < sleepHour;
+  state.routinePhase = !awake ? "quiet time" : (hour + 24 - wakeHour) % 24 < 2 ? "morning hello" : "little adventures";
   record(state, "Routine updated", "Your companion's daily rhythm was updated.", "A new daily routine was set");
   return state;
 }
