@@ -401,7 +401,8 @@ function petHomePageMarkup(): string {
 
 function bindPetHome(): void {
   const active = activeCompanion();
-  if (!active || !petLifeSnapshot || petLifeCompanionId !== active.id) return;
+  const snapshot = petLifeSnapshot;
+  if (!active || !snapshot || petLifeCompanionId !== active.id) return;
   appRoot?.querySelectorAll<HTMLButtonElement>("[data-home-toy],[data-home-furniture]").forEach((button) => {
     button.addEventListener("click", async () => {
       const toy = button.dataset.homeToy;
@@ -416,7 +417,7 @@ function bindPetHome(): void {
             companionId: active.id, action, item, targetCompanionId: null,
           });
         } else {
-          petLifeSnapshot = applyLocalPetAction(petLifeSnapshot, action, item);
+          petLifeSnapshot = applyLocalPetAction(snapshot, action, item);
           saveBrowserPetLife();
         }
         renderShell();
@@ -468,7 +469,8 @@ function saveBrowserPetLife(): void {
 
 function bindPetLife(): void {
   const active = activeCompanion();
-  if (!active || !petLifeSnapshot || petLifeCompanionId !== active.id) return;
+  const snapshot = petLifeSnapshot;
+  if (!active || !snapshot || petLifeCompanionId !== active.id) return;
   appRoot?.querySelectorAll<HTMLButtonElement>("[data-life-action]").forEach((button) => {
     button.addEventListener("click", async () => {
       const action = button.dataset.lifeAction ?? "";
@@ -485,7 +487,7 @@ function bindPetLife(): void {
           });
           if (action === "nap" || action === "wake") await refreshData();
         } else {
-          petLifeSnapshot = applyLocalPetAction(petLifeSnapshot, action, item, friend ? {id:friend.id,name:friend.name} : undefined);
+          petLifeSnapshot = applyLocalPetAction(snapshot, action, item, friend ? {id:friend.id,name:friend.name} : undefined);
           if (action === "nap" || action === "wake") {
             companions = companions.map((item) => ({ ...item, resting: item.id === active.id ? action === "nap" : item.resting }));
             localStorage.setItem("bean-lyf-companions", JSON.stringify(companions));
@@ -510,7 +512,7 @@ function bindPetLife(): void {
       if (isDesktop) petLifeSnapshot = await invoke<PetLifeSnapshot>("set_pet_routine", {
         companionId: active.id, wakeHour, sleepHour, playMinutes,
       });
-      else petLifeSnapshot = applyLocalRoutine(petLifeSnapshot, wakeHour, sleepHour, playMinutes);
+      else petLifeSnapshot = applyLocalRoutine(snapshot, wakeHour, sleepHour, playMinutes);
       saveBrowserPetLife(); renderShell(); toast("Daily routine saved.");
     } catch (error) { toast("Could not save routine: " + String(error)); }
   });
@@ -520,7 +522,7 @@ function bindPetLife(): void {
       if (!theme) return;
       try {
         if (isDesktop) petLifeSnapshot = await invoke<PetLifeSnapshot>("set_pet_home_theme", {companionId:active.id,theme});
-        else petLifeSnapshot = applyLocalHomeTheme(petLifeSnapshot, theme);
+        else petLifeSnapshot = applyLocalHomeTheme(snapshot, theme);
         saveBrowserPetLife(); renderShell(); toast("Pet home theme updated.");
       } catch (error) { toast("Could not update home: " + String(error)); }
     });
