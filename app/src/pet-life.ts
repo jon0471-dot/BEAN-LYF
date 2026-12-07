@@ -88,6 +88,9 @@ export function applyLocalPetAction(
     case "nap":
       state.needs.energy = clamp(state.needs.energy + 34); state.currentActivity = "taking a nap";
       title = "A peaceful nap"; detail = "Your companion had time to recharge."; memory = "Enjoyed a peaceful nap"; break;
+    case "wake":
+      state.needs.energy = clamp(state.needs.energy + 12); state.currentActivity = "waking up";
+      title = "Good morning"; detail = "Your companion is ready to spend time with you."; memory = "Woke up for a new day"; break;
     case "clean":
       state.needs.cleanliness = clamp(state.needs.cleanliness + 42); awardXp(state, 3);
       state.currentActivity = "fresh and tidy"; title = "Fresh and tidy"; detail = "A little care made your companion feel fresh."; memory = "Had a freshen-up"; break;
