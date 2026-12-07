@@ -724,12 +724,14 @@ class LocalAIPlatform:
         assert self.registry is not None and self.router is not None
         async for event in self.image_runtime.generate(request, cancel):
             if isinstance(event, ImageResult):
-                model = self.registry.get(request.model_id, request.version)
                 output_path = self.image_runtime.store.verify(event)
-                self.router.record_success(
-                    "LAXII", model, self.image_runtime.backend.backend_id,
-                    request.prompt.encode("utf-8"), output_path.read_bytes(),
-                )
+                backend = self.image_runtime.backend
+                if backend.proof_eligible:
+                    model = self.registry.get(request.model_id, request.version)
+                    self.router.record_success(
+                        "LAXII", model, backend.backend_id,
+                        request.prompt.encode("utf-8"), output_path.read_bytes(),
+                    )
             yield event
 
     async def generate_creature_artwork(self, model_id: str, brief: CreatureVisualBrief,
