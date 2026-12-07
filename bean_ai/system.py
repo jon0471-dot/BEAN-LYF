@@ -743,7 +743,7 @@ class LocalAIPlatform:
                 raise RuntimeError(f"{specialist_id} route unavailable: {route.reason}")
             selected_model = model_id or route.model.manifest.model_id
             if selected_model != route.model.manifest.model_id:
-                raise RuntimeError("Selected model is not the unique configured RIISHE route")
+                raise RuntimeError(f"Selected model is not the unique configured {specialist_id} route")
             assert isinstance(self.riishe_provider, LocalRuntimeProvider)
             self.riishe_provider.model_id = selected_model
             callback = self.riishe_provider.stream
