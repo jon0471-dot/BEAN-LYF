@@ -146,7 +146,9 @@ fn launch_ai_worker(app: &AppHandle, data_dir: &Path) -> Result<AiChild, String>
         if let Ok(digest) = fs::read_to_string(&image_hash) {
             let digest = digest.trim();
             if digest.len() == 64
-                && digest.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                && digest
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
             {
                 cmd.arg("--image-cli")
                     .arg(&image_cli)
