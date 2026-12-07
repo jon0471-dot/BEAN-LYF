@@ -78,8 +78,9 @@ let selectedPreset = "beryl";
 let selectedPromptCategory = "wonder-beasts";
 
 interface FreePromptIdea { id: string; name: string; concept: string; prompt: string; }
+interface FreePromptCategorySeed { id: string; label: string; icon: string; style: string; note: string; ideas: Array<[string, string, string]>; }
 interface FreePromptCategory { id: string; label: string; icon: string; style: string; note: string; ideas: FreePromptIdea[]; }
-const FREE_PROMPT_CATEGORIES: FreePromptCategory[] = [
+const FREE_PROMPT_CATEGORY_SEEDS: FreePromptCategorySeed[] = [
   { id:"wonder-beasts", label:"Wonder Beasts", icon:"✧", style:"whimsical fantasy creature mascot", note:"Impossible little creatures with big personalities.", ideas:[
     ["waffle-wyrm","Waffle Wyrm","A tiny cinnamon dragon whose scale plates look like crisp waffles and whose nostrils puff maple-scented clouds."],
     ["sir-hopsalot","Sir Hops-a-Lot","A round moon rabbit knight in a teacup-sized acorn helmet, carrying a ridiculously tiny foam sword."],
@@ -201,12 +202,13 @@ const FREE_PROMPT_CATEGORIES: FreePromptCategory[] = [
     ["clank-sprout","Clank Sprout","A garden helper robot with a watering-can backpack, soft moss patches and a seedling growing from its head."]
   ]}
 ];
-for (const category of FREE_PROMPT_CATEGORIES) {
-  category.ideas = category.ideas.map(([id,name,concept]) => ({
+const FREE_PROMPT_CATEGORIES: FreePromptCategory[] = FREE_PROMPT_CATEGORY_SEEDS.map((category) => ({
+  ...category,
+  ideas: category.ideas.map(([id, name, concept]) => ({
     id, name, concept,
     prompt: `Create an original ${category.style} named "${name}" for the BEAN LYF free companion collection. Design: ${concept} Render one complete, full-body character, centered and isolated, with a clear readable silhouette, expressive friendly face, polished premium character-concept art, soft studio lighting, crisp details and charming proportions. Transparent background, PNG with clean alpha edges. No scenery, no platform, no frame, no lettering, no logo, no watermark, no extra characters. Keep the entire character inside the canvas and readable as a small desktop pet.`
-  }));
-}
+  }))
+}));
 const promptCount = FREE_PROMPT_CATEGORIES.reduce((count, category) => count + category.ideas.length, 0);
 if(FREE_PROMPT_CATEGORIES.length!==10 || FREE_PROMPT_CATEGORIES.some(category=>category.ideas.length!==10) || promptCount!==100) throw new Error("Prompt collection count must be exactly 10 categories x 10 ideas.");
 
