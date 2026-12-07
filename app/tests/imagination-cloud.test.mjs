@@ -12,7 +12,7 @@ const js = ts.transpileModule(cloudSource, { compilerOptions: {
 } }).outputText;
 const tick = () => new Promise(resolve => setTimeout(resolve, 30));
 
-test("pet click opens the adjacent Imagination Cloud, sends through local RIISHE, and Escape collapses it", async () => {
+test("pet click opens the adjacent Imagination Cloud, routes to the selected local specialist, and Escape collapses it", async () => {
   assert.match(mainSource, /id="imagination-cloud"/);
   assert.match(mainSource, /data-cloud-toggle/);
   const dom = new JSDOM('<!doctype html><body data-surface="companion"><div id="app">' +
@@ -59,7 +59,7 @@ test("pet click opens the adjacent Imagination Cloud, sends through local RIISHE
         operational: false, route_available: false, chat_supported: false, chat_available: false, reason: "No image route" }
     ] };
     if (args.method === "specialist.chat.start") return { status: "accepted", request_id: "request-1" };
-    if (args.method === "chat.poll") return { status: "completed", events: [{ kind: "token", text: "Hello from RIISHE." }], has_more: false };
+    if (args.method === "chat.poll") return { status: "completed", events: [{ kind: "token", text: "Hello from GIFTZ." }], has_more: false };
     return { status: "closed" };
   };
   dom.window.__isTauri = () => true;
