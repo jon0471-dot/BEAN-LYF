@@ -262,9 +262,7 @@ function petLifePageMarkup(): string {
     `<button class="pet-chip ${life.homeTheme === theme ? "selected" : ""}" type="button" data-home-theme="${theme}">${theme[0].toUpperCase() + theme.slice(1)}</button>`
   ).join("");
   const xpProgress = life.level >= 50 ? 100 : Math.round((life.experience / (life.level * 100)) * 100);
-  const hour = new Date().getHours();
-  const routineLabel = hour >= life.routine.sleepHour || hour < life.routine.wakeHour
-    ? "Quiet time" : hour < life.routine.wakeHour + 2 ? "Morning hello" : "Little adventures";
+  const routineLabel = life.routinePhase || "Little adventures";
   return `
     <div class="page-intro pet-life-intro"><div class="eyebrow">YOUR PET'S WORLD</div><h1>${escapeHtml(active.name)}'s <em>little life.</em></h1><p class="lead">Care for them, play together, build memories and watch their personality shine.</p></div>
     <section class="pet-life-hero" data-home-theme-current="${escapeHtml(life.homeTheme)}">
@@ -319,7 +317,21 @@ async function loadPetLife(): Promise<void> {
       petLifeSnapshot = await invoke<PetLifeSnapshot>("pet_life_state", { companionId: active.id });
     } else {
       const saved = localStorage.getItem("bean-lyf-life:" + active.id);
-      petLifeSnapshot = saved ? JSON.parse(saved) as PetLifeSnapshot : defaultPetLife();
+      if (saved) {
+        const defaults = defaultPetLife();
+        const parsed = JSON.parse(saved) as Partial<PetLifeSnapshot>;
+        petLifeSnapshot = {
+          ...defaults, ...parsed,
+          needs: { ...defaults.needs, ...parsed.needs },
+          routine: { ...defaults.routine, ...parsed.routine },
+          routinePhase: parsed.routinePhase ?? defaults.routinePhase,
+          memories: parsed.memories ?? defaults.memories,
+          diary: parsed.diary ?? defaults.diary,
+          friends: parsed.friends ?? defaults.friends,
+          unlockedItems: parsed.unlockedItems ?? defaults.unlockedItems,
+          equippedItems: parsed.equippedItems ?? defaults.equippedItems,
+        };
+      } else petLifeSnapshot = defaultPetLife();
     }
     petLifeCompanionId = active.id;
     if (currentPage === "pet-life") renderShell();
