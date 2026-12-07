@@ -15,9 +15,9 @@ The Imagination Cloud is the everyday personal-assistant surface attached to the
 
 ## Assistant bridge and current boundary
 
-The cloud calls the same private Tauri riishe_request / Python child-process bridge as the full-page Pet Creation experience. It uses the existing bounded chat start/poll/cancel/close protocol and does not claim a reply until local generation returns tokens.
+The cloud calls the same private Tauri riishe_request / Python child-process bridge as the full-page Pet Creation experience. Both surfaces use the shared specialists.list and specialist.chat.start methods, followed by the same bounded poll/cancel/close protocol. The selector is populated from the live local route catalog rather than a hardcoded list of working models.
 
-This milestone establishes the floating chat surface and its RIISHE conversation path. It does not claim that GIFTZ, LAXII, JAZMII, NIIKI, or GANGZII production runtimes are connected to this interface yet. Those specialist capabilities must use the shared BEAN AI orchestration layer and be enabled only when their real local runtimes and actions are verified.
+The desktop gateway reports all six official specialist roles, their owned modalities, route state and text-chat support. RIISHE retains the approved desktop model lock. GIFTZ text chat uses its own specialist route and coding-focused system prompt when a compatible local model/backend is registered. A configured route is not described as operational until actual local inference completes and records proof. LAXII image, JAZMII video, NIIKI image/video and GANGZII audio capabilities are not sent through text chat; they require their own modality-specific UI and action paths.
 
 ## Transparency and accessibility
 
