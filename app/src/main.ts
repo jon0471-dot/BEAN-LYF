@@ -341,7 +341,7 @@ function petHomePageMarkup(): string {
     `<div class="pet-room-object object-${item.slot}" aria-label="${item.name}" title="${item.name}">${item.icon}</div>`
   ).join("");
   const windowMarkup = life.roomFurniture.includes("window")
-    ? '${windowMarkup}'
+    ? '<div class="pet-room-window-frame"><span class="window-pane pane-one"></span><span class="window-pane pane-two"></span><span class="window-sky-sun"></span></div>'
     : "";
   const toysMarkup = toys.map((toy) =>
     `<button class="pet-toy-card ${life.favoriteToy === toy.id ? "favorite" : ""}" type="button" data-home-toy="${toy.id}" aria-label="Play with ${toy.name}"><span class="pet-toy-icon">${toy.icon}</span><strong>${toy.name}</strong><small>${toy.detail}</small><span class="pet-toy-action">Play together ↗</span></button>`
@@ -350,7 +350,6 @@ function petHomePageMarkup(): string {
     `<button class="pet-furniture-chip ${life.roomFurniture.includes(item.id) ? "placed" : ""}" type="button" data-home-furniture="${item.id}" aria-pressed="${life.roomFurniture.includes(item.id)}"><span>${item.icon}</span><strong>${item.name}</strong><small>${life.roomFurniture.includes(item.id) ? "In the room · Remove" : "Add to room"}</small></button>`
   ).join("");
   const toyIcon = toys.find((toy) => toy.id === life.lastToyPlayed)?.icon ?? "";
-  const toyName = toys.find((toy) => toy.id === life.lastToyPlayed)?.name ?? "No toy yet";
   const personality = analyzePersonality(active.personality).primaryTrait;
   return `
     <div class="page-intro pet-home-intro">
@@ -368,7 +367,7 @@ function petHomePageMarkup(): string {
       <div class="pet-room-scene theme-${escapeHtml(life.homeTheme)} trait-${escapeHtml(personality)}" data-last-toy="${escapeHtml(life.lastToyPlayed ?? "")}">
         <div class="pet-room-wall"></div>
         <div class="pet-room-window-glow"></div>
-        <div class="pet-room-window-frame"><span class="window-pane pane-one"></span><span class="window-pane pane-two"></span><span class="window-sky-sun"></span></div>
+        ${windowMarkup}
         <div class="pet-room-wall-art">✦</div>
         <div class="pet-room-props">${props}</div>
         <div class="pet-room-companion">
