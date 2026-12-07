@@ -83,7 +83,8 @@ test("accessories unlock as pets grow and can be equipped", () => {
 
 test("waking a pet restores energy and records a memory", () => {
   const initial = petLife.defaultPetLife();
-  const sleeping = petLife.applyLocalPetAction(initial, "nap");
+  const tired = { ...initial, needs: { ...initial.needs, energy: 40 } };
+  const sleeping = petLife.applyLocalPetAction(tired, "nap");
   const awake = petLife.applyLocalPetAction(sleeping, "wake");
   assert.ok(awake.needs.energy > sleeping.needs.energy);
   assert.equal(awake.currentActivity, "waking up");
