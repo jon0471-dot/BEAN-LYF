@@ -90,3 +90,25 @@ test("waking a pet restores energy and records a memory", () => {
   assert.equal(awake.currentActivity, "waking up");
   assert.match(awake.memories[0].text, /Woke up/);
 });
+
+test("Pet Home toys save play counts, favourite toy and personality rewards", () => {
+  const initial = petLife.defaultPetLife();
+  const played = petLife.applyLocalPetAction(initial, "play_toy", "puzzle");
+  assert.equal(played.toyPlayCount, 1);
+  assert.equal(played.favoriteToy, "puzzle");
+  assert.equal(played.lastToyPlayed, "puzzle");
+  assert.ok(played.needs.fun > initial.needs.fun);
+  assert.ok(played.bond > initial.bond);
+  assert.equal(played.diary[0].title, "Toy time");
+  assert.throws(() => petLife.applyLocalPetAction(initial, "play_toy", "laser"));
+});
+
+test("Pet Home furniture can be placed and removed", () => {
+  const initial = petLife.defaultPetLife();
+  assert.ok(initial.roomFurniture.includes("bed"));
+  const withoutBed = petLife.applyLocalPetAction(initial, "decorate", "bed");
+  assert.ok(!withoutBed.roomFurniture.includes("bed"));
+  const withLamp = petLife.applyLocalPetAction(withoutBed, "decorate", "lamp");
+  assert.ok(withLamp.roomFurniture.includes("lamp"));
+  assert.throws(() => petLife.applyLocalPetAction(withLamp, "decorate", "pool"));
+});
