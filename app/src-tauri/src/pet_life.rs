@@ -510,7 +510,7 @@ pub fn interact(
     };
 
     add_memory(&mut state, memory, &stamp);
-    add_diary(&mut state, title, detail, &stamp);
+    add_diary(&mut state, &title, &detail, &stamp);
     state.mood = mood_for(&state.needs).to_string();
     store(db, id, &state)?;
     Ok(state)
