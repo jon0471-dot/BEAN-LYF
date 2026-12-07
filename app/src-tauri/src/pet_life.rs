@@ -652,6 +652,46 @@ mod tests {
     }
 
     #[test]
+    fn toy_play_updates_needs_bond_favourite_and_diary() {
+        let db = db_with_two_pets();
+        let initial = snapshot(&db, "one").unwrap();
+        let after = interact(&db, "one", "play_toy", Some("puzzle"), None).unwrap();
+        assert!(after.needs.fun > initial.needs.fun);
+        assert!(after.bond > initial.bond);
+        assert_eq!(after.toy_play_count, 1);
+        assert_eq!(after.favorite_toy.as_deref(), Some("puzzle"));
+        assert_eq!(after.last_toy_played.as_deref(), Some("puzzle"));
+        assert!(after.memories[0].text.contains("puzzle"));
+        assert!(interact(&db, "one", "play_toy", Some("laser"), None).is_err());
+    }
+
+    #[test]
+    fn room_furniture_can_be_added_and_removed() {
+        let db = db_with_two_pets();
+        let initial = snapshot(&db, "one").unwrap();
+        assert!(initial.room_furniture.contains(&"bed".to_string()));
+        let removed = interact(&db, "one", "decorate", Some("bed"), None).unwrap();
+        assert!(!removed.room_furniture.contains(&"bed".to_string()));
+        let added = interact(&db, "one", "decorate", Some("lamp"), None).unwrap();
+        assert!(added.room_furniture.contains(&"lamp".to_string()));
+        assert!(interact(&db, "one", "decorate", Some("pool"), None).is_err());
+    }
+
+    #[test]
+    fn older_pet_life_json_receives_new_home_defaults() {
+        let mut legacy = serde_json::to_value(PetLifeSnapshot::default()).unwrap();
+        let object = legacy.as_object_mut().unwrap();
+        object.remove("toyPlayCount");
+        object.remove("favoriteToy");
+        object.remove("lastToyPlayed");
+        object.remove("roomFurniture");
+        let restored: PetLifeSnapshot = serde_json::from_value(legacy).unwrap();
+        assert_eq!(restored.toy_play_count, 0);
+        assert!(restored.favorite_toy.is_none());
+        assert!(restored.room_furniture.contains(&"bed".to_string()));
+    }
+
+    #[test]
     fn accessory_unlocks_are_checked() {
         let db = db_with_two_pets();
         assert!(interact(&db, "one", "equip", Some("crown"), None).is_err());
