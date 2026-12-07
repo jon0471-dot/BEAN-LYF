@@ -303,3 +303,58 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
   .free-creature-tile { padding: 10px 6px; }
   .free-creature-tile img { width: 88px; height: 88px; }
 }
+
+
+/* Personality-led companion motion: small, interruptible reactions on the floating pet. */
+.personality-feedback {
+  grid-column: 1 / -1;
+  margin: 7px 0 0;
+  color: #aeb7a8;
+  font-size: 10px;
+  line-height: 1.55;
+}
+#floating-creature.behaviour-playing { transform-origin: 50% 88%; }
+#floating-creature[data-behaviour="peek"].behaviour-playing { animation: lyf-peek .95s ease both; }
+#floating-creature[data-behaviour="tilt"].behaviour-playing,
+#floating-creature[data-behaviour="glance"].behaviour-playing { animation: lyf-tilt .8s ease both; }
+#floating-creature[data-behaviour="investigate"].behaviour-playing { animation: lyf-investigate 1.1s ease both; }
+#floating-creature[data-behaviour="bounce"].behaviour-playing,
+#floating-creature[data-behaviour="hop"].behaviour-playing { animation: lyf-hop .85s cubic-bezier(.2,.8,.3,1) both; }
+#floating-creature[data-behaviour="wiggle"].behaviour-playing,
+#floating-creature[data-behaviour="silly"].behaviour-playing,
+#floating-creature[data-behaviour="laugh"].behaviour-playing { animation: lyf-wiggle .9s ease both; }
+#floating-creature[data-behaviour="dance"].behaviour-playing,
+#floating-creature[data-behaviour="spin"].behaviour-playing { animation: lyf-spin 1.15s ease both; }
+#floating-creature[data-behaviour="soft-bob"].behaviour-playing,
+#floating-creature[data-behaviour="float"].behaviour-playing,
+#floating-creature[data-behaviour="breathe"].behaviour-playing { animation: lyf-float 1.4s ease both; }
+#floating-creature[data-behaviour="slow-blink"].behaviour-playing { animation: lyf-slow-blink .8s ease both; }
+#floating-creature[data-behaviour="nuzzle"].behaviour-playing,
+#floating-creature[data-behaviour="heart"].behaviour-playing { animation: lyf-nuzzle .95s ease both; }
+#floating-creature[data-behaviour="wave"].behaviour-playing,
+#floating-creature[data-behaviour="cheer"].behaviour-playing,
+#floating-creature[data-behaviour="proud"].behaviour-playing { animation: lyf-proud 1s ease both; }
+#floating-creature[data-behaviour="stretch"].behaviour-playing { animation: lyf-stretch 1s ease both; }
+#floating-creature[data-behaviour="hide"].behaviour-playing,
+#floating-creature[data-behaviour="doze"].behaviour-playing { animation: lyf-hide 1.1s ease both; }
+#floating-creature[data-behaviour="tumble"].behaviour-playing { animation: lyf-tumble 1.1s ease both; }
+#floating-creature[data-behaviour="yawn"].behaviour-playing { animation: lyf-yawn 1.2s ease both; }
+#floating-creature[data-behaviour="look"].behaviour-playing { animation: lyf-look .8s ease both; }
+@keyframes lyf-peek { 0%,100%{transform:translateY(0)}35%{transform:translate(8px,-8px) rotate(7deg)}70%{transform:translate(-3px,1px) rotate(-3deg)} }
+@keyframes lyf-tilt { 0%,100%{transform:rotate(0)}35%{transform:rotate(-10deg) translateY(-3px)}70%{transform:rotate(7deg)} }
+@keyframes lyf-investigate { 0%,100%{transform:translateY(0) scale(1)}35%{transform:translateY(-7px) scale(1.04)}65%{transform:translateY(2px) scale(.98)} }
+@keyframes lyf-hop { 0%,100%{transform:translateY(0) rotate(0)}38%{transform:translateY(-27px) rotate(-7deg)}70%{transform:translateY(2px) rotate(5deg)} }
+@keyframes lyf-wiggle { 0%,100%{transform:rotate(0)}20%{transform:rotate(-9deg) translateY(-3px)}40%{transform:rotate(9deg)}60%{transform:rotate(-7deg)}80%{transform:rotate(5deg)} }
+@keyframes lyf-spin { 0%{transform:rotate(0) scale(1)}45%{transform:rotate(190deg) scale(1.08)}100%{transform:rotate(360deg) scale(1)} }
+@keyframes lyf-float { 0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-9px) scale(1.025)} }
+@keyframes lyf-slow-blink { 0%,100%{transform:scaleY(1)}45%{transform:scaleY(.86) translateY(2px)} }
+@keyframes lyf-nuzzle { 0%,100%{transform:translateX(0) rotate(0)}35%{transform:translateX(-7px) rotate(-8deg)}70%{transform:translateX(5px) rotate(5deg)} }
+@keyframes lyf-proud { 0%,100%{transform:translateY(0) scale(1)}35%{transform:translateY(-8px) scale(1.07)}70%{transform:translateY(0) scale(1.02)} }
+@keyframes lyf-stretch { 0%,100%{transform:scale(1)}45%{transform:scale(1.1,.92) translateY(-4px)}75%{transform:scale(.96,1.05)} }
+@keyframes lyf-hide { 0%,100%{transform:translateY(0) scale(1);opacity:1}45%{transform:translateY(10px) scale(.88);opacity:.75} }
+@keyframes lyf-tumble { 0%,100%{transform:rotate(0) translateY(0)}35%{transform:rotate(25deg) translateY(5px)}70%{transform:rotate(-18deg) translateY(-5px)} }
+@keyframes lyf-yawn { 0%,100%{transform:scale(1)}40%{transform:scale(1.08,.92) translateY(3px)}70%{transform:scale(.97,1.04)} }
+@keyframes lyf-look { 0%,100%{transform:translateX(0)}30%{transform:translateX(8px)}65%{transform:translateX(-7px)} }
+@media (prefers-reduced-motion: reduce) {
+  #floating-creature.behaviour-playing { animation: none !important; }
+}
