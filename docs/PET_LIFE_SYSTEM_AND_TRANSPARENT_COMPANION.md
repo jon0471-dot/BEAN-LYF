@@ -7,7 +7,7 @@ Pet Life is a local companion-life layer shared by every saved companion identit
 ### Implemented in this milestone
 
 - **Needs and emotions:** fullness, energy, fun and freshness values. The displayed mood is derived from these needs.
-- **Care and activities:** pet/greet, feed, play, nap, clean, train and celebrate actions update needs, bond, experience, activity, memories and diary entries.
+- **Care and activities:** pet/greet, feed, play, nap/wake, clean, train and celebrate actions update needs, bond, experience, activity, memories and diary entries.
 - **Gentle offline progression:** needs decay slowly and are capped to a maximum of 12 hours of catch-up when the profile is next opened. A companion cannot die, be deleted or enter a permanent fail state because the owner was away.
 - **Daily rhythm:** owners can choose wake hour, bedtime and play duration. The app derives a quiet-time, morning-hello or adventure phase using the device's local clock. It is descriptive and does not force actions.
 - **Friendship:** two saved companions can visit. Friend links and affinity are recorded on both desktop profiles.
