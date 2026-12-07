@@ -440,6 +440,16 @@ mod tests {
     }
 
     #[test]
+    fn waking_restores_energy_and_is_saved_to_the_diary() {
+        let db = db_with_two_pets();
+        let sleeping = interact(&db, "one", "nap", None, None).unwrap();
+        let awake = interact(&db, "one", "wake", None, None).unwrap();
+        assert!(awake.needs.energy > sleeping.needs.energy);
+        assert_eq!(awake.current_activity, "waking up");
+        assert!(awake.memories[0].text.contains("Woke up"));
+    }
+
+    #[test]
     fn accessory_unlocks_are_checked() {
         let db = db_with_two_pets();
         assert!(interact(&db, "one", "equip", Some("crown"), None).is_err());
