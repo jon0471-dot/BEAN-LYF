@@ -14,6 +14,7 @@ use tauri::{webview::WebviewWindowBuilder, AppHandle, Manager, State, WebviewUrl
 use uuid::Uuid;
 mod artwork;
 mod collection;
+mod pet_life;
 
 // The only bridge is a private child pipe. Never bind a desktop HTTP listener.
 const AI_MAX_LINE: u64 = 65536;
@@ -349,6 +350,7 @@ fn open_database(data_dir: &PathBuf) -> Result<Connection, Box<dyn std::error::E
         artwork::migrate(&connection)?;
     }
     collection::migrate(&connection)?;
+    pet_life::migrate(&connection)?;
     Ok(connection)
 }
 
@@ -964,6 +966,83 @@ fn close_companion_window(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+fn pet_life_state(
+    companion_id: String,
+    state: State<'_, AppState>,
+) -> Result<pet_life::PetLifeSnapshot, String> {
+    let connection = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
+    pet_life::snapshot(&connection, &companion_id)
+}
+
+#[tauri::command]
+fn pet_life_action(
+    companion_id: String,
+    action: String,
+    item: Option<String>,
+    target_companion_id: Option<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<pet_life::PetLifeSnapshot, String> {
+    let mut connection = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
+    let snapshot = pet_life::interact(
+        &connection,
+        &companion_id,
+        &action,
+        item.as_deref(),
+        target_companion_id.as_deref(),
+    )?;
+    if action == "nap" || action == "wake" {
+        set_resting_state(&mut connection, &companion_id, action == "nap")?;
+        if let Some(window) = app.get_webview_window("companion") {
+            window
+                .eval("window.location.reload()")
+                .map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn set_pet_routine(
+    companion_id: String,
+    wake_hour: u8,
+    sleep_hour: u8,
+    play_minutes: u8,
+    state: State<'_, AppState>,
+) -> Result<pet_life::PetLifeSnapshot, String> {
+    let connection = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
+    pet_life::set_routine(
+        &connection,
+        &companion_id,
+        wake_hour,
+        sleep_hour,
+        play_minutes,
+    )
+}
+
+#[tauri::command]
+fn set_pet_home_theme(
+    companion_id: String,
+    theme: String,
+    state: State<'_, AppState>,
+) -> Result<pet_life::PetLifeSnapshot, String> {
+    let connection = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
+    pet_life::set_home_theme(&connection, &companion_id, &theme)
+}
+
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
@@ -996,6 +1075,10 @@ pub fn run() {
             open_main_window,
             close_companion_window,
             set_companion_always_on_top,
+            pet_life_state,
+            pet_life_action,
+            set_pet_routine,
+            set_pet_home_theme,
             riishe_request,
             artwork_state,
             artwork_preview,

@@ -1,0 +1,607 @@
+//! Local, persistent companion life simulation: needs, routines, memories, friendships and rewards.
+use chrono::{DateTime, Local, SecondsFormat, Timelike, Utc};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+const STARTER_ITEMS: &[&str] = &["cap", "glasses", "scarf", "bow"];
+const ALL_ITEMS: &[&str] = &["cap", "glasses", "scarf", "bow", "crown", "backpack"];
+const HOME_THEMES: &[&str] = &["cozy", "meadow", "moonlit", "sunny", "rainy"];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Needs {
+    pub hunger: u8,
+    pub energy: u8,
+    pub fun: u8,
+    pub cleanliness: u8,
+}
+impl Default for Needs {
+    fn default() -> Self {
+        Self {
+            hunger: 86,
+            energy: 88,
+            fun: 82,
+            cleanliness: 96,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Routine {
+    pub wake_hour: u8,
+    pub sleep_hour: u8,
+    pub play_minutes: u8,
+}
+impl Default for Routine {
+    fn default() -> Self {
+        Self {
+            wake_hour: 8,
+            sleep_hour: 22,
+            play_minutes: 20,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PetMemory {
+    pub id: String,
+    pub text: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiaryEntry {
+    pub id: String,
+    pub title: String,
+    pub detail: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Friendship {
+    pub companion_id: String,
+    pub name: String,
+    pub affinity: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PetLifeSnapshot {
+    pub needs: Needs,
+    pub mood: String,
+    pub bond: u8,
+    pub level: u32,
+    pub experience: u32,
+    pub total_interactions: u32,
+    pub routine: Routine,
+    pub routine_phase: String,
+    pub current_activity: String,
+    pub home_theme: String,
+    pub unlocked_items: Vec<String>,
+    pub equipped_items: Vec<String>,
+    pub friends: Vec<Friendship>,
+    pub memories: Vec<PetMemory>,
+    pub diary: Vec<DiaryEntry>,
+}
+
+impl Default for PetLifeSnapshot {
+    fn default() -> Self {
+        Self {
+            needs: Needs::default(),
+            mood: "content".into(),
+            bond: 0,
+            level: 1,
+            experience: 0,
+            total_interactions: 0,
+            routine: Routine::default(),
+            routine_phase: "morning hello".into(),
+            current_activity: "wandering".into(),
+            home_theme: "cozy".into(),
+            unlocked_items: STARTER_ITEMS.iter().map(|item| item.to_string()).collect(),
+            equipped_items: Vec::new(),
+            friends: Vec::new(),
+            memories: Vec::new(),
+            diary: Vec::new(),
+        }
+    }
+}
+
+pub fn migrate(db: &Connection) -> Result<(), String> {
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS companion_life (
+            companion_id TEXT PRIMARY KEY NOT NULL REFERENCES companions(id) ON DELETE CASCADE,
+            state_json TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );",
+    )
+    .map_err(|error| error.to_string())
+}
+
+fn now() -> String {
+    Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+fn clamp(value: i32) -> u8 {
+    value.clamp(0, 100) as u8
+}
+
+fn ensure_companion(db: &Connection, id: &str) -> Result<(), String> {
+    let exists: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM companions WHERE id=?1)",
+            [id],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    if exists {
+        Ok(())
+    } else {
+        Err("Companion not found".into())
+    }
+}
+
+fn store(db: &Connection, id: &str, state: &PetLifeSnapshot) -> Result<(), String> {
+    let encoded =
+        serde_json::to_string(state).map_err(|_| "Could not encode companion life state")?;
+    db.execute(
+        "INSERT INTO companion_life(companion_id,state_json,updated_at) VALUES (?1,?2,?3)
+         ON CONFLICT(companion_id) DO UPDATE SET state_json=excluded.state_json,updated_at=excluded.updated_at",
+        params![id, encoded, now()],
+    ).map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+fn mood_for(needs: &Needs) -> &'static str {
+    if needs.energy < 22 {
+        "sleepy"
+    } else if needs.hunger < 22 {
+        "hungry"
+    } else if needs.fun < 22 {
+        "bored"
+    } else if needs.cleanliness < 22 {
+        "messy"
+    } else if needs.hunger > 75 && needs.energy > 75 && needs.fun > 75 {
+        "happy"
+    } else {
+        "content"
+    }
+}
+
+fn add_memory(state: &mut PetLifeSnapshot, text: String, created_at: &str) {
+    state.memories.insert(
+        0,
+        PetMemory {
+            id: Uuid::new_v4().to_string(),
+            text,
+            created_at: created_at.to_string(),
+        },
+    );
+    state.memories.truncate(40);
+}
+
+fn add_diary(state: &mut PetLifeSnapshot, title: &str, detail: &str, created_at: &str) {
+    state.diary.insert(
+        0,
+        DiaryEntry {
+            id: Uuid::new_v4().to_string(),
+            title: title.to_string(),
+            detail: detail.to_string(),
+            created_at: created_at.to_string(),
+        },
+    );
+    state.diary.truncate(90);
+}
+
+pub fn snapshot(db: &Connection, id: &str) -> Result<PetLifeSnapshot, String> {
+    ensure_companion(db, id)?;
+    let stored: Option<(String, String)> = db
+        .query_row(
+            "SELECT state_json,updated_at FROM companion_life WHERE companion_id=?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+
+    let Some((encoded, updated_at)) = stored else {
+        let mut fresh = PetLifeSnapshot::default();
+        fresh.routine_phase = routine_phase(&fresh.routine).to_string();
+        store(db, id, &fresh)?;
+        return Ok(fresh);
+    };
+    let mut state: PetLifeSnapshot = serde_json::from_str(&encoded)
+        .map_err(|_| "Stored companion life data is invalid".to_string())?;
+
+    // A short bounded offline simulation keeps needs alive without punishing long absences.
+    if let Ok(last) = DateTime::parse_from_rfc3339(&updated_at) {
+        let elapsed_hours = (Utc::now() - last.with_timezone(&Utc))
+            .num_minutes()
+            .max(0)
+            .min(720) as f32
+            / 60.0;
+        if elapsed_hours >= 0.05 {
+            state.needs.hunger = clamp(state.needs.hunger as i32 - (elapsed_hours * 1.2) as i32);
+            state.needs.energy = clamp(state.needs.energy as i32 - (elapsed_hours * 0.8) as i32);
+            state.needs.fun = clamp(state.needs.fun as i32 - (elapsed_hours * 1.0) as i32);
+            state.needs.cleanliness =
+                clamp(state.needs.cleanliness as i32 - (elapsed_hours * 0.35) as i32);
+        }
+    }
+    state.mood = mood_for(&state.needs).to_string();
+    state.routine_phase = routine_phase(&state.routine).to_string();
+    store(db, id, &state)?;
+    Ok(state)
+}
+
+fn award_experience(state: &mut PetLifeSnapshot, points: u32) {
+    state.experience = state.experience.saturating_add(points);
+    while state.experience >= state.level.saturating_mul(100) && state.level < 50 {
+        state.experience -= state.level * 100;
+        state.level += 1;
+    }
+    if state.level >= 3 && !state.unlocked_items.iter().any(|item| item == "crown") {
+        state.unlocked_items.push("crown".into());
+    }
+    if state.level >= 5 && !state.unlocked_items.iter().any(|item| item == "backpack") {
+        state.unlocked_items.push("backpack".into());
+    }
+}
+
+pub fn interact(
+    db: &Connection,
+    id: &str,
+    action: &str,
+    item: Option<&str>,
+    target_id: Option<&str>,
+) -> Result<PetLifeSnapshot, String> {
+    let mut state = snapshot(db, id)?;
+    let stamp = now();
+    state.total_interactions = state.total_interactions.saturating_add(1);
+
+    let (title, detail, memory) = match action {
+        "pet" | "greet" => {
+            state.needs.fun = clamp(state.needs.fun as i32 + 7);
+            state.bond = clamp(state.bond as i32 + 3);
+            award_experience(&mut state, 3);
+            state.current_activity = "sharing affection".into();
+            (
+                "A little affection".to_string(),
+                "You spent a warm moment together.".to_string(),
+                "A kind moment with you".to_string(),
+            )
+        }
+        "feed" => {
+            state.needs.hunger = clamp(state.needs.hunger as i32 + 32);
+            award_experience(&mut state, 4);
+            state.current_activity = "enjoying a snack".into();
+            (
+                "Snack time".to_string(),
+                "A favourite snack made the day brighter.".to_string(),
+                "Shared a tasty snack".to_string(),
+            )
+        }
+        "play" | "toy" => {
+            state.needs.fun = clamp(state.needs.fun as i32 + 26);
+            state.needs.energy = clamp(state.needs.energy as i32 - 10);
+            state.needs.hunger = clamp(state.needs.hunger as i32 - 5);
+            state.bond = clamp(state.bond as i32 + 2);
+            award_experience(&mut state, 10);
+            state.current_activity = "playing".into();
+            (
+                "Playtime".to_string(),
+                "You played together and made a new little memory.".to_string(),
+                "Had a fun play session".to_string(),
+            )
+        }
+        "nap" => {
+            state.needs.energy = clamp(state.needs.energy as i32 + 34);
+            state.current_activity = "taking a nap".into();
+            (
+                "A peaceful nap".to_string(),
+                "Your companion had time to recharge.".to_string(),
+                "Enjoyed a peaceful nap".to_string(),
+            )
+        }
+        "wake" => {
+            state.needs.energy = clamp(state.needs.energy as i32 + 12);
+            state.current_activity = "waking up".into();
+            (
+                "Good morning".to_string(),
+                "Your companion is ready to spend time with you.".to_string(),
+                "Woke up for a new day".to_string(),
+            )
+        }
+        "clean" => {
+            state.needs.cleanliness = clamp(state.needs.cleanliness as i32 + 42);
+            award_experience(&mut state, 3);
+            state.current_activity = "fresh and tidy".into();
+            (
+                "Fresh and tidy".to_string(),
+                "A little care made your companion feel fresh.".to_string(),
+                "Had a freshen-up".to_string(),
+            )
+        }
+        "train" => {
+            state.needs.energy = clamp(state.needs.energy as i32 - 8);
+            state.needs.fun = clamp(state.needs.fun as i32 + 5);
+            award_experience(&mut state, 14);
+            state.current_activity = "learning a trick".into();
+            (
+                "A new little trick".to_string(),
+                "Practice helped your companion learn.".to_string(),
+                "Practised a new trick".to_string(),
+            )
+        }
+        "celebrate" => {
+            state.needs.fun = clamp(state.needs.fun as i32 + 12);
+            state.bond = clamp(state.bond as i32 + 2);
+            award_experience(&mut state, 12);
+            state.current_activity = "celebrating".into();
+            (
+                "A little celebration".to_string(),
+                "You celebrated a small victory together.".to_string(),
+                "Celebrated a little victory".to_string(),
+            )
+        }
+        "equip" => {
+            let item = item.ok_or("Choose an accessory first")?;
+            if !ALL_ITEMS.contains(&item) || !state.unlocked_items.iter().any(|owned| owned == item)
+            {
+                return Err("That accessory has not been unlocked".into());
+            }
+            if !state.equipped_items.iter().any(|equipped| equipped == item) {
+                state.equipped_items.push(item.to_string());
+            }
+            (
+                "New look".to_string(),
+                "You changed your companion's accessories.".to_string(),
+                format!("Tried on {item}"),
+            )
+        }
+        "unequip" => {
+            let item = item.ok_or("Choose an accessory first")?;
+            state.equipped_items.retain(|equipped| equipped != item);
+            (
+                "A comfy change".to_string(),
+                "You updated your companion's outfit.".to_string(),
+                format!("Removed {item}"),
+            )
+        }
+        "socialize" => {
+            let friend_id = target_id.ok_or("Choose another companion first")?;
+            if friend_id == id {
+                return Err("A companion cannot visit itself".into());
+            }
+            let friend_name: String = db
+                .query_row(
+                    "SELECT name FROM companions WHERE id=?1",
+                    [friend_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|error| error.to_string())?
+                .ok_or("That companion was not found")?;
+            let affinity = if let Some(friend) = state
+                .friends
+                .iter_mut()
+                .find(|friend| friend.companion_id == friend_id)
+            {
+                friend.affinity = clamp(friend.affinity as i32 + 5);
+                friend.affinity
+            } else {
+                state.friends.push(Friendship {
+                    companion_id: friend_id.into(),
+                    name: friend_name.clone(),
+                    affinity: 5,
+                });
+                5
+            };
+            state.needs.fun = clamp(state.needs.fun as i32 + 14);
+            state.bond = clamp(state.bond as i32 + 1);
+            state.current_activity = format!("visiting {friend_name}");
+            award_experience(&mut state, 8);
+
+            let mut other = snapshot(db, friend_id)?;
+            if let Some(link) = other
+                .friends
+                .iter_mut()
+                .find(|entry| entry.companion_id == id)
+            {
+                link.affinity = clamp(link.affinity as i32 + 5);
+            } else {
+                let owner_name: String = db
+                    .query_row("SELECT name FROM companions WHERE id=?1", [id], |row| {
+                        row.get(0)
+                    })
+                    .map_err(|error| error.to_string())?;
+                other.friends.push(Friendship {
+                    companion_id: id.into(),
+                    name: owner_name,
+                    affinity: 5,
+                });
+            }
+            other.needs.fun = clamp(other.needs.fun as i32 + 10);
+            other.current_activity = "visiting a friend".into();
+            add_memory(
+                &mut other,
+                format!("Spent time with {}", state_name(db, id)?),
+                &stamp,
+            );
+            add_diary(
+                &mut other,
+                "A friend visited",
+                "A companion friend stopped by for a visit.",
+                &stamp,
+            );
+            other.mood = mood_for(&other.needs).to_string();
+            store(db, friend_id, &other)?;
+            let _ = affinity;
+            (
+                "A friend visit".to_string(),
+                format!("Your companion spent time with {friend_name}."),
+                format!("Visited {friend_name}"),
+            )
+        }
+        other => return Err(format!("Unsupported pet activity: {other}")),
+    };
+
+    add_memory(&mut state, memory, &stamp);
+    add_diary(&mut state, title, detail, &stamp);
+    state.mood = mood_for(&state.needs).to_string();
+    store(db, id, &state)?;
+    Ok(state)
+}
+
+fn state_name(db: &Connection, id: &str) -> Result<String, String> {
+    db.query_row("SELECT name FROM companions WHERE id=?1", [id], |row| {
+        row.get(0)
+    })
+    .map_err(|error| error.to_string())
+}
+
+pub fn set_routine(
+    db: &Connection,
+    id: &str,
+    wake_hour: u8,
+    sleep_hour: u8,
+    play_minutes: u8,
+) -> Result<PetLifeSnapshot, String> {
+    if wake_hour > 23 || sleep_hour > 23 || !(5..=90).contains(&play_minutes) {
+        return Err("Routine times or play duration are outside the allowed range".into());
+    }
+    let mut state = snapshot(db, id)?;
+    if wake_hour == sleep_hour {
+        return Err("Wake-up and bedtime must be different".into());
+    }
+    state.routine = Routine {
+        wake_hour,
+        sleep_hour,
+        play_minutes,
+    };
+    state.routine_phase = routine_phase(&state.routine).to_string();
+    let stamp = now();
+    add_diary(
+        &mut state,
+        "Routine updated",
+        "Your companion's daily rhythm was updated.",
+        &stamp,
+    );
+    store(db, id, &state)?;
+    Ok(state)
+}
+
+pub fn set_home_theme(db: &Connection, id: &str, theme: &str) -> Result<PetLifeSnapshot, String> {
+    if !HOME_THEMES.contains(&theme) {
+        return Err("Choose a supported home theme".into());
+    }
+    let mut state = snapshot(db, id)?;
+    state.home_theme = theme.to_string();
+    let stamp = now();
+    add_memory(
+        &mut state,
+        format!("Made a home in the {theme} theme"),
+        &stamp,
+    );
+    add_diary(
+        &mut state,
+        "Home refreshed",
+        &format!("Your companion's home is now {theme}."),
+        &stamp,
+    );
+    store(db, id, &state)?;
+    Ok(state)
+}
+
+/// The current local routine phase is descriptive and never forces a pet to remain awake or active.
+pub fn routine_phase(routine: &Routine) -> &'static str {
+    let hour = Local::now().hour() as u8;
+    let awake = if routine.wake_hour < routine.sleep_hour {
+        hour >= routine.wake_hour && hour < routine.sleep_hour
+    } else {
+        hour >= routine.wake_hour || hour < routine.sleep_hour
+    };
+    if !awake {
+        "quiet time"
+    } else if (hour + 24 - routine.wake_hour) % 24 < 2 {
+        "morning hello"
+    } else {
+        "little adventures"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn db_with_two_pets() -> Connection {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE companions (id TEXT PRIMARY KEY, name TEXT NOT NULL);")
+            .unwrap();
+        db.execute(
+            "INSERT INTO companions(id,name) VALUES ('one','Miso'),('two','Pip')",
+            [],
+        )
+        .unwrap();
+        migrate(&db).unwrap();
+        db
+    }
+
+    #[test]
+    fn needs_interactions_and_diary_are_persisted() {
+        let db = db_with_two_pets();
+        let before = snapshot(&db, "one").unwrap();
+        let after = interact(&db, "one", "play", None, None).unwrap();
+        assert!(after.needs.fun > before.needs.fun);
+        assert!(after.experience > before.experience);
+        assert_eq!(after.diary.len(), 1);
+        assert_eq!(snapshot(&db, "one").unwrap().total_interactions, 1);
+    }
+
+    #[test]
+    fn routine_and_home_choices_are_validated_and_saved() {
+        let db = db_with_two_pets();
+        assert!(set_routine(&db, "one", 8, 8, 20).is_err());
+        let state = set_routine(&db, "one", 7, 22, 30).unwrap();
+        assert_eq!(state.routine.wake_hour, 7);
+        let state = set_home_theme(&db, "one", "moonlit").unwrap();
+        assert_eq!(state.home_theme, "moonlit");
+        assert!(set_home_theme(&db, "one", "unknown").is_err());
+    }
+
+    #[test]
+    fn friends_are_updated_on_both_companion_records() {
+        let db = db_with_two_pets();
+        let first = interact(&db, "one", "socialize", None, Some("two")).unwrap();
+        assert_eq!(first.friends[0].name, "Pip");
+        let second = snapshot(&db, "two").unwrap();
+        assert_eq!(second.friends[0].name, "Miso");
+        assert_eq!(second.needs.fun, 92);
+    }
+
+    #[test]
+    fn waking_restores_energy_and_is_saved_to_the_diary() {
+        let db = db_with_two_pets();
+        let sleeping = interact(&db, "one", "nap", None, None).unwrap();
+        let awake = interact(&db, "one", "wake", None, None).unwrap();
+        assert!(awake.needs.energy > sleeping.needs.energy);
+        assert_eq!(awake.current_activity, "waking up");
+        assert!(awake.memories[0].text.contains("Woke up"));
+    }
+
+    #[test]
+    fn accessory_unlocks_are_checked() {
+        let db = db_with_two_pets();
+        assert!(interact(&db, "one", "equip", Some("crown"), None).is_err());
+        let mut state = snapshot(&db, "one").unwrap();
+        state.level = 3;
+        state.unlocked_items.push("crown".into());
+        store(&db, "one", &state).unwrap();
+        let equipped = interact(&db, "one", "equip", Some("crown"), None).unwrap();
+        assert!(equipped.equipped_items.iter().any(|item| item == "crown"));
+    }
+}

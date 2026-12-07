@@ -13,6 +13,7 @@ async function loadTypeScript(relativePath) {
 
 const behaviour = await loadTypeScript("../src/behavior.ts");
 const catalog = await loadTypeScript("../src/character-catalog.ts");
+const petLife = await loadTypeScript("../src/pet-life.ts");
 
 test("personality text selects the matching behaviour family", () => {
   assert.equal(behaviour.analyzePersonality("goofy, silly and clumsy").primaryTrait, "silly");
@@ -49,4 +50,42 @@ test("first twenty starter character names and lookup remain stable", () => {
   assert.equal(catalog.getStarterCharacter("arin").name, "Arin");
   assert.equal(catalog.getStarterCharacter("hikari").name, "Hikari");
   assert.equal(catalog.getStarterCharacter("not-a-character"), undefined);
+});
+
+test("pet life care actions update needs, bond, levels and diary", () => {
+  const initial = petLife.defaultPetLife();
+  const cared = petLife.applyLocalPetAction(initial, "play");
+  assert.ok(cared.needs.fun > initial.needs.fun);
+  assert.ok(cared.bond > initial.bond);
+  assert.equal(cared.totalInteractions, 1);
+  assert.equal(cared.diary.length, 1);
+  assert.equal(cared.memories.length, 1);
+  assert.equal(initial.totalInteractions, 0);
+});
+
+test("daily routine and home themes validate and persist", () => {
+  const initial = petLife.defaultPetLife();
+  assert.throws(() => petLife.applyLocalRoutine(initial, 8, 8, 20));
+  const routine = petLife.applyLocalRoutine(initial, 7, 22, 30);
+  assert.equal(routine.routine.wakeHour, 7);
+  const home = petLife.applyLocalHomeTheme(routine, "moonlit");
+  assert.equal(home.homeTheme, "moonlit");
+  assert.throws(() => petLife.applyLocalHomeTheme(home, "unknown"));
+});
+
+test("accessories unlock as pets grow and can be equipped", () => {
+  const initial = petLife.defaultPetLife();
+  assert.throws(() => petLife.applyLocalPetAction(initial, "equip", "crown"));
+  const grown = { ...initial, level: 3, unlockedItems: [...initial.unlockedItems, "crown"] };
+  const dressed = petLife.applyLocalPetAction(grown, "equip", "crown");
+  assert.ok(dressed.equippedItems.includes("crown"));
+});
+
+test("waking a pet restores energy and records a memory", () => {
+  const initial = petLife.defaultPetLife();
+  const sleeping = petLife.applyLocalPetAction(initial, "nap");
+  const awake = petLife.applyLocalPetAction(sleeping, "wake");
+  assert.ok(awake.needs.energy > sleeping.needs.energy);
+  assert.equal(awake.currentActivity, "waking up");
+  assert.match(awake.memories[0].text, /Woke up/);
 });
