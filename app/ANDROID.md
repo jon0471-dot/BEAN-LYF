@@ -64,7 +64,7 @@ The first initialization creates the local Android Studio project under `src-tau
 npm run android:dev -- --open
 ```
 
-For a physical device, allow the Tauri Android CLI to select the LAN host (or provide one with its `--host` option). When the mobile CLI supplies `TAURI_DEV_HOST`, Vite listens on the network interface; ordinary desktop development remains loopback-only. Allow the development port through the local firewall only on a trusted network.
+For a physical device, provide the host address reachable from that device with the Tauri CLI `--host` option. Tauri exposes this as `TAURI_DEV_HOST`; Vite binds to that exact address and configures the matching HMR WebSocket on port 1421. Ordinary desktop development remains loopback-only. Allow the development and HMR ports through the local firewall only on a trusted network.
 
 ## Build outputs
 
