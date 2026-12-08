@@ -5,7 +5,7 @@ This guide brings the existing Tauri 2 application to Android without changing t
 ## Scope and platform boundary
 
 - Android uses the existing TypeScript/Vite interface, Rust commands and local SQLite data model.
-- The Android platform config keeps a single main activity and phone-sized window constraints. The transparent floating desktop pet remains a desktop feature.
+- The Android platform config keeps a single main activity and phone-sized window constraints. The transparent floating desktop pet remains a desktop feature. The Rust library entry point is annotated with Tauri's mobile entry-point macro so the generated Android host can invoke the application through its native startup bridge.
 - The Windows-only `riishe-worker.exe` is excluded from the Android bundle. It is not an Android executable and is not launched on Android. A native local Android inference runtime is a separate acceptance milestone; this foundation does not claim RIISHE inference on Android.
 - Generated Android Studio/Gradle files live under `app/src-tauri/gen/android/`. That directory is intentionally ignored by Git; regenerate it from the checked-in Tauri config on a clean checkout.
 - No BEAN-hosted service or paid API is required for the application shell, companion records or local care features.
