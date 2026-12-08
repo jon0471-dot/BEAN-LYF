@@ -10,9 +10,9 @@ use std::{
 use chrono::{SecondsFormat, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, State};
 #[cfg(desktop)]
 use tauri::{webview::WebviewWindowBuilder, WebviewUrl};
+use tauri::{AppHandle, Manager, State};
 use uuid::Uuid;
 mod artwork;
 mod collection;
@@ -1107,10 +1107,7 @@ async fn open_companion_window(app: AppHandle, state: State<'_, AppState>) -> Re
 
 #[cfg(not(desktop))]
 #[tauri::command]
-async fn open_companion_window(
-    _app: AppHandle,
-    _state: State<'_, AppState>,
-) -> Result<(), String> {
+async fn open_companion_window(_app: AppHandle, _state: State<'_, AppState>) -> Result<(), String> {
     Err("The floating companion window is a desktop feature".to_string())
 }
 
