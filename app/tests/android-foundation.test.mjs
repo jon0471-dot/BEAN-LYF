@@ -11,6 +11,7 @@ const rustSource = readFileSync(new URL("src-tauri/src/lib.rs", appRoot), "utf8"
 
 test("Android tasks are exposed without changing dependency versions", () => {
   assert.equal(packageJson.scripts["android:init"], "tauri android init");
+  assert.equal(packageJson.scripts["android:icons"], "tauri icon public/branding/bean-lyf-app-icon.png");
   assert.equal(packageJson.scripts["android:dev"], "tauri android dev");
   assert.equal(packageJson.scripts["android:run"], "tauri android run");
   assert.equal(packageJson.scripts["android:build:apk"], "tauri android build --apk");
