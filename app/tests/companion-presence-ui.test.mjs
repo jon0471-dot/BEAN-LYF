@@ -29,7 +29,7 @@ test("floating pet keeps secondary actions inside one overflow menu", () => {
 
 test("pet click remains the primary chat-cloud entry and pet care controls mount into the menu", () => {
   assert.match(markup, /id="floating-creature"/);
-  assert.match(markup, /Tap your companion to open its chat cloud/);
+  assert.match(behaviorSource, /Tap me to open our chat cloud/);
   assert.match(behaviorSource, /querySelector<HTMLElement>\("\.companion-menu-items"\)/);
   assert.match(behaviorSource, /menuItems\.querySelector<HTMLButtonElement>\("\[data-mood-toggle\]"\)/);
   assert.match(behaviorSource, /petButton\.insertAdjacentElement\("afterend", napButton\)/);
