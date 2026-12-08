@@ -1289,7 +1289,7 @@ pub fn run() {
             creator_save_brief,
             creator_list_briefs,
             creator_delete_brief
-        ])
+        ]);
     #[cfg(desktop)]
     let builder = builder.on_window_event(|window, event| {
             if window.label() != "companion" { return; }
