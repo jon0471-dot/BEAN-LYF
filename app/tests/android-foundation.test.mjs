@@ -30,14 +30,14 @@ test("Android keeps the existing app identity and uses a phone-sized main window
 });
 
 test("Android does not bundle or launch the Windows Python executable", () => {
+  const compact = rustSource.replace(/\\s+/g, " ");
   assert.deepEqual(androidConfig.bundle.resources, []);
-  assert.ok(rustSource.includes("#[cfg(desktop)]"));
-  assert.match(rustSource, /let ai_worker\\s*=\\s*launch_ai_worker/);
-  assert.ok(rustSource.includes("#[cfg(not(desktop))]"));
-  assert.match(rustSource, /let ai_worker:\\s*Option<AiChild>\\s*=\\s*None/);
+  assert.ok(compact.includes("#[cfg(desktop)] let ai_worker = launch_ai_worker"));
+  assert.ok(compact.includes("#[cfg(not(desktop))] let ai_worker: Option<AiChild> = None"));
 });
 
 test("desktop floating-window commands have non-desktop compile-safe counterparts", () => {
+  const compact = rustSource.replace(/\\s+/g, " ");
   const commands = [
     ["fn", "set_companion_always_on_top"],
     ["async fn", "open_companion_window"],
@@ -46,15 +46,11 @@ test("desktop floating-window commands have non-desktop compile-safe counterpart
   ];
   for (const [kind, name] of commands) {
     for (const platform of ["desktop", "not(desktop)"]) {
-      const marker = "#[cfg(" + platform + ")]\\n#[tauri::command]";
-      const markerIndex = rustSource.indexOf(marker);
-      assert.notEqual(markerIndex, -1, "missing " + platform + " command marker for " + name);
-      const signature = kind.replace(/\\s+/g, "\\\\s+") + "\\\\s+" + name + "\\\\s*\\\\(";
-      assert.match(rustSource.slice(markerIndex, markerIndex + 240), new RegExp(signature));
+      const expected = "#[cfg(" + platform + ")] #[tauri::command] " + kind + " " + name + "(";
+      assert.ok(compact.includes(expected), "missing " + platform + " command implementation for " + name);
     }
   }
-  assert.ok(rustSource.includes("#[cfg(desktop)]"));
-  assert.match(rustSource, /let builder = builder\\.on_window_event/);
+  assert.ok(compact.includes("#[cfg(desktop)] let builder = builder.on_window_event"));
 });
 
 test("mobile development binds Vite to the network only when Tauri supplies a mobile host", () => {
