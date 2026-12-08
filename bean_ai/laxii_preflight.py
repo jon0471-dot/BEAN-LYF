@@ -12,7 +12,7 @@ from typing import Sequence
 from .image_runtime import ImageError, ImageModelLock, StableDiffusionCliBackend, verify_model
 from .models import ModelRegistry
 
-_SHA256 = re.compile(r"[0-9a-f]{64}\\Z")
+_SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 
 
 def _reject_symlink_components(label: str, path: Path) -> None:
