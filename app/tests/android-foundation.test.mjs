@@ -81,3 +81,8 @@ test("Windows GUI subsystem metadata is applied only to Windows release builds",
   assert.ok(compact.includes('#![cfg_attr(all(not(debug_assertions),target_os="windows"),windows_subsystem="windows")]'));
   assert.ok(!compact.includes('#![cfg_attr(not(debug_assertions),windows_subsystem="windows")]'));
 });
+
+test("Tauri run function exports the generated mobile entry point", () => {
+  assert.ok(rustSource.includes("#[cfg_attr(mobile, tauri::mobile_entry_point)]"));
+  assert.ok(rustSource.includes("#[cfg_attr(mobile, tauri::mobile_entry_point)]\npub fn run()"));
+});
