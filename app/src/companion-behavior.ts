@@ -26,9 +26,9 @@ function attachLivingBehaviour(): void {
   const bubble = surface.querySelector<HTMLElement>("#companion-bubble");
   const creature = surface.querySelector<HTMLButtonElement>("#floating-creature");
   const petButton = surface.querySelector<HTMLButtonElement>("[data-pet]");
-  const actions = surface.querySelector<HTMLElement>(".companion-window-actions");
+  const menuItems = surface.querySelector<HTMLElement>(".companion-menu-items");
   const companionId = surface.dataset.companionId;
-  if (!bubble || !creature || !petButton || !actions || !companionId) return;
+  if (!bubble || !creature || !petButton || !menuItems || !companionId) return;
 
   const personality = surface.dataset.personality ?? "";
   const name = surface.dataset.name ?? "Companion";
@@ -60,7 +60,7 @@ function attachLivingBehaviour(): void {
     const sleeping = next === "sleeping";
     petButton.textContent = sleeping ? "♡ Wake up" : "♡ Say hello";
     petButton.setAttribute("aria-label", sleeping ? "Wake companion" : "Say hello to companion");
-    const napButton = actions.querySelector<HTMLButtonElement>("[data-mood-toggle]");
+    const napButton = menuItems.querySelector<HTMLButtonElement>("[data-mood-toggle]");
     napButton?.setAttribute("aria-pressed", String(sleeping));
     if (napButton) {
       napButton.textContent = sleeping ? "Wake" : "Nap";
@@ -121,7 +121,7 @@ function attachLivingBehaviour(): void {
   napButton.setAttribute("aria-pressed", "false");
   petButton.insertAdjacentElement("afterend", napButton);
   setMood(living.mood);
-  setBubble(living.mood === "sleeping" ? moodMessage("sleeping", name) : "Tap to pet or say hello.");
+  setBubble(living.mood === "sleeping" ? moodMessage("sleeping", name) : "Tap me to open our chat cloud.");
 
   petButton.addEventListener("click", () => { void react(); });
   creature.addEventListener("click", () => { void react(); });
