@@ -1276,7 +1276,7 @@ function companionWindowMarkup(active: Companion | undefined): string {
           </details>
         </div>
       </div>
-      <div class="companion-bubble" id="companion-bubble" aria-live="polite">Tap your companion to open its chat cloud.</div>
+      <div class="companion-bubble" id="companion-bubble" aria-live="polite">I am happy to be here with you.</div>
       <button class="floating-creature-button" id="floating-creature" data-portrait="${escapeHtml(active.id)}" aria-label="Open chat with ${escapeHtml(active.name)}" aria-describedby="companion-bubble">${avatarMarkup(active.accent, "floating", active.id, active.name)}</button>
       <div class="companion-window-name">${escapeHtml(active.name)}</div>
       <div class="companion-window-caption">${escapeHtml(active.personality)}</div>
