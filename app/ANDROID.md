@@ -54,10 +54,11 @@ From the repository root:
 cd app
 npm ci
 npm run android:init
+npm run android:icons
 npm run android:dev
 ```
 
-The first initialization creates the local Android Studio project under `src-tauri/gen/android`. To open Android Studio instead of launching a connected device/emulator:
+The first initialization creates the local Android Studio project under `src-tauri/gen/android`. The icon command writes Android launcher icons from the repository's approved 512×512 brand master. To open Android Studio instead of launching a connected device/emulator:
 
 ```powershell
 npm run android:dev -- --open
