@@ -1,0 +1,82 @@
+name: Android mobile acceptance
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "app/**"
+      - ".github/workflows/android-mobile-acceptance.yml"
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - ".github/workflows/android-mobile-acceptance.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-acceptance-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android-arm64:
+    name: Tauri Android ARM64 debug APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android platform and NDK
+        shell: bash
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Set up Rust Android target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Install locked frontend dependencies
+        run: npm ci --prefix app
+
+      - name: Build frontend
+        run: npm run build --prefix app
+
+      - name: Test frontend and Android configuration
+        run: npm run test:ui --prefix app
+
+      - name: Initialize Tauri Android project
+        run: npm run android:init --prefix app -- --ci --skip-targets-install
+
+      - name: Generate approved mobile launcher icons
+        run: npm run android:icons --prefix app
+
+      - name: Build ARM64 debug APK
+        run: npm run android:build:apk --prefix app -- --debug --target aarch64
+
+      - name: Upload Android debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: bean-lyf-android-arm64-debug
+          path: app/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+          retention-days: 14
