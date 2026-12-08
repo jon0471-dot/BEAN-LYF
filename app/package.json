@@ -11,7 +11,12 @@
     "tauri": "tauri",
     "build:worker": "python ../tools/build_riishe_worker.py",
     "build:windows": "npm run build:worker && npm run tauri -- icon public/branding/bean-lyf-app-icon.png --output src-tauri/icons && npm run tauri -- build",
-    "dev:desktop": "tauri dev --config src-tauri/tauri.dev.conf.json"
+    "dev:desktop": "tauri dev --config src-tauri/tauri.dev.conf.json",
+    "android:init": "tauri android init",
+    "android:dev": "tauri android dev",
+    "android:run": "tauri android run",
+    "android:build:apk": "tauri android build --apk",
+    "android:build:aab": "tauri android build --aab"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0"
