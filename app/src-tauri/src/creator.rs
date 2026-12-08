@@ -8,36 +8,67 @@ const REQUIRED_COLUMNS: &[(&str, &[&str])] = &[
     (
         "creator_characters",
         &[
-            "id", "schema_version", "name", "kind", "profile_json",
-            "current_version", "created_at", "updated_at",
+            "id",
+            "schema_version",
+            "name",
+            "kind",
+            "profile_json",
+            "current_version",
+            "created_at",
+            "updated_at",
         ],
     ),
     (
         "creator_character_versions",
         &[
-            "character_id", "version", "profile_snapshot_json",
-            "review_state", "created_at", "approved_at",
+            "character_id",
+            "version",
+            "profile_snapshot_json",
+            "review_state",
+            "created_at",
+            "approved_at",
         ],
     ),
     (
         "creator_assets",
         &[
-            "id", "schema_version", "character_id", "origin", "relative_path",
-            "media_type", "byte_length", "sha256", "width", "height",
-            "prompt_or_edit_notes", "source_asset_ids_json", "provenance_json",
-            "review_state", "created_at",
+            "id",
+            "schema_version",
+            "character_id",
+            "origin",
+            "relative_path",
+            "media_type",
+            "byte_length",
+            "sha256",
+            "width",
+            "height",
+            "prompt_or_edit_notes",
+            "source_asset_ids_json",
+            "provenance_json",
+            "review_state",
+            "created_at",
         ],
     ),
     (
         "creator_briefs",
         &[
-            "id", "schema_version", "character_id", "brief_json",
-            "review_state", "created_at", "updated_at",
+            "id",
+            "schema_version",
+            "character_id",
+            "brief_json",
+            "review_state",
+            "created_at",
+            "updated_at",
         ],
     ),
     (
         "creator_asset_consents",
-        &["asset_id", "consent_version", "consented_at", "permission_confirmed"],
+        &[
+            "asset_id",
+            "consent_version",
+            "consented_at",
+            "permission_confirmed",
+        ],
     ),
     (
         "creator_character_references",
@@ -268,9 +299,15 @@ mod tests {
         migrate(&conn).unwrap();
         migrate(&conn).unwrap();
 
-        let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
         let count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM companions WHERE id='existing-owner' AND name='Miso'", [], |row| row.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM companions WHERE id='existing-owner' AND name='Miso'",
+                [],
+                |row| row.get(0),
+            )
             .unwrap();
         assert_eq!(version, 4);
         assert_eq!(count, 1);
@@ -297,7 +334,9 @@ mod tests {
         .unwrap();
 
         assert!(migrate(&conn).is_err());
-        let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
         let characters_table: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='creator_characters'",

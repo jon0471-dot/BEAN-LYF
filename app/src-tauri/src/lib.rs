@@ -1302,7 +1302,7 @@ mod tests {
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
         assert_eq!(count, 1);
-        assert_eq!(version, 3);
+        assert_eq!(version, 4);
 
         drop(reopened);
         fs::remove_dir_all(directory).unwrap();
@@ -1351,7 +1351,7 @@ mod tests {
         let version: i64 = migrated
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 3);
+        assert_eq!(version, 4);
         assert_eq!(companion.id, "legacy-id");
         assert_eq!(companion.name, "Miso");
         assert!(!companion.resting);
@@ -1457,7 +1457,7 @@ mod tests {
             let version: i64 = db
                 .query_row("PRAGMA user_version", [], |r| r.get(0))
                 .unwrap();
-            assert_eq!(version, 3);
+            assert_eq!(version, 4);
             drop(db);
             assert_eq!(fs::read(&ai_memory).unwrap(), memory_bytes);
             let preserved = Connection::open(&ai_memory).unwrap();
