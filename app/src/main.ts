@@ -2,13 +2,14 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import "./styles.css";
 import { analyzePersonality } from "./behavior";
 import { applyLocalHomeTheme, applyLocalPetAction, applyLocalRoutine, defaultPetLife, type PetLifeSnapshot } from "./pet-life";
+import { bindCreatorStudio, bindMyCharacters, creatorStudioPageMarkup, myCharactersPageMarkup, prepareCreatorEdit } from "./creator-studio";
 
 // Public assets are served unchanged by Vite and remain compatible with the classic-script UI harness.
 const beanLyfDarkLogo = "/branding/bean-lyf-logo-dark.png";
 const beanLyfLightLogo = "/branding/bean-lyf-logo-light.png";
 const beanLyfAppIcon = "/branding/bean-lyf-app-icon.png";
 
-type Page = "home" | "riishe" | "create" | "companions" | "pet-life" | "pet-home" | "collection" | "ai-team" | "library" | "settings";
+type Page = "home" | "riishe" | "create" | "creator-studio" | "my-characters" | "companions" | "pet-life" | "pet-home" | "collection" | "ai-team" | "library" | "settings";
 
 interface Companion {
   id: string;
@@ -60,6 +61,8 @@ const companionSurface = document.body.dataset.surface === "companion" || new UR
 const navItems: Array<{ id: Page; label: string; icon: string }> = [
   { id: "home", label: "Home", icon: "⌂" },
   { id: "create", label: "Create a companion", icon: "✳" },
+  { id: "creator-studio", label: "Create Studio", icon: "✧" },
+  { id: "my-characters", label: "My Characters", icon: "◈" },
   { id: "riishe", label: "Pet Creation", icon: "✧" },
   { id: "companions", label: "My companions", icon: "◉" },
   { id: "pet-life", label: "Pet Life", icon: "♡" },
@@ -180,6 +183,8 @@ function shellMarkup(): string {
 function pageMarkup(active: Companion | undefined): string {
   switch (currentPage) {
     case "create": return createPageMarkup();
+    case "creator-studio": return creatorStudioPageMarkup();
+    case "my-characters": return myCharactersPageMarkup();
     case "riishe": return chatPageMarkup();
     case "companions": return companionsPageMarkup();
     case "pet-life": return petLifePageMarkup();
@@ -1234,6 +1239,20 @@ function renderShell(): void {
   if (currentPage === "collection") bindFreeCollection();
   if (currentPage === "pet-life") bindPetLife();
   if (currentPage === "pet-home") bindPetHome();
+  if (currentPage === "creator-studio") {
+    const page = appRoot.querySelector<HTMLElement>("#page-content");
+    if (page) void bindCreatorStudio(page, toast, () => navigate("my-characters"));
+  }
+  if (currentPage === "my-characters") {
+    const page = appRoot.querySelector<HTMLElement>("#page-content");
+    if (page) void bindMyCharacters(page, toast, (profile) => {
+      prepareCreatorEdit(profile);
+      navigate("creator-studio");
+    }, () => {
+      prepareCreatorEdit(null);
+      navigate("creator-studio");
+    });
+  }
 }
 
 function companionWindowMarkup(active: Companion | undefined): string {
