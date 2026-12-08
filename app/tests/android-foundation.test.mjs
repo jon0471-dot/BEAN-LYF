@@ -30,14 +30,14 @@ test("Android keeps the existing app identity and uses a phone-sized main window
 });
 
 test("Android does not bundle or launch the Windows Python executable", () => {
-  const compact = rustSource.replace(/\\s+/g, " ");
+  const compact = rustSource.replace(/\s+/g, " ");
   assert.deepEqual(androidConfig.bundle.resources, []);
   assert.ok(compact.includes("#[cfg(desktop)] let ai_worker = launch_ai_worker"));
   assert.ok(compact.includes("#[cfg(not(desktop))] let ai_worker: Option<AiChild> = None"));
 });
 
 test("desktop floating-window commands have non-desktop compile-safe counterparts", () => {
-  const compact = rustSource.replace(/\\s+/g, " ");
+  const compact = rustSource.replace(/\s+/g, " ");
   const commands = [
     ["fn", "set_companion_always_on_top"],
     ["async fn", "open_companion_window"],
