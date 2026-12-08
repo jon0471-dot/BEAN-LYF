@@ -31,8 +31,8 @@ test("Android keeps the existing app identity and uses a phone-sized main window
 
 test("Android does not bundle or launch the Windows Python executable", () => {
   assert.deepEqual(androidConfig.bundle.resources, []);
-  assert.ok(rustSource.includes("#[cfg(desktop)]\n            let ai_worker = launch_ai_worker"));
-  assert.ok(rustSource.includes("#[cfg(not(desktop))]\n            let ai_worker: Option<AiChild> = None"));
+  assert.match(rustSource, /#\\[cfg\\(desktop\\)\\]\\s+let ai_worker = launch_ai_worker/);
+  assert.match(rustSource, /#\\[cfg\\(not\\(desktop\\)\\)\\]\\s+let ai_worker: Option<AiChild> = None/);
 });
 
 test("desktop floating-window commands have non-desktop compile-safe counterparts", () => {
@@ -43,10 +43,11 @@ test("desktop floating-window commands have non-desktop compile-safe counterpart
     ["fn", "close_companion_window"]
   ];
   for (const [kind, name] of commands) {
-    assert.ok(rustSource.includes("#[cfg(desktop)]\n#[tauri::command]\n" + kind + " " + name));
-    assert.ok(rustSource.includes("#[cfg(not(desktop))]\n#[tauri::command]\n" + kind + " " + name));
+    const signature = kind.split(" ").join("\\s+");
+    assert.match(rustSource, new RegExp("#\\\\[cfg\\\\(desktop\\\\)\\\\]\\\\s+#\\\\[tauri::command\\\\]\\\\s+" + signature + "\\s+" + name + "\\s*\\\\("));
+    assert.match(rustSource, new RegExp("#\\\\[cfg\\\\(not\\\\(desktop\\\\)\\\\)\\\\]\\\\s+#\\\\[tauri::command\\\\]\\\\s+" + signature + "\\s+" + name + "\\s*\\\\("));
   }
-  assert.ok(rustSource.includes("#[cfg(desktop)]\n    let builder = builder.on_window_event"));
+  assert.match(rustSource, /#\\[cfg\\(desktop\\)\\]\\s+let builder = builder\\.on_window_event/);
 });
 
 test("mobile development binds Vite to the network only when Tauri supplies a mobile host", () => {
