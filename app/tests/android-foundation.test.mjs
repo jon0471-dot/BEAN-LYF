@@ -57,7 +57,8 @@ test("mobile development binds Vite to the network only when Tauri supplies a mo
   assert.ok(viteConfig.includes("const devHost = process.env.TAURI_DEV_HOST;"));
   assert.ok(viteConfig.includes('host: devHost || "127.0.0.1"'));
   assert.ok(viteConfig.includes("hmr: devHost"));
-  assert.ok(viteConfig.includes("host: devHost,\n          port: 1421"));
+  const compactVite = viteConfig.replace(/\s+/g, " ");
+  assert.ok(compactVite.includes("host: devHost, port: 1421"));
 });
 
 
@@ -83,6 +84,7 @@ test("Windows GUI subsystem metadata is applied only to Windows release builds",
 });
 
 test("Tauri run function exports the generated mobile entry point", () => {
-  assert.ok(rustSource.includes("#[cfg_attr(mobile, tauri::mobile_entry_point)]"));
-  assert.ok(rustSource.includes("#[cfg_attr(mobile, tauri::mobile_entry_point)]\npub fn run()"));
+  const compactRust = rustSource.replace(/\s+/g, " ");
+  assert.ok(compactRust.includes("#[cfg_attr(mobile, tauri::mobile_entry_point)]"));
+  assert.ok(compactRust.includes("#[cfg_attr(mobile, tauri::mobile_entry_point)] pub fn run()"));
 });
