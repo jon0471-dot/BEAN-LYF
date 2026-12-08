@@ -1,0 +1,94 @@
+# BEAN LYF Android foundation (UCS 1.0-C)
+
+This guide brings the existing Tauri 2 application to Android without changing the Windows installer path.
+
+## Scope and platform boundary
+
+- Android uses the existing TypeScript/Vite interface, Rust commands and local SQLite data model.
+- The Android platform config keeps a single main activity and phone-sized window constraints. The transparent floating desktop pet remains a desktop feature.
+- The Windows-only `riishe-worker.exe` is excluded from the Android bundle. It is not an Android executable and is not launched on Android. A native local Android inference runtime is a separate acceptance milestone; this foundation does not claim RIISHE inference on Android.
+- Generated Android Studio/Gradle files live under `app/src-tauri/gen/android/`. That directory is intentionally ignored by Git; regenerate it from the checked-in Tauri config on a clean checkout.
+- No BEAN-hosted service or paid API is required for the application shell, companion records or local care features.
+
+## Development prerequisites
+
+Install Android Studio and, from its SDK Manager, install:
+
+- An Android SDK Platform (API 24 or newer; Tauri's documented minimum is Android 7.0).
+- Android SDK Platform-Tools.
+- Android SDK Build-Tools.
+- Android SDK Command-line Tools.
+- NDK (Side by side).
+
+Use the JDK bundled with Android Studio. In a fresh PowerShell session, set the environment for your local installation (adjust the Android Studio path if installed elsewhere):
+
+```powershell
+$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+$ndk = Get-ChildItem "$env:ANDROID_HOME\ndk" -Directory |
+  Sort-Object Name -Descending |
+  Select-Object -First 1
+if (-not $ndk) { throw "Install an Android NDK (Side by side) in Android Studio first." }
+$env:NDK_HOME = $ndk.FullName
+
+rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+```
+
+Check that the tools are visible:
+
+```powershell
+java -version
+adb --version
+adb devices
+rustc --version
+npm --version
+```
+
+Enable USB debugging on a physical device or create an Android emulator in Android Studio.
+
+## Initialize and run
+
+From the repository root:
+
+```powershell
+cd app
+npm ci
+npm run android:init
+npm run android:icons
+npm run android:dev
+```
+
+The first initialization creates the local Android Studio project under `src-tauri/gen/android`. The icon command writes Android launcher icons from the repository's approved 512×512 brand master. To open Android Studio instead of launching a connected device/emulator:
+
+```powershell
+npm run android:dev -- --open
+```
+
+For a physical device, allow the Tauri Android CLI to select the LAN host (or provide one with its `--host` option). When the mobile CLI supplies `TAURI_DEV_HOST`, Vite listens on the network interface; ordinary desktop development remains loopback-only. Allow the development port through the local firewall only on a trusted network.
+
+## Build outputs
+
+```powershell
+# Installable APK
+npm run android:build:apk
+
+# Android App Bundle for store-distribution preparation
+npm run android:build:aab
+```
+
+Tauri writes generated Gradle output below `src-tauri/gen/android/app/build/outputs/`. The AAB is not a Play Store release by itself. Configure and protect the owner's signing key outside the repository before any public release.
+
+## Acceptance gate
+
+Do not mark UCS 1.0-C complete until all of the following are evidenced on a clean checkout:
+
+1. `npm ci`, `npm run build` and `npm run test:ui` pass.
+2. `npm run android:init` succeeds using the checked-in configuration.
+3. Android debug build succeeds for ARM64; other ABIs are validated separately if they are to be supported.
+4. App installs and launches on an emulator and a physical Android device.
+5. Home, Create Studio, My Characters, Gallery, Pet Life, Pet Home and Settings fit narrow screens, support the soft keyboard and respect safe areas.
+6. Companion records, creator profiles, Pet Life state and user-owned files survive app restart; no existing owner data is overwritten.
+7. Core local features work with Wi-Fi and mobile data disabled.
+8. Permission, dependency/license and release-signing reviews are complete before publishing an APK/AAB.
+
+A successful web build or generated Gradle project is not proof of a working Android app. Record the exact source SHA, device/API level, ABI, commands, test results and artifact checksum with any acceptance evidence.

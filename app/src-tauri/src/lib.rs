@@ -10,7 +10,9 @@ use std::{
 use chrono::{SecondsFormat, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use tauri::{webview::WebviewWindowBuilder, AppHandle, Manager, State, WebviewUrl};
+use tauri::{AppHandle, Manager, State};
+#[cfg(desktop)]
+use tauri::{webview::WebviewWindowBuilder, WebviewUrl};
 use uuid::Uuid;
 mod artwork;
 mod collection;
@@ -993,9 +995,12 @@ fn create_companion_backup(state: State<'_, AppState>) -> Result<String, String>
     Ok(path.to_string_lossy().into_owned())
 }
 
+#[cfg(desktop)]
 const COMPANION_POSITION: &str = "companion.window.position";
+#[cfg(desktop)]
 const COMPANION_TOP: &str = "companion.window.always_on_top";
 
+#[cfg(desktop)]
 fn companion_position(db: &Connection) -> Option<(i32, i32)> {
     let value: String = db
         .query_row(
@@ -1009,6 +1014,7 @@ fn companion_position(db: &Connection) -> Option<(i32, i32)> {
     ((-20000..=20000).contains(&x) && (-20000..=20000).contains(&y)).then_some((x, y))
 }
 
+#[cfg(desktop)]
 fn companion_on_top(db: &Connection) -> bool {
     db.query_row(
         "SELECT value FROM settings WHERE key=?1",
@@ -1022,6 +1028,7 @@ fn companion_on_top(db: &Connection) -> bool {
         != Some("false")
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 fn set_companion_always_on_top(
     enabled: bool,
@@ -1047,6 +1054,17 @@ fn set_companion_always_on_top(
     Ok(())
 }
 
+#[cfg(not(desktop))]
+#[tauri::command]
+fn set_companion_always_on_top(
+    _enabled: bool,
+    _app: AppHandle,
+    _state: State<'_, AppState>,
+) -> Result<(), String> {
+    Err("Floating companion window controls are desktop-only".to_string())
+}
+
+#[cfg(desktop)]
 #[tauri::command]
 async fn open_companion_window(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let (position, on_top) = {
@@ -1087,6 +1105,16 @@ async fn open_companion_window(app: AppHandle, state: State<'_, AppState>) -> Re
         .map_err(|error| error.to_string())
 }
 
+#[cfg(not(desktop))]
+#[tauri::command]
+async fn open_companion_window(
+    _app: AppHandle,
+    _state: State<'_, AppState>,
+) -> Result<(), String> {
+    Err("The floating companion window is a desktop feature".to_string())
+}
+
+#[cfg(desktop)]
 #[tauri::command]
 fn open_main_window(app: AppHandle, page: Option<String>) -> Result<(), String> {
     let window = app
@@ -1106,12 +1134,25 @@ fn open_main_window(app: AppHandle, page: Option<String>) -> Result<(), String> 
     Ok(())
 }
 
+#[cfg(not(desktop))]
+#[tauri::command]
+fn open_main_window(_app: AppHandle, _page: Option<String>) -> Result<(), String> {
+    Err("Main-window focusing is managed by the mobile operating system".to_string())
+}
+
+#[cfg(desktop)]
 #[tauri::command]
 fn close_companion_window(app: AppHandle) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("companion") {
         window.close().map_err(|error| error.to_string())?;
     }
     Ok(())
+}
+
+#[cfg(not(desktop))]
+#[tauri::command]
+fn close_companion_window(_app: AppHandle) -> Result<(), String> {
+    Err("The floating companion window is a desktop feature".to_string())
 }
 
 #[tauri::command]
@@ -1192,11 +1233,16 @@ fn set_pet_home_theme(
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             let connection = open_database(&data_dir)?;
+            #[cfg(desktop)]
             let ai_worker = launch_ai_worker(app.handle(), &data_dir).ok();
+            // The bundled desktop Python worker is not an Android executable.
+            // Android inference will use a separately validated native runtime.
+            #[cfg(not(desktop))]
+            let ai_worker: Option<AiChild> = None;
             app.manage(AiState {
                 worker: Arc::new(Mutex::new(ai_worker)),
             });
@@ -1243,8 +1289,9 @@ pub fn run() {
             creator_save_brief,
             creator_list_briefs,
             creator_delete_brief
-        ])
-        .on_window_event(|window, event| {
+        ]);
+    #[cfg(desktop)]
+    let builder = builder.on_window_event(|window, event| {
             if window.label() != "companion" { return; }
             if let tauri::WindowEvent::Moved(position) = event {
                 if !(-20000..=20000).contains(&position.x) || !(-20000..=20000).contains(&position.y) { return; }
@@ -1258,7 +1305,8 @@ pub fn run() {
                     }
                 }
             }
-        })
+    });
+    builder
         .run(tauri::generate_context!())
         .expect("BEAN LYF desktop runtime failed");
 }
