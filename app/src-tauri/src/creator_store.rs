@@ -7,7 +7,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 fn object(value: &Value, label: &str, allowed: &[&str]) -> Result<(), String> {
-    let map = value.as_object().ok_or_else(|| format!("{label} must be an object"))?;
+    let map = value
+        .as_object()
+        .ok_or_else(|| format!("{label} must be an object"))?;
     if map.keys().any(|key| !allowed.contains(&key.as_str())) {
         return Err(format!("{label} contains an unsupported field"));
     }
@@ -15,39 +17,46 @@ fn object(value: &Value, label: &str, allowed: &[&str]) -> Result<(), String> {
 }
 
 fn valid_id(value: &Value) -> bool {
-    let Some(value) = value.as_str() else { return false; };
+    let Some(value) = value.as_str() else {
+        return false;
+    };
     !value.is_empty()
         && value.len() <= 128
         && value.as_bytes()[0].is_ascii_alphanumeric()
-        && value.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b':' | b'-')
-        })
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b':' | b'-'))
 }
 
 fn valid_text(value: &Value, max: usize, allow_empty: bool) -> bool {
-    value.as_str().is_some_and(|text| {
-        text.chars().count() <= max && (allow_empty || !text.trim().is_empty())
-    })
+    value
+        .as_str()
+        .is_some_and(|text| text.chars().count() <= max && (allow_empty || !text.trim().is_empty()))
 }
 
 fn valid_timestamp(value: &Value) -> Option<DateTime<chrono::FixedOffset>> {
-    value.as_str().and_then(|text| DateTime::parse_from_rfc3339(text).ok())
+    value
+        .as_str()
+        .and_then(|text| DateTime::parse_from_rfc3339(text).ok())
 }
 
 fn valid_string_array(value: &Value, max_items: usize, max_length: usize) -> bool {
     value.as_array().is_some_and(|items| {
-        items.len() <= max_items
-            && items.iter().all(|item| valid_text(item, max_length, false))
+        items.len() <= max_items && items.iter().all(|item| valid_text(item, max_length, false))
     })
 }
 
 fn valid_unique_ids(value: &Value) -> bool {
-    let Some(items) = value.as_array() else { return false; };
+    let Some(items) = value.as_array() else {
+        return false;
+    };
     if items.len() > 64 || !items.iter().all(valid_id) {
         return false;
     }
     let mut seen = std::collections::HashSet::new();
-    items.iter().all(|item| seen.insert(item.as_str().unwrap_or_default()))
+    items
+        .iter()
+        .all(|item| seen.insert(item.as_str().unwrap_or_default()))
 }
 
 fn validate_appearance(value: &Value) -> Result<(), String> {
@@ -84,13 +93,25 @@ fn validate_art_direction(value: &Value) -> Result<(), String> {
     )?;
     let style = value["style"].as_str().unwrap_or_default();
     let styles = [
-        "anime", "pixel", "blocky_voxel", "illustration_2d", "cartoon_3d",
-        "low_poly", "watercolor", "comic", "clay", "realistic_illustration", "custom",
+        "anime",
+        "pixel",
+        "blocky_voxel",
+        "illustration_2d",
+        "cartoon_3d",
+        "low_poly",
+        "watercolor",
+        "comic",
+        "clay",
+        "realistic_illustration",
+        "custom",
     ];
     if !styles.contains(&style) {
         return Err("artDirection.style is unsupported".into());
     }
-    if !value.get("customStyleDescription").unwrap_or(&Value::Null).is_null()
+    if !value
+        .get("customStyleDescription")
+        .unwrap_or(&Value::Null)
+        .is_null()
         && !valid_text(&value["customStyleDescription"], 500, false)
     {
         return Err("artDirection.customStyleDescription is invalid".into());
@@ -111,8 +132,17 @@ pub fn validate_character_profile(value: &Value) -> Result<(), String> {
         value,
         "profile",
         &[
-            "schemaVersion", "id", "name", "kind", "description", "appearance",
-            "artDirection", "referenceAssetIds", "currentVersion", "createdAt", "updatedAt",
+            "schemaVersion",
+            "id",
+            "name",
+            "kind",
+            "description",
+            "appearance",
+            "artDirection",
+            "referenceAssetIds",
+            "currentVersion",
+            "createdAt",
+            "updatedAt",
         ],
     )?;
     if value["schemaVersion"].as_i64() != Some(1) {
@@ -137,7 +167,10 @@ pub fn validate_character_profile(value: &Value) -> Result<(), String> {
     if !valid_unique_ids(&value["referenceAssetIds"]) {
         return Err("profile.referenceAssetIds must be unique valid IDs".into());
     }
-    if value["currentVersion"].as_i64().is_none_or(|version| version < 1) {
+    if value["currentVersion"]
+        .as_i64()
+        .is_none_or(|version| version < 1)
+    {
         return Err("profile.currentVersion must be a positive integer".into());
     }
     let created = valid_timestamp(&value["createdAt"])
@@ -163,8 +196,18 @@ pub fn validate_creator_brief(value: &Value) -> Result<(), String> {
         value,
         "brief",
         &[
-            "schemaVersion", "id", "characterId", "name", "subjectKind", "description",
-            "appearance", "artDirection", "referenceAssetIds", "state", "createdAt", "updatedAt",
+            "schemaVersion",
+            "id",
+            "characterId",
+            "name",
+            "subjectKind",
+            "description",
+            "appearance",
+            "artDirection",
+            "referenceAssetIds",
+            "state",
+            "createdAt",
+            "updatedAt",
         ],
     )?;
     if value["schemaVersion"].as_i64() != Some(1) {
@@ -262,14 +305,24 @@ pub fn save_character(connection: &mut Connection, profile: &Value) -> Result<Va
     let id = profile["id"].as_str().ok_or("profile ID is missing")?;
     let name = profile["name"].as_str().ok_or("profile name is missing")?;
     let kind = profile["kind"].as_str().ok_or("profile kind is missing")?;
-    let schema_version = profile["schemaVersion"].as_i64().ok_or("schema version is invalid")?;
-    let version = profile["currentVersion"].as_i64().ok_or("profile version is invalid")?;
-    let created_at = profile["createdAt"].as_str().ok_or("createdAt is missing")?;
-    let updated_at = profile["updatedAt"].as_str().ok_or("updatedAt is missing")?;
+    let schema_version = profile["schemaVersion"]
+        .as_i64()
+        .ok_or("schema version is invalid")?;
+    let version = profile["currentVersion"]
+        .as_i64()
+        .ok_or("profile version is invalid")?;
+    let created_at = profile["createdAt"]
+        .as_str()
+        .ok_or("createdAt is missing")?;
+    let updated_at = profile["updatedAt"]
+        .as_str()
+        .ok_or("updatedAt is missing")?;
     let profile_json = profile.to_string();
     let references = &profile["referenceAssetIds"];
 
-    let transaction = connection.transaction().map_err(|error| error.to_string())?;
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
     let current: Option<(i64, String, String)> = transaction
         .query_row(
             "SELECT current_version, created_at, updated_at
@@ -294,7 +347,9 @@ pub fn save_character(connection: &mut Connection, profile: &Value) -> Result<Va
         }
         Some((current_version, original_created_at, previous_updated_at)) => {
             if version != current_version + 1 {
-                return Err("stale character edit: create the next version from the latest profile".into());
+                return Err(
+                    "stale character edit: create the next version from the latest profile".into(),
+                );
             }
             if created_at != original_created_at {
                 return Err("character createdAt is immutable".into());
@@ -306,54 +361,74 @@ pub fn save_character(connection: &mut Connection, profile: &Value) -> Result<Va
             if next_time < previous_time {
                 return Err("profile.updatedAt cannot move backwards".into());
             }
-            transaction.execute(
-                "UPDATE creator_characters
+            transaction
+                .execute(
+                    "UPDATE creator_characters
                  SET schema_version = ?2, name = ?3, kind = ?4, profile_json = ?5,
                      current_version = ?6, updated_at = ?7
                  WHERE id = ?1",
-                params![id, schema_version, name, kind, profile_json, version, updated_at],
-            ).map_err(|error| error.to_string())?;
+                    params![
+                        id,
+                        schema_version,
+                        name,
+                        kind,
+                        profile_json,
+                        version,
+                        updated_at
+                    ],
+                )
+                .map_err(|error| error.to_string())?;
         }
     }
 
     check_references(&transaction, id, references)?;
-    transaction.execute(
-        "DELETE FROM creator_character_references WHERE character_id = ?1",
-        [id],
-    ).map_err(|error| error.to_string())?;
+    transaction
+        .execute(
+            "DELETE FROM creator_character_references WHERE character_id = ?1",
+            [id],
+        )
+        .map_err(|error| error.to_string())?;
     for (ordinal, item) in references.as_array().unwrap().iter().enumerate() {
         let asset_id = item.as_str().ok_or("reference asset ID is invalid")?;
-        transaction.execute(
-            "INSERT INTO creator_character_references (character_id, asset_id, ordinal)
+        transaction
+            .execute(
+                "INSERT INTO creator_character_references (character_id, asset_id, ordinal)
              VALUES (?1, ?2, ?3)",
-            params![id, asset_id, ordinal as i64],
-        ).map_err(|error| error.to_string())?;
+                params![id, asset_id, ordinal as i64],
+            )
+            .map_err(|error| error.to_string())?;
     }
 
-    transaction.execute(
-        "INSERT INTO creator_character_versions
+    transaction
+        .execute(
+            "INSERT INTO creator_character_versions
          (character_id, version, profile_snapshot_json, review_state, created_at, approved_at)
          VALUES (?1, ?2, ?3, 'draft', ?4, NULL)",
-        params![id, version, profile_json, updated_at],
-    ).map_err(|error| error.to_string())?;
+            params![id, version, profile_json, updated_at],
+        )
+        .map_err(|error| error.to_string())?;
     transaction.commit().map_err(|error| error.to_string())?;
     Ok(profile.clone())
 }
 
 pub fn list_versions(connection: &Connection, character_id: &str) -> Result<Vec<Value>, String> {
-    let mut statement = connection.prepare(
-        "SELECT version, profile_snapshot_json, review_state, created_at, approved_at
+    let mut statement = connection
+        .prepare(
+            "SELECT version, profile_snapshot_json, review_state, created_at, approved_at
          FROM creator_character_versions WHERE character_id = ?1 ORDER BY version DESC",
-    ).map_err(|error| error.to_string())?;
-    let rows = statement.query_map([character_id], |row| {
-        Ok((
-            row.get::<_, i64>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, String>(3)?,
-            row.get::<_, Option<String>>(4)?,
-        ))
-    }).map_err(|error| error.to_string())?;
+        )
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([character_id], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, Option<String>>(4)?,
+            ))
+        })
+        .map_err(|error| error.to_string())?;
     rows.map(|row| {
         let (version, snapshot, review_state, created_at, approved_at) =
             row.map_err(|error| error.to_string())?;
@@ -367,7 +442,8 @@ pub fn list_versions(connection: &Connection, character_id: &str) -> Result<Vec<
             "createdAt": created_at,
             "approvedAt": approved_at
         }))
-    }).collect()
+    })
+    .collect()
 }
 
 pub fn review_version(
@@ -384,13 +460,15 @@ pub fn review_version(
     } else {
         None
     };
-    let changed = connection.execute(
-        "UPDATE creator_character_versions
+    let changed = connection
+        .execute(
+            "UPDATE creator_character_versions
          SET review_state = ?3, approved_at = ?4
          WHERE character_id = ?1 AND version = ?2
            AND review_state IN ('draft', 'pending_review')",
-        params![character_id, version, outcome, approved_at],
-    ).map_err(|error| error.to_string())?;
+            params![character_id, version, outcome, approved_at],
+        )
+        .map_err(|error| error.to_string())?;
     if changed != 1 {
         return Err("creator version is missing or has already been reviewed".into());
     }
@@ -404,13 +482,18 @@ pub fn restore_version(
 ) -> Result<Value, String> {
     let mut profile = get_version_snapshot(connection, character_id, version)?
         .ok_or("creator version was not found")?;
-    let current_version: i64 = connection.query_row(
-        "SELECT current_version FROM creator_characters WHERE id = ?1",
-        [character_id],
-        |row| row.get(0),
-    ).optional().map_err(|error| error.to_string())?
+    let current_version: i64 = connection
+        .query_row(
+            "SELECT current_version FROM creator_characters WHERE id = ?1",
+            [character_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?
         .ok_or("creator character was not found")?;
-    let next_version = current_version.checked_add(1).ok_or("creator version overflow")?;
+    let next_version = current_version
+        .checked_add(1)
+        .ok_or("creator version overflow")?;
     profile["currentVersion"] = json!(next_version);
     profile["updatedAt"] = json!(Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true));
     save_character(connection, &profile)
@@ -421,47 +504,63 @@ fn get_version_snapshot(
     character_id: &str,
     version: i64,
 ) -> Result<Option<Value>, String> {
-    let raw: Option<String> = connection.query_row(
-        "SELECT profile_snapshot_json FROM creator_character_versions
+    let raw: Option<String> = connection
+        .query_row(
+            "SELECT profile_snapshot_json FROM creator_character_versions
          WHERE character_id = ?1 AND version = ?2",
-        params![character_id, version],
-        |row| row.get(0),
-    ).optional().map_err(|error| error.to_string())?;
-    raw.map(|value| serde_json::from_str(&value)
-        .map_err(|_| "stored creator version is invalid".to_string()))
-        .transpose()
+            params![character_id, version],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+    raw.map(|value| {
+        serde_json::from_str(&value).map_err(|_| "stored creator version is invalid".to_string())
+    })
+    .transpose()
 }
 
 pub fn save_brief(connection: &mut Connection, brief: &Value) -> Result<Value, String> {
     validate_creator_brief(brief)?;
     let id = brief["id"].as_str().ok_or("brief ID is missing")?;
-    let name = brief["name"].as_str().ok_or("brief name is missing")?;
     let state = brief_state(&brief["state"])?;
     let db_state = state;
-    let character_id = brief.get("characterId")
-        .and_then(Value::as_str);
-    let created_at = brief["createdAt"].as_str().ok_or("brief createdAt is missing")?;
-    let updated_at = brief["updatedAt"].as_str().ok_or("brief updatedAt is missing")?;
+    let character_id = brief.get("characterId").and_then(Value::as_str);
+    let created_at = brief["createdAt"]
+        .as_str()
+        .ok_or("brief createdAt is missing")?;
+    let updated_at = brief["updatedAt"]
+        .as_str()
+        .ok_or("brief updatedAt is missing")?;
     if let Some(character_id) = character_id {
-        let exists: i64 = connection.query_row(
-            "SELECT COUNT(*) FROM creator_characters WHERE id = ?1",
-            [character_id],
-            |row| row.get(0),
-        ).map_err(|error| error.to_string())?;
+        let exists: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM creator_characters WHERE id = ?1",
+                [character_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())?;
         if exists != 1 {
             return Err("linked creator character was not found".into());
         }
         check_references(connection, character_id, &brief["referenceAssetIds"])?;
-    } else if brief["referenceAssetIds"].as_array().is_some_and(|items| !items.is_empty()) {
+    } else if brief["referenceAssetIds"]
+        .as_array()
+        .is_some_and(|items| !items.is_empty())
+    {
         return Err("unlinked creator briefs cannot reference character assets".into());
     }
 
-    let transaction = connection.transaction().map_err(|error| error.to_string())?;
-    let existing: Option<(String, String)> = transaction.query_row(
-        "SELECT created_at, review_state FROM creator_briefs WHERE id = ?1",
-        [id],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    ).optional().map_err(|error| error.to_string())?;
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
+    let existing: Option<(String, String)> = transaction
+        .query_row(
+            "SELECT created_at, review_state FROM creator_briefs WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
     match existing {
         None => {
             transaction.execute(
@@ -478,12 +577,14 @@ pub fn save_brief(connection: &mut Connection, brief: &Value) -> Result<Value, S
             if !["draft", "pending_review"].contains(&previous_state.as_str()) {
                 return Err("a reviewed creator brief cannot be overwritten".into());
             }
-            transaction.execute(
-                "UPDATE creator_briefs
+            transaction
+                .execute(
+                    "UPDATE creator_briefs
                  SET character_id = ?2, brief_json = ?3, review_state = ?4, updated_at = ?5
                  WHERE id = ?1",
-                params![id, character_id, brief.to_string(), db_state, updated_at],
-            ).map_err(|error| error.to_string())?;
+                    params![id, character_id, brief.to_string(), db_state, updated_at],
+                )
+                .map_err(|error| error.to_string())?;
         }
     }
     transaction.commit().map_err(|error| error.to_string())?;
@@ -491,15 +592,17 @@ pub fn save_brief(connection: &mut Connection, brief: &Value) -> Result<Value, S
 }
 
 pub fn list_briefs(connection: &Connection) -> Result<Vec<Value>, String> {
-    let mut statement = connection.prepare(
-        "SELECT brief_json FROM creator_briefs ORDER BY updated_at DESC, id",
-    ).map_err(|error| error.to_string())?;
-    let rows = statement.query_map([], |row| row.get::<_, String>(0))
+    let mut statement = connection
+        .prepare("SELECT brief_json FROM creator_briefs ORDER BY updated_at DESC, id")
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], |row| row.get::<_, String>(0))
         .map_err(|error| error.to_string())?;
     rows.map(|row| {
         let raw = row.map_err(|error| error.to_string())?;
         serde_json::from_str(&raw).map_err(|_| "stored creator brief is invalid".to_string())
-    }).collect()
+    })
+    .collect()
 }
 
 pub fn delete_brief(connection: &Connection, id: &str) -> Result<(), String> {
@@ -525,7 +628,9 @@ mod tests {
 
     fn database() -> Connection {
         let connection = Connection::open_in_memory().unwrap();
-        connection.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        connection
+            .execute_batch("PRAGMA foreign_keys = ON;")
+            .unwrap();
         creator::migrate(&connection).unwrap();
         connection
     }
@@ -598,7 +703,10 @@ mod tests {
         assert_eq!(versions[0]["version"], 2);
         assert_eq!(versions[0]["profileSnapshot"]["name"], "Miso evolved");
         assert_eq!(versions[1]["profileSnapshot"]["name"], "Miso");
-        assert_eq!(get_character(&db, "character-001").unwrap().unwrap()["currentVersion"], 2);
+        assert_eq!(
+            get_character(&db, "character-001").unwrap().unwrap()["currentVersion"],
+            2
+        );
         assert_eq!(list_characters(&db).unwrap().len(), 1);
     }
 
@@ -636,10 +744,12 @@ mod tests {
         invalid["state"] = json!("approved");
         assert!(save_brief(&mut db, &invalid).is_err());
 
-        let changed = db.execute(
-            "UPDATE creator_briefs SET review_state = 'approved' WHERE id = 'brief-001'",
-            [],
-        ).unwrap();
+        let changed = db
+            .execute(
+                "UPDATE creator_briefs SET review_state = 'approved' WHERE id = 'brief-001'",
+                [],
+            )
+            .unwrap();
         assert_eq!(changed, 1);
         assert!(save_brief(&mut db, &draft).is_err());
         assert!(delete_brief(&db, "brief-001").is_err());
