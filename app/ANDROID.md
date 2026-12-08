@@ -86,7 +86,7 @@ Do not mark UCS 1.0-C complete until all of the following are evidenced on a cle
 2. `npm run android:init` succeeds using the checked-in configuration.
 3. Android debug build succeeds for ARM64; other ABIs are validated separately if they are to be supported.
 4. App installs and launches on an emulator and a physical Android device.
-5. Home, Create Studio, My Characters, Gallery, Pet Life, Pet Home and Settings fit narrow screens, support the soft keyboard and respect safe areas.
+5. Home, Create Studio, My Characters, Gallery, Pet Life, Pet Home and Settings fit narrow screens, support the soft keyboard and respect safe areas. Phone navigation must expose Home, Create, Pets and Pet Life directly, with every remaining workspace destination reachable from More.
 6. Companion records, creator profiles, Pet Life state and user-owned files survive app restart; no existing owner data is overwritten.
 7. Core local features work with Wi-Fi and mobile data disabled.
 8. Permission, dependency/license and release-signing reviews are complete before publishing an APK/AAB.
