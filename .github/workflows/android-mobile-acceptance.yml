@@ -120,7 +120,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           script: |
-            set -euo pipefail
+            set -eu
             apk="$(find android-emulator-apk -type f -name '*.apk' -print -quit)"
             test -n "$apk"
             adb install --no-streaming -r "$apk"
@@ -129,7 +129,8 @@ jobs:
             adb shell monkey -p ai.bean.lyf 1
             started=false
             for attempt in $(seq 1 30); do
-              if adb shell pidof ai.bean.lyf | grep -Eq '[0-9]'; then
+              pid="$(adb shell pidof ai.bean.lyf || true)"
+              if [ -n "$pid" ]; then
                 started=true
                 break
               fi
