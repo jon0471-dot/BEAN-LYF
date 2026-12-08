@@ -11,6 +11,7 @@ const rustSource = readFileSync(new URL("src-tauri/src/lib.rs", appRoot), "utf8"
 const entrySource = readFileSync(new URL("src-tauri/src/main.rs", appRoot), "utf8");
 const mainSource = readFileSync(new URL("src/main.ts", appRoot), "utf8");
 const styles = readFileSync(new URL("src/styles.css", appRoot), "utf8");
+const androidWorkflow = readFileSync(new URL("../.github/workflows/android-mobile-acceptance.yml", appRoot), "utf8");
 
 test("Android tasks are exposed without changing dependency versions", () => {
   assert.equal(packageJson.scripts["android:init"], "tauri android init");
@@ -87,4 +88,11 @@ test("Tauri run function exports the generated mobile entry point", () => {
   const compactRust = rustSource.replace(/\s+/g, " ");
   assert.ok(compactRust.includes("#[cfg_attr(mobile, tauri::mobile_entry_point)]"));
   assert.ok(compactRust.includes("#[cfg_attr(mobile, tauri::mobile_entry_point)] pub fn run()"));
+});
+
+test("Android emulator smoke script uses POSIX shell-compatible process checks", () => {
+  assert.ok(androidWorkflow.includes("            set -eu"));
+  assert.ok(!androidWorkflow.includes("set -euo pipefail"));
+  assert.ok(androidWorkflow.includes('pid="$(adb shell pidof ai.bean.lyf || true)"'));
+  assert.ok(androidWorkflow.includes('if [ -n "$pid" ]; then'));
 });
