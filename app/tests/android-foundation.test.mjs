@@ -8,6 +8,7 @@ const tauriConfig = JSON.parse(readFileSync(new URL("src-tauri/tauri.conf.json",
 const androidConfig = JSON.parse(readFileSync(new URL("src-tauri/tauri.android.conf.json", appRoot), "utf8"));
 const viteConfig = readFileSync(new URL("vite.config.ts", appRoot), "utf8");
 const rustSource = readFileSync(new URL("src-tauri/src/lib.rs", appRoot), "utf8");
+const entrySource = readFileSync(new URL("src-tauri/src/main.rs", appRoot), "utf8");
 const mainSource = readFileSync(new URL("src/main.ts", appRoot), "utf8");
 const styles = readFileSync(new URL("src/styles.css", appRoot), "utf8");
 
@@ -69,4 +70,9 @@ test("phone navigation keeps key destinations visible and exposes remaining page
   assert.ok(styles.includes("@media (max-width: 680px)"));
   assert.ok(styles.includes("env(safe-area-inset-bottom)"));
   assert.ok(styles.includes(".sidebar { display: none; }"));
+});
+
+test("Windows GUI subsystem metadata is applied only to Windows release builds", () => {
+  assert.ok(entrySource.includes('#![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]'));
+  assert.ok(!entrySource.includes('#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]'));
 });
