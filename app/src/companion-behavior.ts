@@ -121,7 +121,7 @@ function attachLivingBehaviour(): void {
   napButton.setAttribute("aria-pressed", "false");
   petButton.insertAdjacentElement("afterend", napButton);
   setMood(living.mood);
-  setBubble(living.mood === "sleeping" ? moodMessage("sleeping", name) : "Tap to pet or say hello.");
+  setBubble(living.mood === "sleeping" ? moodMessage("sleeping", name) : "Tap me to open our chat cloud.");
 
   petButton.addEventListener("click", () => { void react(); });
   creature.addEventListener("click", () => { void react(); });
