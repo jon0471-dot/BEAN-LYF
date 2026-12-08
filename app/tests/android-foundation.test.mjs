@@ -1,0 +1,50 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const appRoot = new URL("../", import.meta.url);
+const packageJson = JSON.parse(readFileSync(new URL("package.json", appRoot), "utf8"));
+const tauriConfig = JSON.parse(readFileSync(new URL("src-tauri/tauri.conf.json", appRoot), "utf8"));
+const androidConfig = JSON.parse(readFileSync(new URL("src-tauri/tauri.android.conf.json", appRoot), "utf8"));
+const viteConfig = readFileSync(new URL("vite.config.ts", appRoot), "utf8");
+const rustSource = readFileSync(new URL("src-tauri/src/lib.rs", appRoot), "utf8");
+
+test("Android tasks are exposed without changing dependency versions", () => {
+  assert.equal(packageJson.scripts["android:init"], "tauri android init");
+  assert.equal(packageJson.scripts["android:dev"], "tauri android dev");
+  assert.equal(packageJson.scripts["android:run"], "tauri android run");
+  assert.equal(packageJson.scripts["android:build:apk"], "tauri android build --apk");
+  assert.equal(packageJson.scripts["android:build:aab"], "tauri android build --aab");
+  assert.equal(packageJson.dependencies["@tauri-apps/api"], "^2.0.0");
+});
+
+test("Android keeps the existing app identity and uses a phone-sized main window", () => {
+  assert.equal(tauriConfig.identifier, "ai.bean.lyf");
+  assert.deepEqual(androidConfig.app.windows.map((window) => window.label), ["main"]);
+  assert.ok(androidConfig.app.windows[0].minWidth < tauriConfig.app.windows[0].minWidth);
+  assert.ok(androidConfig.app.windows[0].minHeight <= tauriConfig.app.windows[0].minHeight);
+});
+
+test("Android does not bundle or launch the Windows Python executable", () => {
+  assert.deepEqual(androidConfig.bundle.resources, []);
+  assert.ok(rustSource.includes("#[cfg(desktop)]\n            let ai_worker = launch_ai_worker"));
+  assert.ok(rustSource.includes("#[cfg(not(desktop))]\n            let ai_worker: Option<AiChild> = None"));
+});
+
+test("desktop floating-window commands have non-desktop compile-safe counterparts", () => {
+  const commands = [
+    ["fn", "set_companion_always_on_top"],
+    ["async fn", "open_companion_window"],
+    ["fn", "open_main_window"],
+    ["fn", "close_companion_window"]
+  ];
+  for (const [kind, name] of commands) {
+    assert.ok(rustSource.includes("#[cfg(desktop)]\n#[tauri::command]\n" + kind + " " + name));
+    assert.ok(rustSource.includes("#[cfg(not(desktop))]\n#[tauri::command]\n" + kind + " " + name));
+  }
+  assert.ok(rustSource.includes("#[cfg(desktop)]\n    let builder = builder.on_window_event"));
+});
+
+test("mobile development binds Vite to the network only when Tauri supplies a mobile host", () => {
+  assert.ok(viteConfig.includes('process.env.TAURI_DEV_HOST ? "0.0.0.0" : "127.0.0.1"'));
+});
