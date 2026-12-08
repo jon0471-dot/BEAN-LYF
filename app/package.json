@@ -16,7 +16,8 @@
     "android:dev": "tauri android dev",
     "android:run": "tauri android run",
     "android:build:apk": "tauri android build --apk",
-    "android:build:aab": "tauri android build --aab"
+    "android:build:aab": "tauri android build --aab",
+    "android:icons": "tauri icon public/branding/bean-lyf-app-icon.png"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0"
