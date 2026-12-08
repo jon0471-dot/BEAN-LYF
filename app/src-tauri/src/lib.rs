@@ -950,7 +950,12 @@ fn local_status(state: State<'_, AppState>) -> Result<LocalStatus, String> {
             .connection
             .lock()
             .map_err(|_| "database lock poisoned".to_string())?;
-        (read_companions(&connection)?, companion_on_top(&connection))
+        let companions = read_companions(&connection)?;
+        #[cfg(desktop)]
+        let on_top = companion_on_top(&connection);
+        #[cfg(not(desktop))]
+        let on_top = false;
+        (companions, on_top)
     };
     Ok(LocalStatus {
         app_version: env!("CARGO_PKG_VERSION"),
