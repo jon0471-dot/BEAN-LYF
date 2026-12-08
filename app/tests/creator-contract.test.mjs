@@ -1,0 +1,137 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import ts from 'typescript';
+
+const source = readFileSync(new URL('../src/creator-contract.ts', import.meta.url), 'utf8');
+const js = ts.transpileModule(source, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+const loaded = { exports: {} };
+new Function('module', 'exports', js)(loaded, loaded.exports);
+const api = loaded.exports;
+
+const timestamp = '2026-12-08T00:00:00.000Z';
+const profile = {
+  schemaVersion: 1,
+  id: 'character-001',
+  name: 'Miso',
+  kind: 'creature',
+  description: 'A small cloud fox companion.',
+  appearance: { traits: ['soft silver fur', 'amber eyes'], palette: ['#c9cbd2', '#c99b52'] },
+  artDirection: { style: 'illustration_2d' },
+  referenceAssetIds: [],
+  currentVersion: 1,
+  createdAt: timestamp,
+  updatedAt: timestamp,
+};
+const asset = {
+  schemaVersion: 1,
+  id: 'asset-001',
+  characterId: 'character-001',
+  origin: 'user_import',
+  relativePath: 'characters/character-001/assets/asset-001.png',
+  mediaType: 'image/png',
+  byteLength: 1024,
+  sha256: 'a'.repeat(64),
+  width: 512,
+  height: 512,
+  sourceAssetIds: [],
+  reviewState: 'pending_review',
+  createdAt: timestamp,
+};
+
+test('accepts a versioned character profile and rejects unknown schema versions', () => {
+  assert.equal(api.validateCharacterProfileV1(profile).valid, true);
+  assert.equal(api.validateCharacterProfileV1({ ...profile, schemaVersion: 2 }).valid, false);
+});
+
+test('character versions must match the exact immutable profile snapshot', () => {
+  const version = {
+    characterId: profile.id,
+    version: 1,
+    profileSnapshot: profile,
+    reviewState: 'draft',
+    createdAt: timestamp,
+  };
+  assert.equal(api.validateCharacterVersionV1(version).valid, true);
+  assert.equal(api.validateCharacterVersionV1({ ...version, version: 2 }).valid, false);
+  assert.equal(api.validateCharacterVersionV1({ ...version, reviewState: 'approved' }).valid, false);
+});
+
+test('relative paths reject traversal, absolute paths and Windows path separators', () => {
+  assert.equal(api.isSafeRelativeAssetPath(asset.relativePath), true);
+  for (const path of ['/absolute/file.png', '../outside.png', 'characters/../secret.png',
+    'C:\\\\Users\\\\image.png', 'characters\\\\image.png', 'characters//image.png', './image.png']) {
+    assert.equal(api.isSafeRelativeAssetPath(path), false, path);
+  }
+});
+
+test('asset contract enforces file bounds, lowercase hashes and valid provenance', () => {
+  assert.equal(api.validateCharacterAssetV1(asset).valid, true);
+  assert.equal(api.validateCharacterAssetV1({ ...asset, byteLength: 0 }).valid, false);
+  assert.equal(api.validateCharacterAssetV1({ ...asset, sha256: 'A'.repeat(64) }).valid, false);
+  assert.equal(api.validateCharacterAssetV1({ ...asset, width: 8192, height: 8192 }).valid, false);
+});
+
+test('local generated assets require explicit model and runtime provenance', () => {
+  assert.equal(api.validateCharacterAssetV1({ ...asset, origin: 'local_generated' }).valid, false);
+  const generated = {
+    modelId: 'tiny-sd',
+    modelVersion: 'cad0bd7',
+    modelSha256: 'b'.repeat(64),
+    runtimeId: 'stable-diffusion.cpp',
+    runtimeRevision: 'c'.repeat(40),
+    runtimeSha256: 'd'.repeat(64),
+    requestId: 'request-001',
+    generatedAt: timestamp,
+  };
+  assert.equal(api.validateCharacterAssetV1({
+    ...asset, origin: 'local_generated', provenance: generated,
+  }).valid, true);
+});
+
+test('edited assets require a source and cannot reference themselves', () => {
+  assert.equal(api.validateCharacterAssetV1({ ...asset, origin: 'edited' }).valid, false);
+  assert.equal(api.validateCharacterAssetV1({
+    ...asset, origin: 'edited', sourceAssetIds: ['asset-002'],
+  }).valid, true);
+  assert.equal(api.validateCharacterAssetV1({
+    ...asset, origin: 'edited', sourceAssetIds: ['asset-001'],
+  }).valid, false);
+});
+
+test('human image consent requires an affirmative permission confirmation', () => {
+  const consent = {
+    schemaVersion: 1,
+    assetId: 'asset-001',
+    consentVersion: 'human-image-v1',
+    consentedAt: timestamp,
+    permissionConfirmed: true,
+  };
+  assert.equal(api.validateHumanImageConsentV1(consent).valid, true);
+  assert.equal(api.validateHumanImageConsentV1({ ...consent, permissionConfirmed: false }).valid, false);
+});
+
+test('creator briefs are reviewable and reject unsupported style or invalid references', () => {
+  const brief = {
+    schemaVersion: 1,
+    id: 'brief-001',
+    name: 'Miso',
+    subjectKind: 'creature',
+    description: 'A silver cloud fox.',
+    appearance: profile.appearance,
+    artDirection: profile.artDirection,
+    referenceAssetIds: [],
+    state: 'ready_for_review',
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  };
+  assert.equal(api.validateCreatorBriefV1(brief).valid, true);
+  assert.equal(api.validateCreatorBriefV1({
+    ...brief, artDirection: { style: 'unrestricted_style' },
+  }).valid, false);
+  assert.equal(api.validateCreatorBriefV1({
+    ...brief, referenceAssetIds: ['bad id'],
+  }).valid, false);
+});
