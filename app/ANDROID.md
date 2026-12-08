@@ -5,7 +5,7 @@ This guide brings the existing Tauri 2 application to Android without changing t
 ## Scope and platform boundary
 
 - Android uses the existing TypeScript/Vite interface, Rust commands and local SQLite data model.
-- The Android platform config keeps a single main activity and phone-sized window constraints. The transparent floating desktop pet remains a desktop feature.
+- The Android platform config keeps a single main activity and phone-sized window constraints. The transparent floating desktop pet remains a desktop feature. The Rust library entry point is annotated with Tauri's mobile entry-point macro so the generated Android host can invoke the application through its native startup bridge.
 - The Windows-only `riishe-worker.exe` is excluded from the Android bundle. It is not an Android executable and is not launched on Android. A native local Android inference runtime is a separate acceptance milestone; this foundation does not claim RIISHE inference on Android.
 - Generated Android Studio/Gradle files live under `app/src-tauri/gen/android/`. That directory is intentionally ignored by Git; regenerate it from the checked-in Tauri config on a clean checkout.
 - No BEAN-hosted service or paid API is required for the application shell, companion records or local care features.
@@ -64,7 +64,7 @@ The first initialization creates the local Android Studio project under `src-tau
 npm run android:dev -- --open
 ```
 
-For a physical device, allow the Tauri Android CLI to select the LAN host (or provide one with its `--host` option). When the mobile CLI supplies `TAURI_DEV_HOST`, Vite listens on the network interface; ordinary desktop development remains loopback-only. Allow the development port through the local firewall only on a trusted network.
+For a physical device, provide the host address reachable from that device with the Tauri CLI `--host` option. Tauri exposes this as `TAURI_DEV_HOST`; Vite binds to that exact address and configures the matching HMR WebSocket on port 1421. Ordinary desktop development remains loopback-only. Allow the development and HMR ports through the local firewall only on a trusted network.
 
 ## Build outputs
 
@@ -86,7 +86,7 @@ Do not mark UCS 1.0-C complete until all of the following are evidenced on a cle
 2. `npm run android:init` succeeds using the checked-in configuration.
 3. Android debug build succeeds for ARM64; other ABIs are validated separately if they are to be supported.
 4. App installs and launches on an emulator and a physical Android device.
-5. Home, Create Studio, My Characters, Gallery, Pet Life, Pet Home and Settings fit narrow screens, support the soft keyboard and respect safe areas.
+5. Home, Create Studio, My Characters, Gallery, Pet Life, Pet Home and Settings fit narrow screens, support the soft keyboard and respect safe areas. Phone navigation must expose Home, Create, Pets and Pet Life directly, with every remaining workspace destination reachable from More.
 6. Companion records, creator profiles, Pet Life state and user-owned files survive app restart; no existing owner data is overwritten.
 7. Core local features work with Wi-Fi and mobile data disabled.
 8. Permission, dependency/license and release-signing reviews are complete before publishing an APK/AAB.

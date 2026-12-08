@@ -8,6 +8,9 @@ const tauriConfig = JSON.parse(readFileSync(new URL("src-tauri/tauri.conf.json",
 const androidConfig = JSON.parse(readFileSync(new URL("src-tauri/tauri.android.conf.json", appRoot), "utf8"));
 const viteConfig = readFileSync(new URL("vite.config.ts", appRoot), "utf8");
 const rustSource = readFileSync(new URL("src-tauri/src/lib.rs", appRoot), "utf8");
+const entrySource = readFileSync(new URL("src-tauri/src/main.rs", appRoot), "utf8");
+const mainSource = readFileSync(new URL("src/main.ts", appRoot), "utf8");
+const styles = readFileSync(new URL("src/styles.css", appRoot), "utf8");
 
 test("Android tasks are exposed without changing dependency versions", () => {
   assert.equal(packageJson.scripts["android:init"], "tauri android init");
@@ -27,12 +30,14 @@ test("Android keeps the existing app identity and uses a phone-sized main window
 });
 
 test("Android does not bundle or launch the Windows Python executable", () => {
+  const compact = rustSource.replace(/\s+/g, " ");
   assert.deepEqual(androidConfig.bundle.resources, []);
-  assert.ok(rustSource.includes("#[cfg(desktop)]\n            let ai_worker = launch_ai_worker"));
-  assert.ok(rustSource.includes("#[cfg(not(desktop))]\n            let ai_worker: Option<AiChild> = None"));
+  assert.ok(compact.includes("#[cfg(desktop)] let ai_worker = launch_ai_worker"));
+  assert.ok(compact.includes("#[cfg(not(desktop))] let ai_worker: Option<AiChild> = None"));
 });
 
 test("desktop floating-window commands have non-desktop compile-safe counterparts", () => {
+  const compact = rustSource.replace(/\s+/g, " ");
   const commands = [
     ["fn", "set_companion_always_on_top"],
     ["async fn", "open_companion_window"],
@@ -40,12 +45,44 @@ test("desktop floating-window commands have non-desktop compile-safe counterpart
     ["fn", "close_companion_window"]
   ];
   for (const [kind, name] of commands) {
-    assert.ok(rustSource.includes("#[cfg(desktop)]\n#[tauri::command]\n" + kind + " " + name));
-    assert.ok(rustSource.includes("#[cfg(not(desktop))]\n#[tauri::command]\n" + kind + " " + name));
+    for (const platform of ["desktop", "not(desktop)"]) {
+      const expected = "#[cfg(" + platform + ")] #[tauri::command] " + kind + " " + name + "(";
+      assert.ok(compact.includes(expected), "missing " + platform + " command implementation for " + name);
+    }
   }
-  assert.ok(rustSource.includes("#[cfg(desktop)]\n    let builder = builder.on_window_event"));
+  assert.ok(compact.includes("#[cfg(desktop)] let builder = builder.on_window_event"));
 });
 
 test("mobile development binds Vite to the network only when Tauri supplies a mobile host", () => {
-  assert.ok(viteConfig.includes('process.env.TAURI_DEV_HOST ? "0.0.0.0" : "127.0.0.1"'));
+  assert.ok(viteConfig.includes("const devHost = process.env.TAURI_DEV_HOST;"));
+  assert.ok(viteConfig.includes('host: devHost || "127.0.0.1"'));
+  assert.ok(viteConfig.includes("hmr: devHost"));
+  assert.ok(viteConfig.includes("host: devHost,\n          port: 1421"));
+});
+
+
+test("phone navigation keeps key destinations visible and exposes remaining pages in More", () => {
+  assert.ok(mainSource.includes("const mobilePrimaryNav"));
+  assert.ok(mainSource.includes('class="mobile-nav"'));
+  assert.ok(mainSource.includes('class="mobile-more-panel"'));
+  for (const page of ["home", "create", "companions", "pet-life"]) {
+    assert.ok(mainSource.includes('id: "' + page + '"') || mainSource.includes('data-page="' + page + '"'));
+  }
+  for (const page of ["creator-studio", "my-characters", "riishe", "pet-home", "collection", "ai-team", "library", "settings"]) {
+    assert.ok(mainSource.includes('id: "' + page + '"'));
+  }
+  assert.ok(styles.includes("@media (max-width: 680px)"));
+  assert.ok(styles.includes("env(safe-area-inset-bottom)"));
+  assert.ok(styles.includes(".sidebar { display: none; }"));
+});
+
+test("Windows GUI subsystem metadata is applied only to Windows release builds", () => {
+  const compact = entrySource.replaceAll(" ", "").replaceAll("\n", "").replaceAll("\r", "");
+  assert.ok(compact.includes('#![cfg_attr(all(not(debug_assertions),target_os="windows"),windows_subsystem="windows")]'));
+  assert.ok(!compact.includes('#![cfg_attr(not(debug_assertions),windows_subsystem="windows")]'));
+});
+
+test("Tauri run function exports the generated mobile entry point", () => {
+  assert.ok(rustSource.includes("#[cfg_attr(mobile, tauri::mobile_entry_point)]"));
+  assert.ok(rustSource.includes("#[cfg_attr(mobile, tauri::mobile_entry_point)]\npub fn run()"));
 });
