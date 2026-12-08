@@ -77,7 +77,7 @@ test("phone navigation keeps key destinations visible and exposes remaining page
 });
 
 test("Windows GUI subsystem metadata is applied only to Windows release builds", () => {
-  const compact = entrySource.replace(/\\s+/g, " ");
-  assert.ok(compact.includes('#![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]'));
-  assert.ok(!compact.includes('#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]'));
+  const compact = entrySource.replaceAll(" ", "").replaceAll("\n", "").replaceAll("\r", "");
+  assert.ok(compact.includes('#![cfg_attr(all(not(debug_assertions),target_os="windows"),windows_subsystem="windows")]'));
+  assert.ok(!compact.includes('#![cfg_attr(not(debug_assertions),windows_subsystem="windows")]'));
 });
