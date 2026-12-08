@@ -1229,6 +1229,7 @@ fn set_pet_home_theme(
     pet_life::set_home_theme(&connection, &companion_id, &theme)
 }
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
         .setup(|app| {
