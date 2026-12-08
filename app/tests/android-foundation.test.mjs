@@ -47,5 +47,8 @@ test("desktop floating-window commands have non-desktop compile-safe counterpart
 });
 
 test("mobile development binds Vite to the network only when Tauri supplies a mobile host", () => {
-  assert.ok(viteConfig.includes('process.env.TAURI_DEV_HOST ? "0.0.0.0" : "127.0.0.1"'));
+  assert.ok(viteConfig.includes("const devHost = process.env.TAURI_DEV_HOST;"));
+  assert.ok(viteConfig.includes('host: devHost || "127.0.0.1"'));
+  assert.ok(viteConfig.includes("hmr: devHost"));
+  assert.ok(viteConfig.includes("host: devHost,\n          port: 1421"));
 });
