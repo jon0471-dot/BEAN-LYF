@@ -85,10 +85,11 @@ Do not mark UCS 1.0-C complete until all of the following are evidenced on a cle
 1. `npm ci`, `npm run build` and `npm run test:ui` pass.
 2. `npm run android:init` succeeds using the checked-in configuration.
 3. Android debug build succeeds for ARM64; other ABIs are validated separately if they are to be supported.
-4. App installs and launches on an emulator and a physical Android device.
-5. Home, Create Studio, My Characters, Gallery, Pet Life, Pet Home and Settings fit narrow screens, support the soft keyboard and respect safe areas. Phone navigation must expose Home, Create, Pets and Pet Life directly, with every remaining workspace destination reachable from More.
-6. Companion records, creator profiles, Pet Life state and user-owned files survive app restart; no existing owner data is overwritten.
-7. Core local features work with Wi-Fi and mobile data disabled.
-8. Permission, dependency/license and release-signing reviews are complete before publishing an APK/AAB.
+4. CI builds the ARM64 debug APK for owner-device testing and an x86_64 debug APK for emulator smoke testing. The emulator job installs the x86_64 APK, launches package `ai.bean.lyf` with Wi-Fi and mobile data disabled, confirms the app process remains alive, and uploads a screenshot plus UI hierarchy. This is a startup/offline smoke test, not visual sign-off.
+5. The ARM64 APK is installed and launched on a physical Android device. Record device model, Android API level, ABI and exact source SHA.
+6. Home, Create Studio, My Characters, Gallery, Pet Life, Pet Home and Settings fit narrow screens, support the soft keyboard and respect safe areas. Phone navigation must expose Home, Create, Pets and Pet Life directly, with every remaining workspace destination reachable from More. Review screenshots and manually exercise touch targets.
+7. Companion records, creator profiles, Pet Life state and user-owned files survive app restart; no existing owner data is overwritten.
+8. Core local features work on the physical device with Wi-Fi and mobile data disabled. The emulator smoke job provides an additional automated offline launch check.
+9. Permission, dependency/license and release-signing reviews are complete before publishing an APK/AAB.
 
-A successful web build or generated Gradle project is not proof of a working Android app. Record the exact source SHA, device/API level, ABI, commands, test results and artifact checksum with any acceptance evidence.
+A successful web build, APK compile or emulator launch alone is not proof of a fully working Android app. A physical-device run, responsive layout review, storage/persistence checks and owner sign-off remain mandatory. Record the exact source SHA, device/API level, ABI, commands, test results and artifact checksum with any acceptance evidence.
