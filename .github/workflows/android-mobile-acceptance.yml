@@ -129,7 +129,7 @@ jobs:
             adb shell monkey -p ai.bean.lyf 1
             started=false
             for attempt in $(seq 1 30); do
-              if adb shell pidof ai.bean.lyf | tr -d '\\r' | grep -Eq '[0-9]'; then
+              if adb shell pidof ai.bean.lyf | grep -Eq '[0-9]'; then
                 started=true
                 break
               fi
