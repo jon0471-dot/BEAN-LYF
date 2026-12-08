@@ -833,3 +833,125 @@ body[data-surface="companion"] .companion-window .creature-shadow { background-c
 .creator-approved-date{font-size:8px;color:#9fb198}
 @media(max-width:1180px){.creator-workbench{grid-template-columns:minmax(0,1fr)}.creator-side-column{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:900px){.creator-character-card{align-items:flex-start;flex-wrap:wrap}.creator-character-actions{width:100%;justify-content:flex-start}.creator-field-grid{grid-template-columns:minmax(0,1fr)}.creator-side-column{grid-template-columns:minmax(0,1fr)}.creator-form-footer{align-items:flex-start;flex-direction:column}.creator-form-actions{justify-content:flex-start}}
+
+
+/* Floating companion: keep the pet itself as the primary interface. */
+body[data-surface="companion"] .companion-window {
+  padding: 12px 14px 18px;
+  gap: 0;
+}
+body[data-surface="companion"] .companion-window-top {
+  height: 32px;
+  flex: none;
+  align-items: center;
+}
+body[data-surface="companion"] .window-controls {
+  position: relative;
+  z-index: 30;
+}
+body[data-surface="companion"] .companion-menu summary {
+  width: 32px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid rgba(226, 215, 190, .18);
+  border-radius: 10px;
+  background: rgba(18, 22, 20, .52);
+  color: rgba(239, 231, 213, .8);
+  font: 700 19px/1 "Segoe UI", sans-serif;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  transition: background .16s ease, border-color .16s ease, color .16s ease;
+}
+body[data-surface="companion"] .companion-menu summary::-webkit-details-marker {
+  display: none;
+}
+body[data-surface="companion"] .companion-menu summary:hover,
+body[data-surface="companion"] .companion-menu[open] summary {
+  border-color: rgba(201, 155, 82, .48);
+  background: rgba(31, 34, 30, .94);
+  color: #f2dfbb;
+}
+body[data-surface="companion"] .companion-menu-items {
+  z-index: 50;
+  min-width: 190px;
+  display: grid;
+  gap: 3px;
+  padding: 7px;
+  border: 1px solid rgba(218, 190, 143, .3);
+  border-radius: 12px;
+  background: rgba(19, 23, 20, .97);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, .48);
+  backdrop-filter: blur(18px);
+}
+body[data-surface="companion"] .companion-menu-items button {
+  width: 100%;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  border: 0;
+  border-radius: 8px;
+  padding: 8px 11px;
+  background: transparent;
+  color: #e9e3d6;
+  font: 500 10px/1.35 "Segoe UI", sans-serif;
+  text-align: left;
+}
+body[data-surface="companion"] .companion-menu-items button:hover {
+  background: rgba(201, 155, 82, .12);
+  color: #f4e4c5;
+}
+body[data-surface="companion"] .companion-menu-items button:focus-visible {
+  outline: 1px solid rgba(201, 155, 82, .72);
+  outline-offset: -2px;
+}
+body[data-surface="companion"] .companion-menu-items button[data-close] {
+  color: #d6a29a;
+}
+body[data-surface="companion"] .companion-bubble {
+  margin-top: 12px;
+  min-height: 18px;
+  max-width: 280px;
+  color: rgba(244, 232, 207, .9);
+}
+body[data-surface="companion"] .floating-creature-button {
+  margin-top: 7px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+}
+body[data-surface="companion"] .floating-creature-button:focus {
+  outline: none;
+}
+body[data-surface="companion"] .floating-creature-button:focus-visible {
+  outline: 2px solid rgba(201, 155, 82, .76);
+  outline-offset: 8px;
+  border-radius: 50%;
+}
+body[data-surface="companion"] .floating-creature-button .creature-avatar,
+body[data-surface="companion"] .floating-creature-button .approved-portrait {
+  width: 204px;
+  height: 204px;
+}
+body[data-surface="companion"] .companion-window-name {
+  margin-top: 3px;
+  font-size: 19px;
+}
+body[data-surface="companion"] .companion-window-caption {
+  margin-top: 4px;
+  max-width: 245px;
+}
+body[data-surface="companion"] .companion-window-actions {
+  display: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  body[data-surface="companion"] .companion-menu summary {
+    transition: none;
+  }
+}
