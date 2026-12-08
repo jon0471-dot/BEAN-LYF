@@ -1255,9 +1255,63 @@ function renderShell(): void {
   }
 }
 
+
 function companionWindowMarkup(active: Companion | undefined): string {
   if (!active) return `<div class="companion-window empty-companion"><div class="companion-window-top"><span>BEAN LYF</span><button data-close aria-label="Close">×</button></div><div class="empty-symbol">✳</div><h2>Your companion is waiting.</h2><button class="companion-pill" data-open-main>Create a companion</button></div>`;
-  return `<div class="companion-window" data-companion-id="${escapeHtml(active.id)}" data-name="${escapeHtml(active.name)}" data-personality="${escapeHtml(active.personality)}" data-resting="${active.resting ? "true" : "false"}" data-interaction-count="${active.interactionCount}" style="--creature-accent:${safeAccent(active.accent)}"><section class="companion-presence"><div class="companion-window-top" data-tauri-drag-region><span data-tauri-drag-region>BEAN <b>LYF</b> · drag here</span><div class="window-controls"><details class="companion-menu"><summary aria-label="Companion controls">⋯</summary><div class="companion-menu-items"><button data-open-section="riishe">Chat</button><button data-open-section="settings">Settings</button><button data-top-toggle aria-pressed="${localStatus?.companionAlwaysOnTop !== false}">Stay on top: ${localStatus?.companionAlwaysOnTop !== false ? "On" : "Off"}</button><button data-close>Hide companion</button></div></details><button data-open-main title="Open BEAN LYF">↗</button><button data-close title="Close companion">×</button></div></div><div class="companion-bubble" id="companion-bubble" aria-live="polite">I am happy to be here with you.</div><button class="floating-creature-button" id="floating-creature" data-portrait="${escapeHtml(active.id)}" aria-label="Pet ${escapeHtml(active.name)}">${avatarMarkup(active.accent, "floating", active.id, active.name)}</button><div class="companion-window-name">${escapeHtml(active.name)}</div><div class="companion-window-caption">${escapeHtml(active.personality)}</div><div class="companion-window-actions"><button class="companion-pill" data-pet>♡ Say hello</button><button class="companion-icon-button cloud-launch" type="button" data-cloud-toggle aria-label="Open Imagination Cloud" aria-controls="imagination-cloud" aria-expanded="false" title="Imagination Cloud">☁</button><button class="companion-icon-button" data-open-main title="Open BEAN LYF">↗</button></div></section><section class="imagination-cloud" id="imagination-cloud" aria-label="Imagination Cloud personal assistant" hidden><header class="imagination-cloud-header"><div class="imagination-cloud-title"><span class="cloud-sparkle">✧</span><div><strong>Imagination Cloud</strong><small>Local specialist · Personal assistant</small></div></div><div class="imagination-cloud-controls"><button type="button" data-cloud-settings-toggle aria-label="Cloud settings" aria-expanded="false" title="Settings">⚙</button><button type="button" data-cloud-history title="Saved conversations">◷</button><button type="button" data-cloud-new title="New conversation">＋</button><button type="button" data-cloud-close aria-label="Close Imagination Cloud" title="Close">×</button></div></header><div class="cloud-settings" id="cloud-settings" hidden><div class="cloud-settings-heading">Cloud preferences</div><label><input type="checkbox" data-cloud-setting="openOnPetClick" checked> Open when I click my pet</label><label><input type="checkbox" data-cloud-setting="historyConsent"> Save conversation history on this device</label><label><input type="checkbox" data-cloud-setting="closeOnBlur" checked> Collapse when I click away</label><label class="cloud-side-setting">Chat position <select data-cloud-setting="preferredSide"><option value="auto">Automatic</option><option value="left">Left of pet</option><option value="right">Right of pet</option></select></label><small>Preferences stay on this device. Chat history is off until you enable it.</small></div><div class="cloud-history" id="cloud-history" hidden aria-label="Saved conversations"></div><label class="cloud-specialist-label" for="cloud-specialist">Choose your assistant</label><select id="cloud-specialist" aria-describedby="cloud-specialist-status"><option value="RIISHE">RIISHE · conversation and reasoning</option></select><small class="cloud-specialist-status" id="cloud-specialist-status">Checking verified local specialist routes…</small><p class="cloud-status" id="cloud-status" role="status">Preparing your private assistant…</p><div class="cloud-messages" id="cloud-messages" aria-live="polite" aria-relevant="additions text"><div class="cloud-empty">A little cloud for big ideas. Choose an assistant and ask away.</div></div><form class="cloud-compose" id="cloud-form"><label class="visually-hidden" for="cloud-prompt">Message your personal assistant</label><textarea id="cloud-prompt" rows="2" maxlength="60000" required placeholder="Ask anything, imagine something, or tell me what you need…"></textarea><div class="cloud-compose-footer"><small>Private local conversation</small><div><button class="cloud-stop" id="cloud-stop" type="button" disabled>Stop</button><button class="cloud-send" id="cloud-send" type="submit">Send <span>→</span></button></div></div></form></section></div>`;
+  return `<div class="companion-window" data-companion-id="${escapeHtml(active.id)}" data-name="${escapeHtml(active.name)}" data-personality="${escapeHtml(active.personality)}" data-resting="${active.resting ? "true" : "false"}" data-interaction-count="${active.interactionCount}" style="--creature-accent:${safeAccent(active.accent)}">
+    <section class="companion-presence">
+      <div class="companion-window-top" data-tauri-drag-region>
+        <span data-tauri-drag-region>BEAN <b>LYF</b></span>
+        <div class="window-controls">
+          <details class="companion-menu">
+            <summary aria-label="More pet actions" title="More">⋯</summary>
+            <div class="companion-menu-items">
+              <button class="companion-pill" type="button" data-pet>♡ Say hello</button>
+              <button type="button" data-cloud-toggle aria-label="Open Imagination Cloud" aria-controls="imagination-cloud" aria-expanded="false">Open Imagination Cloud</button>
+              <button type="button" data-open-section="settings">Settings</button>
+              <button type="button" data-top-toggle aria-pressed="${localStatus?.companionAlwaysOnTop !== false}">Stay on top: ${localStatus?.companionAlwaysOnTop !== false ? "On" : "Off"}</button>
+              <button type="button" data-open-main>Open BEAN LYF</button>
+              <button type="button" data-close>Hide companion</button>
+            </div>
+          </details>
+        </div>
+      </div>
+      <div class="companion-bubble" id="companion-bubble" aria-live="polite">Tap your companion to open its chat cloud.</div>
+      <button class="floating-creature-button" id="floating-creature" data-portrait="${escapeHtml(active.id)}" aria-label="Open chat with ${escapeHtml(active.name)}" aria-describedby="companion-bubble">${avatarMarkup(active.accent, "floating", active.id, active.name)}</button>
+      <div class="companion-window-name">${escapeHtml(active.name)}</div>
+      <div class="companion-window-caption">${escapeHtml(active.personality)}</div>
+    </section>
+    <section class="imagination-cloud" id="imagination-cloud" aria-label="Imagination Cloud personal assistant" hidden>
+      <header class="imagination-cloud-header">
+        <div class="imagination-cloud-title"><span class="cloud-sparkle">✧</span><div><strong>Imagination Cloud</strong><small>Local specialist · Personal assistant</small></div></div>
+        <div class="imagination-cloud-controls">
+          <button type="button" data-cloud-settings-toggle aria-label="Cloud settings" aria-expanded="false" title="Settings">⚙</button>
+          <button type="button" data-cloud-history title="Saved conversations">◷</button>
+          <button type="button" data-cloud-new title="New conversation">＋</button>
+          <button type="button" data-cloud-close aria-label="Close Imagination Cloud" title="Close">×</button>
+        </div>
+      </header>
+      <div class="cloud-settings" id="cloud-settings" hidden>
+        <div class="cloud-settings-heading">Cloud preferences</div>
+        <label><input type="checkbox" data-cloud-setting="openOnPetClick" checked> Open when I click my pet</label>
+        <label><input type="checkbox" data-cloud-setting="historyConsent"> Save conversation history on this device</label>
+        <label><input type="checkbox" data-cloud-setting="closeOnBlur" checked> Collapse when I click away</label>
+        <label class="cloud-side-setting">Chat position <select data-cloud-setting="preferredSide"><option value="auto">Automatic</option><option value="left">Left of pet</option><option value="right">Right of pet</option></select></label>
+        <small>Preferences stay on this device. Chat history is off until you enable it.</small>
+      </div>
+      <div class="cloud-history" id="cloud-history" hidden aria-label="Saved conversations"></div>
+      <label class="cloud-specialist-label" for="cloud-specialist">Choose your assistant</label>
+      <select id="cloud-specialist" aria-describedby="cloud-specialist-status"><option value="RIISHE">RIISHE · conversation and reasoning</option></select>
+      <small class="cloud-specialist-status" id="cloud-specialist-status">Checking verified local specialist routes…</small>
+      <p class="cloud-status" id="cloud-status" role="status">Preparing your private assistant…</p>
+      <div class="cloud-messages" id="cloud-messages" aria-live="polite" aria-relevant="additions text"><div class="cloud-empty">A little cloud for big ideas. Choose an assistant and ask away.</div></div>
+      <form class="cloud-compose" id="cloud-form">
+        <label class="visually-hidden" for="cloud-prompt">Message your personal assistant</label>
+        <textarea id="cloud-prompt" rows="2" maxlength="60000" required placeholder="Ask anything, imagine something, or tell me what you need…"></textarea>
+        <div class="cloud-compose-footer"><small>Private local conversation</small><div><button class="cloud-stop" id="cloud-stop" type="button" disabled>Stop</button><button class="cloud-send" id="cloud-send" type="submit">Send <span>→</span></button></div></div>
+      </form>
+    </section>
+  </div>`;
 }
 
 async function renderCompanionWindow(): Promise<void> {
