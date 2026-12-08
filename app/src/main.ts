@@ -73,6 +73,13 @@ const navItems: Array<{ id: Page; label: string; icon: string }> = [
   { id: "settings", label: "Settings", icon: "⚙" },
 ];
 
+const mobilePrimaryNav: Array<{ id: Page; label: string; icon: string }> = [
+  { id: "home", label: "Home", icon: "⌂" },
+  { id: "create", label: "Create", icon: "✳" },
+  { id: "companions", label: "Pets", icon: "◉" },
+  { id: "pet-life", label: "Pet Life", icon: "♡" },
+];
+
 let currentPage: Page = "home";
 let reviewCompanionId = "";
 let reviewRequest = 0;
@@ -157,6 +164,8 @@ function avatarMarkup(accent: string, size = "large", id = "", name = "companion
 
 function shellMarkup(): string {
   const active = activeCompanion();
+  const mobileMoreItems = navItems.filter((item) => !mobilePrimaryNav.some((primary) => primary.id === item.id));
+  const mobileMoreActive = mobileMoreItems.some((item) => item.id === currentPage);
   return `
     <div class="app-shell">
       <aside class="sidebar">
@@ -177,6 +186,16 @@ function shellMarkup(): string {
         </header>
         <section class="page-content" id="page-content">${pageMarkup(active)}</section>
       </main>
+      <nav class="mobile-nav" aria-label="Mobile navigation">
+        ${mobilePrimaryNav.map((item) => `<button type="button" class="mobile-nav-item ${currentPage === item.id ? "active" : ""}" data-page="${item.id}" aria-current="${currentPage === item.id ? "page" : "false"}"><span class="nav-icon">${item.icon}</span><span>${item.label}</span></button>`).join("")}
+        <details class="mobile-more ${mobileMoreActive ? "active" : ""}">
+          <summary aria-label="More pages" title="More pages"><span class="nav-icon">⋯</span><span>More</span></summary>
+          <div class="mobile-more-panel">
+            <div class="mobile-more-heading">MORE WORKSPACE</div>
+            ${mobileMoreItems.map((item) => `<button type="button" class="mobile-nav-item ${currentPage === item.id ? "active" : ""}" data-page="${item.id}" aria-current="${currentPage === item.id ? "page" : "false"}"><span class="nav-icon">${item.icon}</span><span>${item.label}</span></button>`).join("")}
+          </div>
+        </details>
+      </nav>
     </div>`;
 }
 
