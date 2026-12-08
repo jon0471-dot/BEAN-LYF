@@ -14,6 +14,7 @@ use tauri::{webview::WebviewWindowBuilder, AppHandle, Manager, State, WebviewUrl
 use uuid::Uuid;
 mod artwork;
 mod collection;
+mod creator;
 mod pet_life;
 
 // The only bridge is a private child pipe. Never bind a desktop HTTP listener.
@@ -341,7 +342,7 @@ fn open_database(data_dir: &PathBuf) -> Result<Connection, Box<dyn std::error::E
     let database_path = data_dir.join("bean-lyf.sqlite3");
     let connection = Connection::open(database_path)?;
     let schema_version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    if schema_version > 3 {
+    if schema_version > 4 {
         return Err(
             format!("Database schema {schema_version} is newer than this app supports").into(),
         );
@@ -394,6 +395,7 @@ fn open_database(data_dir: &PathBuf) -> Result<Connection, Box<dyn std::error::E
     }
     collection::migrate(&connection)?;
     pet_life::migrate(&connection)?;
+    creator::migrate(&connection)?;
     Ok(connection)
 }
 
