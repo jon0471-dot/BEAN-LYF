@@ -841,7 +841,10 @@ fn restore_previous_portrait(
 
 #[tauri::command]
 fn creator_list_characters(state: State<'_, AppState>) -> Result<Vec<serde_json::Value>, String> {
-    let db = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    let db = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
     creator_store::list_characters(&db)
 }
 
@@ -850,7 +853,10 @@ fn creator_get_character(
     id: String,
     state: State<'_, AppState>,
 ) -> Result<Option<serde_json::Value>, String> {
-    let db = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    let db = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
     creator_store::get_character(&db, &id)
 }
 
@@ -859,7 +865,10 @@ fn creator_save_character(
     profile: serde_json::Value,
     state: State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
-    let mut db = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    let mut db = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
     creator_store::save_character(&mut db, &profile)
 }
 
@@ -868,7 +877,10 @@ fn creator_list_character_versions(
     character_id: String,
     state: State<'_, AppState>,
 ) -> Result<Vec<serde_json::Value>, String> {
-    let db = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    let db = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
     creator_store::list_versions(&db, &character_id)
 }
 
@@ -879,7 +891,10 @@ fn creator_review_character_version(
     outcome: String,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let db = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    let db = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
     creator_store::review_version(&db, &character_id, version, &outcome)
 }
 
@@ -889,7 +904,10 @@ fn creator_restore_character_version(
     version: i64,
     state: State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
-    let mut db = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    let mut db = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
     creator_store::restore_version(&mut db, &character_id, version)
 }
 
@@ -898,22 +916,28 @@ fn creator_save_brief(
     brief: serde_json::Value,
     state: State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
-    let mut db = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    let mut db = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
     creator_store::save_brief(&mut db, &brief)
 }
 
 #[tauri::command]
 fn creator_list_briefs(state: State<'_, AppState>) -> Result<Vec<serde_json::Value>, String> {
-    let db = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    let db = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
     creator_store::list_briefs(&db)
 }
 
 #[tauri::command]
-fn creator_delete_brief(
-    id: String,
-    state: State<'_, AppState>,
-) -> Result<(), String> {
-    let db = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+fn creator_delete_brief(id: String, state: State<'_, AppState>) -> Result<(), String> {
+    let db = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
     creator_store::delete_brief(&db, &id)
 }
 
