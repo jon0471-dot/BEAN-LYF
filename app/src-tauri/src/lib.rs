@@ -15,6 +15,7 @@ use uuid::Uuid;
 mod artwork;
 mod collection;
 mod creator;
+mod creator_store;
 mod pet_life;
 
 // The only bridge is a private child pipe. Never bind a desktop HTTP listener.
@@ -839,6 +840,84 @@ fn restore_previous_portrait(
 }
 
 #[tauri::command]
+fn creator_list_characters(state: State<'_, AppState>) -> Result<Vec<serde_json::Value>, String> {
+    let db = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    creator_store::list_characters(&db)
+}
+
+#[tauri::command]
+fn creator_get_character(
+    id: String,
+    state: State<'_, AppState>,
+) -> Result<Option<serde_json::Value>, String> {
+    let db = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    creator_store::get_character(&db, &id)
+}
+
+#[tauri::command]
+fn creator_save_character(
+    profile: serde_json::Value,
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
+    let mut db = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    creator_store::save_character(&mut db, &profile)
+}
+
+#[tauri::command]
+fn creator_list_character_versions(
+    character_id: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<serde_json::Value>, String> {
+    let db = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    creator_store::list_versions(&db, &character_id)
+}
+
+#[tauri::command]
+fn creator_review_character_version(
+    character_id: String,
+    version: i64,
+    outcome: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let db = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    creator_store::review_version(&db, &character_id, version, &outcome)
+}
+
+#[tauri::command]
+fn creator_restore_character_version(
+    character_id: String,
+    version: i64,
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
+    let mut db = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    creator_store::restore_version(&mut db, &character_id, version)
+}
+
+#[tauri::command]
+fn creator_save_brief(
+    brief: serde_json::Value,
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
+    let mut db = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    creator_store::save_brief(&mut db, &brief)
+}
+
+#[tauri::command]
+fn creator_list_briefs(state: State<'_, AppState>) -> Result<Vec<serde_json::Value>, String> {
+    let db = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    creator_store::list_briefs(&db)
+}
+
+#[tauri::command]
+fn creator_delete_brief(
+    id: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let db = state.connection.lock().map_err(|_| "database lock poisoned".to_string())?;
+    creator_store::delete_brief(&db, &id)
+}
+
+#[tauri::command]
 fn local_status(state: State<'_, AppState>) -> Result<LocalStatus, String> {
     let (companions, on_top) = {
         let connection = state
@@ -1130,7 +1209,16 @@ pub fn run() {
             portrait_preview,
             approve_artwork,
             reject_artwork,
-            restore_previous_portrait
+            restore_previous_portrait,
+            creator_list_characters,
+            creator_get_character,
+            creator_save_character,
+            creator_list_character_versions,
+            creator_review_character_version,
+            creator_restore_character_version,
+            creator_save_brief,
+            creator_list_briefs,
+            creator_delete_brief
         ])
         .on_window_event(|window, event| {
             if window.label() != "companion" { return; }
