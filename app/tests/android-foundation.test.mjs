@@ -8,6 +8,8 @@ const tauriConfig = JSON.parse(readFileSync(new URL("src-tauri/tauri.conf.json",
 const androidConfig = JSON.parse(readFileSync(new URL("src-tauri/tauri.android.conf.json", appRoot), "utf8"));
 const viteConfig = readFileSync(new URL("vite.config.ts", appRoot), "utf8");
 const rustSource = readFileSync(new URL("src-tauri/src/lib.rs", appRoot), "utf8");
+const mainSource = readFileSync(new URL("src/main.ts", appRoot), "utf8");
+const styles = readFileSync(new URL("src/styles.css", appRoot), "utf8");
 
 test("Android tasks are exposed without changing dependency versions", () => {
   assert.equal(packageJson.scripts["android:init"], "tauri android init");
@@ -51,4 +53,20 @@ test("mobile development binds Vite to the network only when Tauri supplies a mo
   assert.ok(viteConfig.includes('host: devHost || "127.0.0.1"'));
   assert.ok(viteConfig.includes("hmr: devHost"));
   assert.ok(viteConfig.includes("host: devHost,\n          port: 1421"));
+});
+
+
+test("phone navigation keeps key destinations visible and exposes remaining pages in More", () => {
+  assert.ok(mainSource.includes("const mobilePrimaryNav"));
+  assert.ok(mainSource.includes('class="mobile-nav"'));
+  assert.ok(mainSource.includes('class="mobile-more-panel"'));
+  for (const page of ["home", "create", "companions", "pet-life"]) {
+    assert.ok(mainSource.includes('id: "' + page + '"') || mainSource.includes('data-page="' + page + '"'));
+  }
+  for (const page of ["creator-studio", "my-characters", "riishe", "pet-home", "collection", "ai-team", "library", "settings"]) {
+    assert.ok(mainSource.includes('id: "' + page + '"'));
+  }
+  assert.ok(styles.includes("@media (max-width: 680px)"));
+  assert.ok(styles.includes("env(safe-area-inset-bottom)"));
+  assert.ok(styles.includes(".sidebar { display: none; }"));
 });
