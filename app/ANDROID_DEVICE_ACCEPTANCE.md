@@ -178,7 +178,23 @@ For the exact generated Android package under test:
 
 | Permission / dependency | Why required | Reviewed by | Result / issue |
 |---|---|---|---|
-| | | | |
+| `android.permission.INTERNET` | Tauri Android host manifest's network-socket permission. Android classifies it as normal, so it is install-time rather than a runtime prompt. It supports development-server/socket access; it does not, by itself, prove that the app calls a BEAN-hosted service. | Pending owner release review | Present in the debug APK. Review app-owned network calls and the release manifest before deciding whether the production package should retain it. |
+| `ai.bean.lyf.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | AndroidX Core's manifest contributes this application-specific signature permission for the non-exported dynamic-receiver compatibility path on older Android versions. It is signature-protected, not a dangerous runtime permission. | Framework provenance traced; owner release review pending | Expected AndroidX Core manifest-merge entry. Keep unless the relevant dependency/path is removed and the rebuilt manifest proves it is no longer needed. |
+| `android.permission.ACCESS_LOCAL_NETWORK` | Locked `@tauri-apps/cli` 2.13.0 adds this to Android debug builds so `tauri android dev` can reach a development server on Android 17. It is not a BEAN LYF local-companion feature permission. | Tooling provenance traced; release check pending | Present in the debug APK only. Do not copy it into a release manifest without a product requirement. Android's guidance says apps targeting SDK 36 or lower should not declare it; SDK 37+ apps need it only for features that actually access local-network devices. |
+
+### Provenance and release-manifest distinction
+
+The entries above were observed in the ARM64 **debug APK** built from source `2561bb9245d8f8e39e94f091d17687accc9e7cf9`. The inventory is a debug-build inventory, not the final release permission list.
+
+- Android documents `INTERNET` as the normal-level permission that allows applications to open network sockets: [Android `Manifest.permission.INTERNET`](https://developer.android.com/reference/android/Manifest.permission#INTERNET). Its presence is a capability, not evidence of a specific network destination or a BEAN-hosted backend.
+- AndroidX Core's manifest declares `${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` with `protectionLevel="signature"` and grants it to the same app. Its `ContextCompat` implementation uses that permission for non-exported dynamic receivers on compatible older Android versions: [AndroidX Core manifest](https://android.googlesource.com/platform/frameworks/support/+/refs/heads/androidx-main/core/core/src/main/AndroidManifest.xml) and [ContextCompat implementation](https://android.googlesource.com/platform/frameworks/support/+/androidx-master-dev/core/core/src/main/java/androidx/core/content/ContextCompat.java).
+- The repository lockfile pins `@tauri-apps/cli` to `2.13.0`. Tauri's [2.13.0 release notes](https://beta.tauri.app/release/tauri/v2.13.0/) state that debug builds declare `ACCESS_LOCAL_NETWORK` for Android 17 development-server access and the CLI grants it during `tauri android dev`. Android's [local-network permission guidance](https://developer.android.com/privacy-and-security/local-network-permission) says this permission is required only for apps targeting Android 17 / SDK 37 or higher; apps targeting SDK 36 or lower should not add or request it.
+
+Before release, build the actual release APK/AAB and run the permission inventory against that exact artifact and source SHA. Do not use the debug APK's permission list as a substitute. If the release target SDK is 37 or higher, decide whether any shipped feature truly needs broad local-network access; implement the runtime grant/denial flow only when that product feature requires it. If there is no such feature, do not declare the dangerous permission. Record the release manifest, target SDK, permission inventory and reviewer decision below.
+
+| Release artifact / source SHA | Target SDK | Permission inventory artifact | Reviewer decision |
+|---|---|---|---|
+| Not built / not reviewed | Not recorded | Not available | Pending owner release review |
 
 ## Final result
 
