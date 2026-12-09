@@ -286,6 +286,29 @@ mod tests {
     use super::migrate;
     use rusqlite::Connection;
 
+
+    fn seed_human_avatar_asset(conn: &Connection, asset_id: &str, review_state: &str) {
+        conn.execute(
+            "INSERT INTO creator_characters
+             (id,schema_version,name,kind,profile_json,current_version,created_at,updated_at)
+             VALUES ('human-owner',1,'Owner Avatar','human_avatar',?1,1,'created','updated')",
+            [r#"{"schemaVersion":1}"#],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO creator_assets
+             (id,schema_version,character_id,origin,relative_path,media_type,byte_length,sha256,width,height,source_asset_ids_json,review_state,created_at)
+             VALUES (?1,1,'human-owner','user_import',?2,'image/png',1024,?3,512,512,'[]',?4,'created')",
+            rusqlite::params![
+                asset_id,
+                format!("characters/human-owner/assets/{asset_id}.png"),
+                "a".repeat(64),
+                review_state
+            ],
+        )
+        .unwrap();
+    }
+
     #[test]
     fn migration_is_additive_idempotent_and_preserves_companions() {
         let conn = Connection::open_in_memory().unwrap();
@@ -347,4 +370,78 @@ mod tests {
         assert_eq!(version, 3);
         assert_eq!(characters_table, 0);
     }
+
+    #[test]
+    fn human_avatar_user_import_requires_explicit_consent_before_approval() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        migrate(&conn).unwrap();
+        seed_human_avatar_asset(&conn, "human-pending", "pending_review");
+
+        let denied = conn
+            .execute(
+                "UPDATE creator_assets SET review_state='approved' WHERE id='human-pending'",
+                [],
+            )
+            .unwrap_err();
+        assert!(denied.to_string().contains("human image ownership or permission confirmation is required"));
+
+        conn.execute(
+            "INSERT INTO creator_asset_consents(asset_id,consent_version,consented_at,permission_confirmed)
+             VALUES ('human-pending','v1','consented',1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE creator_assets SET review_state='approved' WHERE id='human-pending'",
+            [],
+        )
+        .unwrap();
+        let state: String = conn
+            .query_row(
+                "SELECT review_state FROM creator_assets WHERE id='human-pending'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(state, "approved");
+    }
+
+    #[test]
+    fn human_avatar_reference_requires_consent_and_asset_origin_is_immutable() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        migrate(&conn).unwrap();
+        seed_human_avatar_asset(&conn, "human-approved", "approved");
+
+        let denied = conn
+            .execute(
+                "INSERT INTO creator_character_references(character_id,asset_id,ordinal)
+                 VALUES ('human-owner','human-approved',0)",
+                [],
+            )
+            .unwrap_err();
+        assert!(denied.to_string().contains("human image ownership or permission confirmation is required"));
+
+        conn.execute(
+            "INSERT INTO creator_asset_consents(asset_id,consent_version,consented_at,permission_confirmed)
+             VALUES ('human-approved','v1','consented',1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO creator_character_references(character_id,asset_id,ordinal)
+             VALUES ('human-owner','human-approved',0)",
+            [],
+        )
+        .unwrap();
+        assert!(conn
+            .execute(
+                "UPDATE creator_assets SET origin='bundled' WHERE id='human-approved'",
+                [],
+            )
+            .is_err());
+    }
+
+
 }
