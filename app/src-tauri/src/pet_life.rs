@@ -742,4 +742,61 @@ mod tests {
         let equipped = interact(&db, "one", "equip", Some("crown"), None).unwrap();
         assert!(equipped.equipped_items.iter().any(|item| item == "crown"));
     }
+    #[test]
+    fn invalid_action_inputs_do_not_initialize_or_mutate_pet_state() {
+        let db = db_with_two_pets();
+        let invalid = [
+            ("unknown", None, None),
+            ("play_toy", None, None),
+            ("play_toy", Some("laser"), None),
+            ("decorate", Some("pool"), None),
+            ("equip", Some("magic-wand"), None),
+            ("unequip", Some("magic-wand"), None),
+            ("socialize", None, None),
+            ("socialize", None, Some("one")),
+            ("socialize", None, Some("missing")),
+        ];
+        for (action, item, target) in invalid {
+            assert!(
+                interact(&db, "one", action, item, target).is_err(),
+                "invalid action unexpectedly succeeded: {action}"
+            );
+        }
+        let rows: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM companion_life WHERE companion_id='one'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(rows, 0, "rejected actions must not create a default Pet Life row");
+    }
+
+    #[test]
+    fn memory_and_diary_retention_keep_the_newest_entries_with_bounded_sizes() {
+        let mut state = PetLifeSnapshot::default();
+        for index in 0..45 {
+            add_memory(&mut state, format!("memory-{index}"), "now");
+        }
+        for index in 0..95 {
+            add_diary(&mut state, &format!("diary-{index}"), "detail", "now");
+        }
+        assert_eq!(state.memories.len(), 40);
+        assert_eq!(state.memories.first().unwrap().text, "memory-44");
+        assert_eq!(state.memories.last().unwrap().text, "memory-5");
+        assert_eq!(state.diary.len(), 90);
+        assert_eq!(state.diary.first().unwrap().title, "diary-94");
+        assert_eq!(state.diary.last().unwrap().title, "diary-5");
+    }
+
+    #[test]
+    fn unsupported_friend_targets_are_rejected_without_creating_either_record() {
+        let db = db_with_two_pets();
+        assert!(interact(&db, "one", "socialize", None, Some("missing")).is_err());
+        let rows: i64 = db
+            .query_row("SELECT COUNT(*) FROM companion_life", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(rows, 0);
+    }
+
 }
