@@ -28,6 +28,11 @@ manifest="$manifest_dir/manifest.txt"
 mkdir -p "$manifest_dir"
 
 source_sha="${GITHUB_SHA:-unknown}"
+workspace="${GITHUB_WORKSPACE:-.}"
+apk_relative="$apk"
+if [[ "$apk" == "$workspace/"* ]]; then
+  apk_relative="${apk#"$workspace"/}"
+fi
 apk_sha="$(sha256sum "$apk" | awk '{print $1}')"
 apk_bytes="$(wc -c < "$apk" | tr -d ' ')"
 if [[ ! -s "$manifest" ]]; then
@@ -35,7 +40,7 @@ if [[ ! -s "$manifest" ]]; then
 fi
 {
   printf 'abi=%s\n' "$abi"
-  printf 'apk_file=%s\n' "${apk#"$GITHUB_WORKSPACE"/}"
+  printf 'apk_file=%s\n' "$apk_relative"
   printf 'apk_size_bytes=%s\n' "$apk_bytes"
   printf 'apk_sha256=%s\n\n' "$apk_sha"
 } >> "$manifest"
