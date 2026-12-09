@@ -422,7 +422,9 @@ mod tests {
                 [],
             )
             .unwrap_err();
-        assert!(denied.to_string().contains("human image ownership or permission confirmation is required"));
+        assert!(denied
+            .to_string()
+            .contains("human image ownership or permission confirmation is required"));
 
         conn.execute(
             "INSERT INTO creator_asset_consents(asset_id,consent_version,consented_at,permission_confirmed)
