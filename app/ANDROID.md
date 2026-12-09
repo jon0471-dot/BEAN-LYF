@@ -96,4 +96,8 @@ Do not mark UCS 1.0-C complete until all of the following are evidenced on a cle
 8. Core local features work on the physical device with Wi-Fi and mobile data disabled. The emulator smoke job provides an additional automated offline launch check.
 9. Permission, dependency/license and release-signing reviews are complete before publishing an APK/AAB.
 
+### Local database snapshots
+
+Settings provides a native SQLite snapshot export separately from the portable companion-identity JSON package. The snapshot is created with SQLite `VACUUM INTO`, then reopened and checked with `PRAGMA integrity_check` before the app reports success. It includes records stored in the main SQLite database, such as companions, creator profiles, settings and Pet Life state. Model directories and any files stored outside SQLite are not included; keep separate copies of those assets where needed. The snapshot is a backup file, not an automated restore operation.
+
 A successful web build, APK compile or emulator launch alone is not proof of a fully working Android app. A physical-device run, responsive layout review, storage/persistence checks and owner sign-off remain mandatory. Record the exact source SHA, device/API level, ABI, commands, test results and artifact checksum with any acceptance evidence.
