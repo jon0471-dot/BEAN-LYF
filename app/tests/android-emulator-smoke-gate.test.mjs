@@ -33,3 +33,13 @@ test("Android emulator starts the app activity directly after the system launche
   assert.ok(script.includes("adb shell am start -W -n ai.bean.lyf/.MainActivity"));
   assert.ok(!script.includes("adb shell monkey -p ai.bean.lyf 1"));
 });
+
+
+test("Android emulator waits for the BEAN LYF WebView hierarchy before capturing launch evidence", () => {
+  assert.ok(script.includes("wait_for_app_ui_hierarchy"));
+  assert.ok(script.includes("for attempt in $(seq 1 30)"));
+  assert.ok(script.includes("uiautomator-last-attempt.txt"));
+  assert.ok(script.includes('grep -Eq \'package="ai\\.bean\\.lyf\''));
+  assert.ok(script.includes("did not expose an app-owned Android UI hierarchy within 60 seconds"));
+  assert.ok(script.includes("ui-hierarchy-ready.txt"));
+});
