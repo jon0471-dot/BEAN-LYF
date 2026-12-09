@@ -80,6 +80,10 @@ jobs:
         shell: bash
         run: bash app/scripts/android-gradle-build-retry.sh aarch64
 
+      - name: Record ARM64 APK SHA-256
+        shell: bash
+        run: bash app/scripts/android-artifact-manifest.sh arm64 app/src-tauri/gen/android/app/build/outputs/apk
+
       - name: Upload Android ARM64 debug APK
         uses: actions/upload-artifact@v4
         with:
@@ -92,6 +96,10 @@ jobs:
         shell: bash
         run: bash app/scripts/android-gradle-build-retry.sh x86_64
 
+      - name: Record x86_64 APK SHA-256
+        shell: bash
+        run: bash app/scripts/android-artifact-manifest.sh x86_64 app/src-tauri/gen/android/app/build/outputs/apk
+
       - name: Upload Android x86_64 emulator APK
         uses: actions/upload-artifact@v4
         with:
@@ -99,6 +107,14 @@ jobs:
           path: app/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Upload Android APK integrity manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: bean-lyf-android-artifact-manifest
+          path: android-artifact-manifest/manifest.txt
+          if-no-files-found: error
+          retention-days: 30
 
   android-emulator-smoke:
     name: Install, launch and inspect Android emulator
