@@ -13,7 +13,7 @@ test("Android emulator acceptance requires BEAN LYF to own the resumed or focuse
 });
 
 test("Android emulator evidence must identify the BEAN LYF UI and reject system error dialogs", () => {
-  assert.ok(script.includes('package="ai\\.bean\\.lyf"'));
+  assert.ok(script.includes('package="ai.bean.lyf"'));
   assert.ok(script.includes('grep -Eiq "isn.t responding|not responding|keeps stopping|has stopped"'));
   assert.ok(script.includes("lost foreground before the acceptance evidence was captured"));
 });
@@ -39,7 +39,7 @@ test("Android emulator waits for each requested BEAN LYF page before capturing e
   assert.ok(script.includes("capture_app_ui_state()"));
   assert.ok(script.includes("for attempt in $(seq 1 30)"));
   assert.ok(script.includes("uiautomator-${state_name}-last-attempt.txt"));
-  assert.ok(script.includes('package="ai\\.bean\\.lyf"'));
+  assert.ok(script.includes('package="ai.bean.lyf"'));
   assert.ok(script.includes("did not expose the expected"));
   assert.ok(script.includes("ui-hierarchy-${state_name}-ready.txt"));
   assert.ok(script.includes("ui-hierarchy-ready.txt"));
