@@ -967,6 +967,57 @@ fn local_status(state: State<'_, AppState>) -> Result<LocalStatus, String> {
 }
 
 #[tauri::command]
+fn create_database_snapshot(connection: &Connection, backup_dir: &Path) -> Result<PathBuf, String> {
+    fs::create_dir_all(backup_dir).map_err(|error| error.to_string())?;
+    let stamp = Utc::now().format("%Y%m%d-%H%M%S-%f");
+    let path = backup_dir.join(format!("bean-lyf-database-{stamp}-{}.sqlite3", Uuid::new_v4()));
+    let destination = path
+        .to_str()
+        .ok_or_else(|| "Database backup path is not valid UTF-8".to_string())?;
+
+    // VACUUM INTO creates a consistent SQLite snapshot, including committed WAL data,
+    // without copying a live database file or relying on a timing-sensitive file copy.
+    connection
+        .execute("VACUUM INTO ?1", [destination])
+        .map_err(|error| format!("Could not create database snapshot: {error}"))?;
+
+    let verification = Connection::open(&path).map_err(|error| {
+        let _ = fs::remove_file(&path);
+        format!("Could not verify database snapshot: {error}")
+    })?;
+    let integrity: String = verification
+        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .map_err(|error| error.to_string())?;
+    if integrity != "ok" {
+        drop(verification);
+        let _ = fs::remove_file(&path);
+        return Err(format!("Database snapshot integrity check failed: {integrity}"));
+    }
+    drop(verification);
+
+    fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .and_then(|file| file.sync_all())
+        .map_err(|error| {
+            let _ = fs::remove_file(&path);
+            format!("Could not flush database snapshot to disk: {error}")
+        })?;
+    Ok(path)
+}
+
+#[tauri::command]
+fn create_local_database_backup(state: State<'_, AppState>) -> Result<String, String> {
+    let connection = state
+        .connection
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
+    let path = create_database_snapshot(&connection, &state.data_dir.join("backups"))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
 fn create_companion_backup(state: State<'_, AppState>) -> Result<String, String> {
     let companions = {
         let connection = state
@@ -1268,6 +1319,7 @@ pub fn run() {
             record_companion_interaction,
             local_status,
             create_companion_backup,
+            create_local_database_backup,
             open_companion_window,
             open_main_window,
             close_companion_window,
@@ -1777,4 +1829,47 @@ mod tests {
             .unwrap();
         assert_eq!(stored_rows, 1);
     }
+    #[test]
+    fn local_database_snapshot_preserves_companion_creator_and_pet_life_records() {
+        let root = tempfile::tempdir().unwrap();
+        let data_dir = root.path().join("app-data");
+        let db = super::open_database(&data_dir).unwrap();
+        db.execute(
+            "INSERT INTO companions(id,name,appearance,personality,purpose,accent,is_active,created_at,updated_at)
+             VALUES ('backup-pet','Miso','silver fox','gentle','friend','#c99b52',1,'created','updated')",
+            [],
+        )
+        .unwrap();
+        super::pet_life::interact(&db, "backup-pet", "pet", None, None).unwrap();
+        db.execute(
+            "INSERT INTO creator_characters(id,schema_version,name,kind,profile_json,current_version,created_at,updated_at)
+             VALUES ('backup-character',1,'Nova','creature','{\"schemaVersion\":1}',1,'created','updated')",
+            [],
+        )
+        .unwrap();
+
+        let snapshot_path =
+            super::create_database_snapshot(&db, &data_dir.join("backups")).unwrap();
+        assert!(snapshot_path.is_file());
+        assert!(std::fs::metadata(&snapshot_path).unwrap().len() > 0);
+
+        let snapshot = rusqlite::Connection::open(&snapshot_path).unwrap();
+        let integrity: String = snapshot
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(integrity, "ok");
+        let companion_count: i64 = snapshot
+            .query_row("SELECT COUNT(*) FROM companions WHERE id='backup-pet'", [], |row| row.get(0))
+            .unwrap();
+        let pet_life_count: i64 = snapshot
+            .query_row("SELECT COUNT(*) FROM companion_life WHERE companion_id='backup-pet'", [], |row| row.get(0))
+            .unwrap();
+        let creator_count: i64 = snapshot
+            .query_row("SELECT COUNT(*) FROM creator_characters WHERE id='backup-character'", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(companion_count, 1);
+        assert_eq!(pet_life_count, 1);
+        assert_eq!(creator_count, 1);
+    }
+
 }
