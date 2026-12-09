@@ -286,7 +286,6 @@ mod tests {
     use super::migrate;
     use rusqlite::Connection;
 
-
     fn seed_human_avatar_asset(conn: &Connection, asset_id: &str, review_state: &str) {
         conn.execute(
             "INSERT INTO creator_characters
@@ -384,7 +383,9 @@ mod tests {
                 [],
             )
             .unwrap_err();
-        assert!(denied.to_string().contains("human image ownership or permission confirmation is required"));
+        assert!(denied
+            .to_string()
+            .contains("human image ownership or permission confirmation is required"));
 
         conn.execute(
             "INSERT INTO creator_asset_consents(asset_id,consent_version,consented_at,permission_confirmed)
@@ -442,6 +443,4 @@ mod tests {
             )
             .is_err());
     }
-
-
 }
