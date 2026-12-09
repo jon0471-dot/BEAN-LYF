@@ -11,7 +11,7 @@ const rustSource = readFileSync(new URL("src-tauri/src/lib.rs", appRoot), "utf8"
 const entrySource = readFileSync(new URL("src-tauri/src/main.rs", appRoot), "utf8");
 const mainSource = readFileSync(new URL("src/main.ts", appRoot), "utf8");
 const styles = readFileSync(new URL("src/styles.css", appRoot), "utf8");
-const androidWorkflow = readFileSync(new URL("../.github/workflows/android-mobile-acceptance.yml", appRoot), "utf8");
+const androidWorkflow = readFileSync(new URL("../.github/workflows/android-mobile-acceptance.yml", appRoot), "utf8").replace(/\r\n/g, "\n");
 const androidSmokeScript = readFileSync(new URL("scripts/android-emulator-smoke.sh", appRoot), "utf8");
 
 test("Android tasks are exposed without changing dependency versions", () => {
