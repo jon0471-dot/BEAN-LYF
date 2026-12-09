@@ -41,6 +41,7 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
@@ -70,8 +71,14 @@ jobs:
       - name: Generate approved mobile launcher icons
         run: npm run android:icons --prefix app
 
-      - name: Build ARM64 debug APK
-        run: npm run android:build:apk --prefix app -- --debug --target aarch64
+      - name: Set up Gradle dependency cache
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+
+      - name: Build ARM64 debug APK (retry transient Maven throttling)
+        shell: bash
+        run: bash app/scripts/android-gradle-build-retry.sh aarch64
 
       - name: Upload Android ARM64 debug APK
         uses: actions/upload-artifact@v4
@@ -81,8 +88,9 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Build x86_64 debug APK for emulator acceptance
-        run: npm run android:build:apk --prefix app -- --debug --target x86_64
+      - name: Build x86_64 debug APK for emulator acceptance (retry transient Maven throttling)
+        shell: bash
+        run: bash app/scripts/android-gradle-build-retry.sh x86_64
 
       - name: Upload Android x86_64 emulator APK
         uses: actions/upload-artifact@v4

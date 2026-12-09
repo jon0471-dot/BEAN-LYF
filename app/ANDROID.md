@@ -78,6 +78,10 @@ npm run android:build:aab
 
 Tauri writes generated Gradle output below `src-tauri/gen/android/app/build/outputs/`. The AAB is not a Play Store release by itself. Configure and protect the owner's signing key outside the repository before any public release.
 
+## CI build resilience
+
+The Android acceptance workflow uses the open-source basic Gradle cache provider to reuse the Gradle user-home dependencies and wrapper between eligible GitHub Actions runs. The APK build command retries only recognizable Maven/HTTP 429 throttling responses, up to three total attempts with bounded backoff. Other build failures fail immediately; retries do not hide persistent failures or change dependency versions.
+
 ## Acceptance gate
 
 Do not mark UCS 1.0-C complete until all of the following are evidenced on a clean checkout:
