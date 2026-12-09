@@ -40,7 +40,7 @@ test("Android emulator waits for each requested BEAN LYF page before capturing e
   assert.ok(script.includes("for attempt in $(seq 1 30)"));
   assert.ok(script.includes("uiautomator-${state_name}-last-attempt.txt"));
   assert.ok(script.includes('package="ai.bean.lyf"'));
-  assert.ok(script.includes("did not expose the expected"));
+  assert.ok(script.includes("did not expose an app-owned WebView hierarchy"));
   assert.ok(script.includes("ui-hierarchy-${state_name}-ready.txt"));
   assert.ok(script.includes("ui-hierarchy-ready.txt"));
 });
