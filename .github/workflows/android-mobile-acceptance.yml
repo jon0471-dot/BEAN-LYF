@@ -98,6 +98,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
+      - name: Check out source for the smoke script
+        uses: actions/checkout@v4
+
       - name: Download x86_64 emulator APK
         uses: actions/download-artifact@v4
         with:
