@@ -120,41 +120,13 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           working-directory: ${{ github.workspace }}
-          script: |
-            set -eu
-            printf 'Workspace: %s\\n' "$GITHUB_WORKSPACE"
-            test -d "$GITHUB_WORKSPACE/android-emulator-apk"
-            apk="$(find "$GITHUB_WORKSPACE/android-emulator-apk" -type f -name '*.apk' -print -quit)"
-            test -n "$apk"
-            adb install --no-streaming -r "$apk"
-            adb shell svc wifi disable
-            adb shell svc data disable
-            adb shell monkey -p ai.bean.lyf 1
-            started=false
-            for attempt in $(seq 1 30); do
-              pid="$(adb shell pidof ai.bean.lyf || true)"
-              if [ -n "$pid" ]; then
-                started=true
-                break
-              fi
-              sleep 2
-            done
-            if [ "$started" != true ]; then
-              adb logcat -d -t 2000
-              echo "BEAN LYF did not remain running after launch with Wi-Fi and mobile data disabled."
-              exit 1
-            fi
-            mkdir -p emulator-evidence
-            adb exec-out screencap -p > emulator-evidence/bean-lyf-home.png
-            adb shell uiautomator dump /sdcard/bean-lyf-window.xml >/dev/null
-            adb pull /sdcard/bean-lyf-window.xml emulator-evidence/window.xml
-            test -s emulator-evidence/bean-lyf-home.png
-            test -s emulator-evidence/window.xml
+          script: bash "$GITHUB_WORKSPACE/app/scripts/android-emulator-smoke.sh"
 
       - name: Upload emulator launch evidence
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: bean-lyf-android-emulator-evidence
           path: emulator-evidence/
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 14
