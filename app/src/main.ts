@@ -292,7 +292,7 @@ function petLifePageMarkup(): string {
     <div class="page-intro pet-life-intro"><div class="eyebrow">YOUR PET'S WORLD</div><h1>${escapeHtml(active.name)}'s <em>little life.</em></h1><p class="lead">Care for them, play together, build memories and watch their personality shine.</p></div>
     <section class="pet-life-hero" data-home-theme-current="${escapeHtml(life.homeTheme)}">
       <div><span class="eyebrow">RIGHT NOW</span><h2>${escapeHtml(active.name)}</h2><p class="pet-mood-line">Feeling <strong>${escapeHtml(life.mood)}</strong> · ${escapeHtml(life.currentActivity)}</p><p class="pet-muted">${escapeHtml(active.personality)}</p></div>
-      <div class="pet-level"><strong>LV ${life.level}</strong><span>${life.bond}% bond</span><div class="pet-need-track"><span class="pet-need-fill xp" style="width:${xpProgress}%"></span></div><small>${life.experience} / ${life.level * 100} XP</small></div>
+      <div class="pet-level"><strong>LV ${life.level}</strong><span>${life.bond}% bond</span><div class="pet-need-track"><span class="pet-need-fill xp" style="width:${xpProgress}%"></span></div><small>${life.level >= 50 ? "MAX LEVEL · 50" : `${life.experience} / ${life.level * 100} XP`}</small></div>
     </section>
     <section class="pet-life-section"><div class="section-heading"><div><div class="eyebrow">HOW THEY FEEL</div><h2>Little needs</h2></div><span class="pet-muted">Gentle care, never punishment</span></div>
       <div class="pet-needs-grid">${need("Fullness", life.needs.hunger, "hunger")}${need("Energy", life.needs.energy, "energy")}${need("Fun", life.needs.fun, "fun")}${need("Freshness", life.needs.cleanliness, "clean")}</div>
