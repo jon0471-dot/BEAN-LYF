@@ -135,7 +135,7 @@ test("Android emulator smoke runs the standalone Bash script in one process", ()
 test("Android initial shell renders before slow native storage reads complete", () => {
   const startIndex = mainSource.indexOf("async function start(): Promise<void>");
   assert.ok(startIndex >= 0, "startup function must exist");
-  const startBody = mainSource.slice(startIndex, mainSource.indexOf("\\nwindow.addEventListener(\"bean-open-riishe\"", startIndex));
+  const startBody = mainSource.slice(startIndex, mainSource.indexOf("\nwindow.addEventListener(\"bean-open-riishe\"", startIndex));
   const firstRender = startBody.indexOf("renderShell();");
   const firstStorageRead = startBody.indexOf("await refreshData();");
   const finalRender = startBody.lastIndexOf("renderShell();");
