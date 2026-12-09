@@ -58,5 +58,6 @@ test("Android emulator smoke exercises offline navigation using display-relative
   assert.ok(script.includes('tap_viewport_ratio "Settings entry in More panel" 0.65 0.90'));
   assert.ok(script.includes("assert_screen_changed()"));
   assert.ok(script.includes('class="android.webkit.WebView"'));
+  assert.ok(!script.includes('cp "$screenshot" "$evidence_dir/bean-lyf-home.png"'));
   assert.ok(script.includes("BEAN LYF completed Home → Create → Home → More → Settings navigation offline"));
 });

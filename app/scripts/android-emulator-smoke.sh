@@ -123,7 +123,7 @@ capture_app_ui_state() {
       if [[ "$state_name" == "home" ]]; then
         cp "$local_xml" "$evidence_dir/window.xml"
         cp "$ready_file" "$evidence_dir/ui-hierarchy-ready.txt"
-        cp "$screenshot" "$evidence_dir/bean-lyf-home.png"
+        # The screenshot already has the canonical Home evidence path.
       fi
       printf 'Captured %s app screen after UI hierarchy attempt %s.\n' "$state_name" "$attempt"
       return 0
