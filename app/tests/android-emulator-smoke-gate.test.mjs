@@ -39,7 +39,7 @@ test("Android emulator waits for the BEAN LYF WebView hierarchy before capturing
   assert.ok(script.includes("wait_for_app_ui_hierarchy"));
   assert.ok(script.includes("for attempt in $(seq 1 30)"));
   assert.ok(script.includes("uiautomator-last-attempt.txt"));
-  assert.ok(script.includes('grep -Eq \'package="ai\\.bean\\.lyf\''));
+  assert.ok(script.includes('package="ai\\.bean\\.lyf"'));
   assert.ok(script.includes("did not expose an app-owned Android UI hierarchy within 60 seconds"));
   assert.ok(script.includes("ui-hierarchy-ready.txt"));
 });
