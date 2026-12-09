@@ -970,7 +970,10 @@ fn local_status(state: State<'_, AppState>) -> Result<LocalStatus, String> {
 fn create_database_snapshot(connection: &Connection, backup_dir: &Path) -> Result<PathBuf, String> {
     fs::create_dir_all(backup_dir).map_err(|error| error.to_string())?;
     let stamp = Utc::now().format("%Y%m%d-%H%M%S-%f");
-    let path = backup_dir.join(format!("bean-lyf-database-{stamp}-{}.sqlite3", Uuid::new_v4()));
+    let path = backup_dir.join(format!(
+        "bean-lyf-database-{stamp}-{}.sqlite3",
+        Uuid::new_v4()
+    ));
     let destination = path
         .to_str()
         .ok_or_else(|| "Database backup path is not valid UTF-8".to_string())?;
@@ -991,7 +994,9 @@ fn create_database_snapshot(connection: &Connection, backup_dir: &Path) -> Resul
     if integrity != "ok" {
         drop(verification);
         let _ = fs::remove_file(&path);
-        return Err(format!("Database snapshot integrity check failed: {integrity}"));
+        return Err(format!(
+            "Database snapshot integrity check failed: {integrity}"
+        ));
     }
     drop(verification);
 
@@ -1017,6 +1022,7 @@ fn create_local_database_backup(state: State<'_, AppState>) -> Result<String, St
     Ok(path.to_string_lossy().into_owned())
 }
 
+#[tauri::command]
 fn create_companion_backup(state: State<'_, AppState>) -> Result<String, String> {
     let companions = {
         let connection = state
@@ -1858,13 +1864,25 @@ mod tests {
             .unwrap();
         assert_eq!(integrity, "ok");
         let companion_count: i64 = snapshot
-            .query_row("SELECT COUNT(*) FROM companions WHERE id='backup-pet'", [], |row| row.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM companions WHERE id='backup-pet'",
+                [],
+                |row| row.get(0),
+            )
             .unwrap();
         let pet_life_count: i64 = snapshot
-            .query_row("SELECT COUNT(*) FROM companion_life WHERE companion_id='backup-pet'", [], |row| row.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM companion_life WHERE companion_id='backup-pet'",
+                [],
+                |row| row.get(0),
+            )
             .unwrap();
         let creator_count: i64 = snapshot
-            .query_row("SELECT COUNT(*) FROM creator_characters WHERE id='backup-character'", [], |row| row.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM creator_characters WHERE id='backup-character'",
+                [],
+                |row| row.get(0),
+            )
             .unwrap();
         assert_eq!(companion_count, 1);
         assert_eq!(pet_life_count, 1);
