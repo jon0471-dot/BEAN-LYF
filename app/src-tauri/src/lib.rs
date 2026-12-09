@@ -1888,5 +1888,4 @@ mod tests {
         assert_eq!(pet_life_count, 1);
         assert_eq!(creator_count, 1);
     }
-
 }
