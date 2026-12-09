@@ -17,6 +17,7 @@ test("Android permission inventory runs against the ARM64 APK before upload", ()
 
 test("permission report includes source SHA, ABI, APK hash and sorted declarations", () => {
   assert.match(script, /aapt dump permissions/);
+  assert.match(script, /uses-permission\(-sdk-\[0-9\]\+\)\?/);
   assert.match(script, /source_commit=%s/);
   assert.match(script, /abi=%s/);
   assert.match(script, /apk_sha256=%s/);
