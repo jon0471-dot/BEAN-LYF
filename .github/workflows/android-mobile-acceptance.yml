@@ -119,9 +119,12 @@ jobs:
           profile: pixel_7_pro
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
           disable-animations: true
+          working-directory: ${{ github.workspace }}
           script: |
             set -eu
-            apk="$(find android-emulator-apk -type f -name '*.apk' -print -quit)"
+            printf 'Workspace: %s\\n' "$GITHUB_WORKSPACE"
+            test -d "$GITHUB_WORKSPACE/android-emulator-apk"
+            apk="$(find "$GITHUB_WORKSPACE/android-emulator-apk" -type f -name '*.apk' -print -quit)"
             test -n "$apk"
             adb install --no-streaming -r "$apk"
             adb shell svc wifi disable

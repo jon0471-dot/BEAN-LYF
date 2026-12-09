@@ -90,9 +90,12 @@ test("Tauri run function exports the generated mobile entry point", () => {
   assert.ok(compactRust.includes("#[cfg_attr(mobile, tauri::mobile_entry_point)] pub fn run()"));
 });
 
-test("Android emulator smoke script uses POSIX shell-compatible process checks", () => {
+test("Android emulator smoke script uses POSIX shell and the workspace artifact path", () => {
   assert.ok(androidWorkflow.includes("            set -eu"));
   assert.ok(!androidWorkflow.includes("set -euo pipefail"));
+  assert.ok(androidWorkflow.includes("working-directory: ${{ github.workspace }}"));
+  assert.ok(androidWorkflow.includes('find "$GITHUB_WORKSPACE/android-emulator-apk"'));
+  assert.ok(androidWorkflow.includes('test -d "$GITHUB_WORKSPACE/android-emulator-apk"'));
   assert.ok(androidWorkflow.includes('pid="$(adb shell pidof ai.bean.lyf || true)"'));
   assert.ok(androidWorkflow.includes('if [ -n "$pid" ]; then'));
 });
