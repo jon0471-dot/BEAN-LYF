@@ -270,8 +270,21 @@ pub fn interact(
 ) -> Result<PetLifeSnapshot, String> {
     // Reject malformed requests before snapshot() can initialize or update a stored row.
     const ACTIONS: &[&str] = &[
-        "pet", "greet", "feed", "play", "toy", "play_toy", "decorate", "nap", "wake",
-        "clean", "train", "celebrate", "equip", "unequip", "socialize",
+        "pet",
+        "greet",
+        "feed",
+        "play",
+        "toy",
+        "play_toy",
+        "decorate",
+        "nap",
+        "wake",
+        "clean",
+        "train",
+        "celebrate",
+        "equip",
+        "unequip",
+        "socialize",
     ];
     if !ACTIONS.contains(&action) {
         return Err(format!("Unsupported pet activity: {action}"));
@@ -448,8 +461,7 @@ pub fn interact(
         }
         "equip" => {
             let item = item.ok_or("Choose an accessory first")?;
-            if !state.unlocked_items.iter().any(|owned| owned == item)
-            {
+            if !state.unlocked_items.iter().any(|owned| owned == item) {
                 return Err("That accessory has not been unlocked".into());
             }
             if !state.equipped_items.iter().any(|equipped| equipped == item) {
@@ -769,7 +781,10 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(rows, 0, "rejected actions must not create a default Pet Life row");
+        assert_eq!(
+            rows, 0,
+            "rejected actions must not create a default Pet Life row"
+        );
     }
 
     #[test]
@@ -798,5 +813,4 @@ mod tests {
             .unwrap();
         assert_eq!(rows, 0);
     }
-
 }
