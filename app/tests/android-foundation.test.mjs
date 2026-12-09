@@ -13,6 +13,7 @@ const mainSource = readFileSync(new URL("src/main.ts", appRoot), "utf8");
 const styles = readFileSync(new URL("src/styles.css", appRoot), "utf8");
 const androidWorkflow = readFileSync(new URL("../.github/workflows/android-mobile-acceptance.yml", appRoot), "utf8").replace(/\r\n/g, "\n");
 const androidSmokeScript = readFileSync(new URL("scripts/android-emulator-smoke.sh", appRoot), "utf8");
+const androidBuildRetryScript = readFileSync(new URL("scripts/android-gradle-build-retry.sh", appRoot), "utf8");
 
 test("Android tasks are exposed without changing dependency versions", () => {
   assert.equal(packageJson.scripts["android:init"], "tauri android init");
@@ -101,6 +102,16 @@ test("Android emulator smoke runs the standalone Bash script in one process", ()
   assert.ok(emulatorJob.includes('script: bash "$GITHUB_WORKSPACE/app/scripts/android-emulator-smoke.sh"'));
   assert.ok(androidWorkflow.includes("        if: always()"));
   assert.ok(androidWorkflow.includes("          if-no-files-found: warn"));
+  assert.ok(androidWorkflow.includes("uses: gradle/actions/setup-gradle@v6"));
+  assert.ok(androidWorkflow.includes("cache-provider: basic"));
+  assert.ok(androidWorkflow.includes("bash app/scripts/android-gradle-build-retry.sh aarch64"));
+  assert.ok(androidWorkflow.includes("bash app/scripts/android-gradle-build-retry.sh x86_64"));
+  assert.ok(androidBuildRetryScript.startsWith("#!/usr/bin/env bash"));
+  assert.ok(androidBuildRetryScript.includes("max_attempts=3"));
+  assert.ok(androidBuildRetryScript.includes("received status code 429"));
+  assert.ok(androidBuildRetryScript.includes("Too Many Requests"));
+  assert.ok(androidBuildRetryScript.includes("not retrying"));
+  assert.ok(androidBuildRetryScript.includes("sleep \"$delay\""));
   assert.ok(androidSmokeScript.startsWith("#!/usr/bin/env bash"));
   assert.ok(androidSmokeScript.includes("set -euo pipefail"));
   assert.ok(androidSmokeScript.includes("mapfile -t apk_files"));
