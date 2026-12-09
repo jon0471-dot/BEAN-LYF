@@ -13,9 +13,9 @@ test("Android emulator acceptance requires BEAN LYF to own the resumed or focuse
 });
 
 test("Android emulator evidence must identify the BEAN LYF UI and reject system error dialogs", () => {
-  assert.ok(script.includes('package="ai\\.bean\\.lyf"'));
+  assert.ok(script.includes('package="ai.bean.lyf"'));
   assert.ok(script.includes('grep -Eiq "isn.t responding|not responding|keeps stopping|has stopped"'));
-  assert.ok(script.includes("lost foreground before the acceptance evidence was captured"));
+  assert.ok(script.includes("lost foreground before navigation evidence was complete"));
 });
 
 test("Android emulator failures preserve diagnostics for inspection", () => {
@@ -35,11 +35,27 @@ test("Android emulator starts the app activity directly after the system launche
 });
 
 
-test("Android emulator waits for the BEAN LYF WebView hierarchy before capturing launch evidence", () => {
-  assert.ok(script.includes("wait_for_app_ui_hierarchy"));
+test("Android emulator waits for each requested BEAN LYF page before capturing evidence", () => {
+  assert.ok(script.includes("capture_app_ui_state()"));
   assert.ok(script.includes("for attempt in $(seq 1 30)"));
-  assert.ok(script.includes("uiautomator-last-attempt.txt"));
-  assert.ok(script.includes('package="ai\\.bean\\.lyf"'));
-  assert.ok(script.includes("did not expose an app-owned Android UI hierarchy within 60 seconds"));
+  assert.ok(script.includes("uiautomator-${state_name}-last-attempt.txt"));
+  assert.ok(script.includes('package="ai.bean.lyf"'));
+  assert.ok(script.includes("did not expose the expected"));
+  assert.ok(script.includes("ui-hierarchy-${state_name}-ready.txt"));
   assert.ok(script.includes("ui-hierarchy-ready.txt"));
+});
+
+
+test("Android emulator smoke uses semantic clickable controls for mobile navigation", () => {
+  assert.ok(script.includes("tap_app_control()"));
+  assert.ok(script.includes("python3 -"));
+  assert.ok(script.includes('adb shell input tap "$x" "$y"'));
+  assert.ok(script.includes('capture_app_ui_state "create" "THE FIRST HELLO"'));
+  assert.ok(script.includes('tap_app_control "⌂ Home"'));
+  assert.ok(script.includes('tap_app_control "More pages"'));
+  assert.ok(script.includes('capture_app_ui_state "more" "MORE WORKSPACE"'));
+  assert.ok(script.includes('tap_app_control "Settings"'));
+  assert.ok(script.includes('capture_app_ui_state "settings" "LOCAL STORAGE"'));
+  assert.ok(script.includes("The More panel remained open after navigating to Settings"));
+  assert.ok(script.includes("BEAN LYF completed Home → Create → Home → More → Settings navigation offline"));
 });

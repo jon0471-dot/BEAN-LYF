@@ -9,6 +9,7 @@ fi
 
 apk_dir="$workspace/android-emulator-apk"
 evidence_dir="$workspace/emulator-evidence"
+CAPTURED_XML=""
 
 mkdir -p "$evidence_dir"
 printf 'Workspace: %s\n' "$workspace"
@@ -80,48 +81,109 @@ wait_for_app_foreground() {
   return 1
 }
 
-wait_for_app_foreground
-
-wait_for_app_ui_hierarchy() {
-  local remote_xml="/sdcard/bean-lyf-window.xml"
-  local dump_log="$evidence_dir/uiautomator-last-attempt.txt"
+capture_app_ui_state() {
+  local state_name="$1"
+  local expected_text="$2"
+  local remote_xml="/sdcard/bean-lyf-${state_name}.xml"
+  local dump_log="$evidence_dir/uiautomator-${state_name}-last-attempt.txt"
+  local local_xml="$evidence_dir/window-${state_name}.xml"
+  local ready_file="$evidence_dir/ui-hierarchy-${state_name}-ready.txt"
+  local screenshot="$evidence_dir/bean-lyf-${state_name}.png"
 
   # The Activity can be resumed before WebView finishes loading the local
-  # frontend. Retry the accessibility snapshot instead of treating a transient
-  # null root node as an application launch failure.
+  # frontend. Retry until the requested app page is visible in its own hierarchy.
   for attempt in $(seq 1 30); do
     adb shell rm -f "$remote_xml" >/dev/null 2>&1 || true
     adb shell uiautomator dump "$remote_xml" > "$dump_log" 2>&1 || true
 
-    if adb pull "$remote_xml" "$evidence_dir/window.xml" >/dev/null 2>&1 \
-      && [[ -s "$evidence_dir/window.xml" ]] \
-      && grep -Eq 'package="ai\.bean\.lyf"' "$evidence_dir/window.xml"; then
-      if grep -Eiq "isn.t responding|not responding|keeps stopping|has stopped" "$evidence_dir/window.xml"; then
+    if adb pull "$remote_xml" "$local_xml" >/dev/null 2>&1 \
+      && [[ -s "$local_xml" ]] \
+      && grep -Fq 'package="ai.bean.lyf"' "$local_xml" \
+      && grep -Fq -- "$expected_text" "$local_xml"; then
+      if grep -Eiq "isn.t responding|not responding|keeps stopping|has stopped" "$local_xml"; then
         printf 'The captured Android UI contains an Android application error dialog.\n' >&2
         return 1
       fi
-      printf 'uiautomator_attempt=%s\n' "$attempt" > "$evidence_dir/ui-hierarchy-ready.txt"
+      printf 'uiautomator_attempt=%s\nexpected_text=%s\n' "$attempt" "$expected_text" > "$ready_file"
+      adb exec-out screencap -p > "$screenshot"
+      test -s "$screenshot"
+      CAPTURED_XML="$local_xml"
+      if [[ "$state_name" == "home" ]]; then
+        cp "$local_xml" "$evidence_dir/window.xml"
+        cp "$ready_file" "$evidence_dir/ui-hierarchy-ready.txt"
+        cp "$screenshot" "$evidence_dir/bean-lyf-home.png"
+      fi
+      printf 'Captured %s page after UI hierarchy attempt %s.\n' "$state_name" "$attempt"
       return 0
     fi
 
     sleep 2
   done
 
-  printf 'BEAN LYF did not expose an app-owned Android UI hierarchy within 60 seconds.\n' >&2
+  printf 'BEAN LYF did not expose the expected "%s" UI content for state "%s" within 60 seconds.\n' "$expected_text" "$state_name" >&2
   cat "$dump_log" >&2 || true
   return 1
 }
 
-wait_for_app_ui_hierarchy
+tap_app_control() {
+  local label="$1"
+  local hierarchy="$2"
+  local coordinates
+  coordinates="$(python3 - "$hierarchy" "$label" <<'PY'
+import re
+import sys
+import xml.etree.ElementTree as ET
 
-adb exec-out screencap -p > "$evidence_dir/bean-lyf-home.png"
-test -s "$evidence_dir/bean-lyf-home.png"
+xml_path, wanted_text = sys.argv[1], sys.argv[2]
+root = ET.parse(xml_path).getroot()
+for node in root.iter("node"):
+    if node.attrib.get("text") != wanted_text:
+        continue
+    if node.attrib.get("clickable") != "true" or node.attrib.get("enabled") != "true":
+        continue
+    match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.attrib.get("bounds", ""))
+    if not match:
+        continue
+    left, top, right, bottom = map(int, match.groups())
+    print((left + right) // 2, (top + bottom) // 2)
+    raise SystemExit(0)
+
+raise SystemExit(f"No enabled clickable app control found with text: {wanted_text}")
+PY
+)"
+  local x y
+  read -r x y <<< "$coordinates"
+  printf 'Tapping app control "%s" at %s,%s.\n' "$label" "$x" "$y"
+  adb shell input tap "$x" "$y"
+  sleep 1
+}
+
+wait_for_app_foreground
+
+# Prove the first screen is visible, then exercise the core mobile navigation
+# using clickable controls surfaced by Android's accessibility hierarchy.
+capture_app_ui_state "home" "A NEW KIND OF DESKTOP COMPANION"
+tap_app_control "Create your companion →" "$evidence_dir/window-home.xml"
+capture_app_ui_state "create" "THE FIRST HELLO"
+
+tap_app_control "⌂ Home" "$evidence_dir/window-create.xml"
+capture_app_ui_state "home-return" "A NEW KIND OF DESKTOP COMPANION"
+
+tap_app_control "More pages" "$evidence_dir/window-home-return.xml"
+capture_app_ui_state "more" "MORE WORKSPACE"
+
+tap_app_control "Settings" "$evidence_dir/window-more.xml"
+capture_app_ui_state "settings" "LOCAL STORAGE"
+if grep -Fq "MORE WORKSPACE" "$CAPTURED_XML"; then
+  printf 'The More panel remained open after navigating to Settings.\n' >&2
+  exit 1
+fi
 
 activity_state="$(adb shell dumpsys activity activities 2>/dev/null | tr -d '\r' || true)"
 foreground_activity="$(printf '%s\n' "$activity_state" | grep -E '(mResumedActivity|topResumedActivity|mFocusedActivity).*ai\.bean\.lyf/' | tail -n 1 || true)"
 if [[ -z "$foreground_activity" ]]; then
-  printf 'BEAN LYF lost foreground before the acceptance evidence was captured.\n' >&2
+  printf 'BEAN LYF lost foreground before navigation evidence was complete.\n' >&2
   exit 1
 fi
 
-printf 'BEAN LYF rendered an app-owned UI hierarchy and remained foregrounded.\n'
+printf 'BEAN LYF completed Home → Create → Home → More → Settings navigation offline.\n'
