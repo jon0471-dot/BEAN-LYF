@@ -94,7 +94,7 @@ test("Tauri run function exports the generated mobile entry point", () => {
 test("Android emulator smoke runs the standalone Bash script in one process", () => {
   assert.ok(androidWorkflow.includes('script: bash "$GITHUB_WORKSPACE/app/scripts/android-emulator-smoke.sh"'));
   assert.ok(androidWorkflow.includes("working-directory: ${{ github.workspace }}"));
-  const emulatorJob = androidWorkflow.split("  android-emulator-smoke:\\n")[1];
+  const emulatorJob = androidWorkflow.split("  android-emulator-smoke:\n")[1];
   assert.ok(emulatorJob, "Android emulator smoke job must exist");
   assert.ok(emulatorJob.includes("uses: actions/checkout@v4"));
   assert.ok(emulatorJob.indexOf("Check out source for the smoke script") < emulatorJob.indexOf("Download x86_64 emulator APK"));
