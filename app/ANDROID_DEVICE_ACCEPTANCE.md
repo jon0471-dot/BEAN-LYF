@@ -38,7 +38,11 @@ The ARM64 checksum above is the value to enter in the Build identity table when 
 Before installing, connect the physical Android device with USB debugging enabled and approve its RSA prompt. Extract the APK from the ARM64 artifact, open PowerShell in the directory containing the APK, and run:
 
 ```powershell
-$apk = ".\app-universal-debug.apk"
+$apkMatch = Get-ChildItem -Path . -Filter "app-universal-debug.apk" -File -Recurse | Select-Object -First 1
+if (-not $apkMatch) {
+  throw "Could not find app-universal-debug.apk under the extracted artifact directory."
+}
+$apk = $apkMatch.FullName
 $expectedSha256 = "31cdd031b702c10d2c12e4fa17b88658008c4f02d5c2c1ce4b8c22d109623303"
 $actualSha256 = (Get-FileHash -Algorithm SHA256 $apk).Hash.ToLowerInvariant()
 if ($actualSha256 -ne $expectedSha256) {
