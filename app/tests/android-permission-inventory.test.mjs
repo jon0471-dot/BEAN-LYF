@@ -21,7 +21,7 @@ test("permission report includes source SHA, ABI, APK hash and sorted declaratio
   assert.match(script, /abi=%s/);
   assert.match(script, /apk_sha256=%s/);
   assert.match(script, /sort -u/);
-  assert.match(script, /bean-lyf-android-permission-inventory/);
+  assert.match(script, /android-permissions-\$abi\.txt/);
   assert.match(workflow, /name: bean-lyf-android-permission-inventory/);
   assert.match(workflow, /retention-days: 30/);
 });
