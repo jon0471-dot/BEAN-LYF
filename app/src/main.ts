@@ -1415,12 +1415,20 @@ async function start(): Promise<void> {
     await renderCompanionWindow();
     return;
   }
+
+  // Paint a usable local shell before waiting for SQLite/native startup calls.
+  // Slow or temporarily unavailable local storage must never leave Android on a
+  // blank WebView surface while the app is otherwise alive.
+  renderShell();
+
   try {
     await refreshData();
     await loadFreeCollection();
   } catch (error) {
     toast(`Local data could not be loaded: ${String(error)}`);
   }
+
+  // Refresh the initial shell with the local companion and collection state.
   renderShell();
 }
 

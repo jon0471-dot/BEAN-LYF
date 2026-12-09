@@ -82,21 +82,40 @@ wait_for_app_foreground() {
 
 wait_for_app_foreground
 
+wait_for_app_ui_hierarchy() {
+  local remote_xml="/sdcard/bean-lyf-window.xml"
+  local dump_log="$evidence_dir/uiautomator-last-attempt.txt"
+
+  # The Activity can be resumed before WebView finishes loading the local
+  # frontend. Retry the accessibility snapshot instead of treating a transient
+  # null root node as an application launch failure.
+  for attempt in $(seq 1 30); do
+    adb shell rm -f "$remote_xml" >/dev/null 2>&1 || true
+    adb shell uiautomator dump "$remote_xml" > "$dump_log" 2>&1 || true
+
+    if adb pull "$remote_xml" "$evidence_dir/window.xml" >/dev/null 2>&1 \
+      && [[ -s "$evidence_dir/window.xml" ]] \
+      && grep -Eq 'package="ai\.bean\.lyf"' "$evidence_dir/window.xml"; then
+      if grep -Eiq "isn.t responding|not responding|keeps stopping|has stopped" "$evidence_dir/window.xml"; then
+        printf 'The captured Android UI contains an Android application error dialog.\n' >&2
+        return 1
+      fi
+      printf 'uiautomator_attempt=%s\n' "$attempt" > "$evidence_dir/ui-hierarchy-ready.txt"
+      return 0
+    fi
+
+    sleep 2
+  done
+
+  printf 'BEAN LYF did not expose an app-owned Android UI hierarchy within 60 seconds.\n' >&2
+  cat "$dump_log" >&2 || true
+  return 1
+}
+
+wait_for_app_ui_hierarchy
+
 adb exec-out screencap -p > "$evidence_dir/bean-lyf-home.png"
-adb shell uiautomator dump /sdcard/bean-lyf-window.xml >/dev/null
-adb pull /sdcard/bean-lyf-window.xml "$evidence_dir/window.xml" >/dev/null
 test -s "$evidence_dir/bean-lyf-home.png"
-test -s "$evidence_dir/window.xml"
-
-if ! grep -Eq 'package="ai\.bean\.lyf"' "$evidence_dir/window.xml"; then
-  printf 'The captured Android UI hierarchy does not belong to BEAN LYF (ai.bean.lyf).\n' >&2
-  exit 1
-fi
-
-if grep -Eiq "isn.t responding|not responding|keeps stopping|has stopped" "$evidence_dir/window.xml"; then
-  printf 'The captured Android UI contains an Android application error dialog.\n' >&2
-  exit 1
-fi
 
 activity_state="$(adb shell dumpsys activity activities 2>/dev/null | tr -d '\r' || true)"
 foreground_activity="$(printf '%s\n' "$activity_state" | grep -E '(mResumedActivity|topResumedActivity|mFocusedActivity).*ai\.bean\.lyf/' | tail -n 1 || true)"
@@ -105,4 +124,4 @@ if [[ -z "$foreground_activity" ]]; then
   exit 1
 fi
 
-printf 'BEAN LYF is foregrounded and its own Android UI hierarchy was captured.\n'
+printf 'BEAN LYF rendered an app-owned UI hierarchy and remained foregrounded.\n'
