@@ -130,3 +130,15 @@ test("Android emulator smoke runs the standalone Bash script in one process", ()
   assert.ok(androidSmokeScript.includes('adb exec-out screencap -p'));
   assert.ok(androidSmokeScript.includes("uiautomator dump"));
 });
+
+
+test("Android initial shell renders before slow native storage reads complete", () => {
+  const startIndex = mainSource.indexOf("async function start(): Promise<void>");
+  assert.ok(startIndex >= 0, "startup function must exist");
+  const startBody = mainSource.slice(startIndex, mainSource.indexOf("\\nwindow.addEventListener(\"bean-open-riishe\"", startIndex));
+  const firstRender = startBody.indexOf("renderShell();");
+  const firstStorageRead = startBody.indexOf("await refreshData();");
+  const finalRender = startBody.lastIndexOf("renderShell();");
+  assert.ok(firstRender >= 0 && firstStorageRead > firstRender, "the usable shell must render before storage reads");
+  assert.ok(finalRender > firstStorageRead, "local data must refresh the rendered shell after loading");
+});
