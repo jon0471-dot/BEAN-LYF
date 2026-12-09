@@ -43,3 +43,18 @@ test("Android emulator waits for the BEAN LYF WebView hierarchy before capturing
   assert.ok(script.includes("did not expose an app-owned Android UI hierarchy within 60 seconds"));
   assert.ok(script.includes("ui-hierarchy-ready.txt"));
 });
+
+
+test("Android emulator smoke uses semantic clickable controls for mobile navigation", () => {
+  assert.ok(script.includes("tap_app_control()"));
+  assert.ok(script.includes("python3 -"));
+  assert.ok(script.includes('adb shell input tap "$x" "$y"'));
+  assert.ok(script.includes('capture_app_ui_state "create" "THE FIRST HELLO"'));
+  assert.ok(script.includes('tap_app_control "⌂ Home"'));
+  assert.ok(script.includes('tap_app_control "More pages"'));
+  assert.ok(script.includes('capture_app_ui_state "more" "MORE WORKSPACE"'));
+  assert.ok(script.includes('tap_app_control "Settings"'));
+  assert.ok(script.includes('capture_app_ui_state "settings" "LOCAL STORAGE"'));
+  assert.ok(script.includes("The More panel remained open after navigating to Settings"));
+  assert.ok(script.includes("BEAN LYF completed Home → Create → Home → More → Settings navigation offline"));
+});
