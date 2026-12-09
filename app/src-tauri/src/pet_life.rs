@@ -268,6 +268,52 @@ pub fn interact(
     item: Option<&str>,
     target_id: Option<&str>,
 ) -> Result<PetLifeSnapshot, String> {
+    // Reject malformed requests before snapshot() can initialize or update a stored row.
+    const ACTIONS: &[&str] = &[
+        "pet", "greet", "feed", "play", "toy", "play_toy", "decorate", "nap", "wake",
+        "clean", "train", "celebrate", "equip", "unequip", "socialize",
+    ];
+    if !ACTIONS.contains(&action) {
+        return Err(format!("Unsupported pet activity: {action}"));
+    }
+    match action {
+        "play_toy" => {
+            let toy = item.ok_or("Choose a toy first")?;
+            if !PET_TOYS.contains(&toy) {
+                return Err("That toy is not in the Pet Home toy box".into());
+            }
+        }
+        "decorate" => {
+            let furniture = item.ok_or("Choose a room item first")?;
+            if !ROOM_FURNITURE.contains(&furniture) {
+                return Err("That room item is not available".into());
+            }
+        }
+        "equip" | "unequip" => {
+            let accessory = item.ok_or("Choose an accessory first")?;
+            if !ALL_ITEMS.contains(&accessory) {
+                return Err("That accessory is not available".into());
+            }
+        }
+        "socialize" => {
+            let friend_id = target_id.ok_or("Choose another companion first")?;
+            if friend_id == id {
+                return Err("A companion cannot visit itself".into());
+            }
+            let exists: bool = db
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM companions WHERE id=?1)",
+                    [friend_id],
+                    |row| row.get(0),
+                )
+                .map_err(|error| error.to_string())?;
+            if !exists {
+                return Err("That companion was not found".into());
+            }
+        }
+        _ => {}
+    }
+
     let mut state = snapshot(db, id)?;
     let stamp = now();
     state.total_interactions = state.total_interactions.saturating_add(1);
@@ -309,9 +355,6 @@ pub fn interact(
         }
         "play_toy" => {
             let toy = item.ok_or("Choose a toy first")?;
-            if !PET_TOYS.contains(&toy) {
-                return Err("That toy is not in the Pet Home toy box".into());
-            }
             let (fun_gain, energy_cost, bond_gain) = match toy {
                 "ball" => (23, 12, 2),
                 "feather" => (18, 9, 2),
@@ -337,9 +380,6 @@ pub fn interact(
         }
         "decorate" => {
             let furniture = item.ok_or("Choose a room item first")?;
-            if !ROOM_FURNITURE.contains(&furniture) {
-                return Err("That room item is not available".into());
-            }
             if let Some(index) = state
                 .room_furniture
                 .iter()
@@ -408,7 +448,7 @@ pub fn interact(
         }
         "equip" => {
             let item = item.ok_or("Choose an accessory first")?;
-            if !ALL_ITEMS.contains(&item) || !state.unlocked_items.iter().any(|owned| owned == item)
+            if !state.unlocked_items.iter().any(|owned| owned == item)
             {
                 return Err("That accessory has not been unlocked".into());
             }
@@ -432,9 +472,6 @@ pub fn interact(
         }
         "socialize" => {
             let friend_id = target_id.ok_or("Choose another companion first")?;
-            if friend_id == id {
-                return Err("A companion cannot visit itself".into());
-            }
             let friend_name: String = db
                 .query_row(
                     "SELECT name FROM companions WHERE id=?1",
