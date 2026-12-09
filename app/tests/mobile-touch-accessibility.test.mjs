@@ -16,8 +16,9 @@ test("mobile primary actions and navigation meet a 44px minimum touch height", (
 });
 
 test("reduced motion preference suppresses long animations and transitions", () => {
-  const block = styles.match(/@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\n\}/)?.[0] ?? "";
-  assert.ok(block, "reduced motion rule must exist");
+  const blocks = [...styles.matchAll(/@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\n\}/g)].map((match) => match[0]);
+  const block = blocks.find((candidate) => candidate.includes("animation-duration"));
+  assert.ok(block, "global reduced motion rule must exist");
   assert.match(block, /animation-duration:\s*0\.01ms\s*!important/);
   assert.match(block, /animation-iteration-count:\s*1\s*!important/);
   assert.match(block, /transition-duration:\s*0\.01ms\s*!important/);
