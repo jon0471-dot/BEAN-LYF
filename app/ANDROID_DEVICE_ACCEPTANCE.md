@@ -21,18 +21,18 @@ The current automated baseline is the Android acceptance workflow for the UCS 1.
 
 ## Current verified automated baseline
 
-The mainline Android and Windows acceptance workflows passed for source commit `06a2604f865c711bc1c55ec0af684356da605a1d` on December 9, 2026. The matching [mainline Android Actions run](https://github.com/jon0471-dot/BEAN-LYF/actions/runs/48230763667) published these artifacts:
+The mainline Android and Windows acceptance workflows passed for source commit `e16daec6b294fc4ddbeeadaa5f79acbf02e032bd` on December 9, 2026. The matching [mainline Android Actions run](https://github.com/jon0471-dot/BEAN-LYF/actions/runs/48244400065) published these artifacts:
 
 | Item | Verified value |
 |---|---|
 | ARM64 artifact | `bean-lyf-android-arm64-debug` |
 | ARM64 APK size | `141,163,211` bytes |
-| ARM64 APK SHA-256 | `31cdd031b702c10d2c12e4fa17b88658008c4f02d5c2c1ce4b8c22d109623303` |
+| ARM64 APK SHA-256 | `e3fa3451c03d1dac96f1b7eb2558e411420c9afb3632c2376191915fb7c38131` |
 | x86_64 emulator artifact | `bean-lyf-android-x86_64-emulator` |
 | x86_64 APK size | `141,741,160` bytes |
-| x86_64 APK SHA-256 | `3bc1b5961af5f99a38ba9c5373d1b904aab41e17652fbece2c21886232f82e7b` |
+| x86_64 APK SHA-256 | `b03e0e54ca7b7201d3fedab8856ad30e958436393ff0946ff7760a0a98eaa018` |
 
-The ARM64 checksum above is the value to enter in the Build identity table when testing that exact APK on a physical device. Download the ARM64 APK artifact from the linked workflow run, extract the APK, and verify its SHA-256 locally before installing it. The artifact ZIP digest is not interchangeable with the APK checksum.
+The ARM64 APK checksum above is the value to enter in the Build identity table when testing that exact APK on a physical device. Download the ARM64 APK artifact from the linked workflow run, extract the APK, and verify its SHA-256 locally before installing it. The artifact ZIP digest is not interchangeable with the APK checksum.
 
 
 Before installing, connect the physical Android device with USB debugging enabled and approve its RSA prompt. Extract the APK from the ARM64 artifact, open PowerShell in the directory containing the APK, and run:
@@ -43,7 +43,7 @@ if (-not $apkMatch) {
   throw "Could not find app-universal-debug.apk under the extracted artifact directory."
 }
 $apk = $apkMatch.FullName
-$expectedSha256 = "31cdd031b702c10d2c12e4fa17b88658008c4f02d5c2c1ce4b8c22d109623303"
+$expectedSha256 = "e3fa3451c03d1dac96f1b7eb2558e411420c9afb3632c2376191915fb7c38131"
 $actualSha256 = (Get-FileHash -Algorithm SHA256 $apk).Hash.ToLowerInvariant()
 if ($actualSha256 -ne $expectedSha256) {
   throw "APK checksum mismatch. Do not install this file."
@@ -72,7 +72,7 @@ Record the output in the Build identity table. Do not use `adb uninstall`, Andro
 
 ### Automated emulator evidence (not physical-device sign-off)
 
-The same mainline run passed the Android emulator install/launch/offline smoke on API 35, x86_64, using the Pixel 2 profile. Its evidence bundle contains a 1080×1920 Home screenshot, an app-owned UI hierarchy, and the foreground record `ai.bean.lyf/.MainActivity`. The UI hierarchy was ready on attempt 2 after the WebView finished rendering. This establishes a visible app-shell launch in the emulator with Wi-Fi and mobile data disabled; it does not establish physical-device layout, keyboard, touch, persistence or permission acceptance.
+The same mainline run passed the Android emulator install/launch/offline smoke on API 35, x86_64, using the Pixel 2 profile. The matching x86_64 APK SHA-256 is recorded above; the workflow artifact ZIP digest is a different value. Its evidence bundle contains a 1080×1920 Home screenshot, an app-owned UI hierarchy, and the foreground record `ai.bean.lyf/.MainActivity`. The UI hierarchy was ready on attempt 2 after the WebView finished rendering. This establishes a visible app-shell launch in the emulator with Wi-Fi and mobile data disabled; it does not establish physical-device layout, keyboard, touch, persistence or permission acceptance.
 
 ### Manifest permissions recorded by CI
 
@@ -184,7 +184,7 @@ For the exact generated Android package under test:
 
 ### Provenance and release-manifest distinction
 
-The entries above were observed in the ARM64 **debug APK** built from source `2561bb9245d8f8e39e94f091d17687accc9e7cf9`. The inventory is a debug-build inventory, not the final release permission list.
+The entries above were observed in the ARM64 **debug APK** built from source `e16daec6b294fc4ddbeeadaa5f79acbf02e032bd`. The inventory is a debug-build inventory, not the final release permission list.
 
 - Android documents `INTERNET` as the normal-level permission that allows applications to open network sockets: [Android `Manifest.permission.INTERNET`](https://developer.android.com/reference/android/Manifest.permission#INTERNET). Its presence is a capability, not evidence of a specific network destination or a BEAN-hosted backend.
 - AndroidX Core's manifest declares `${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` with `protectionLevel="signature"` and grants it to the same app. Its `ContextCompat` implementation uses that permission for non-exported dynamic receivers on compatible older Android versions: [AndroidX Core manifest](https://android.googlesource.com/platform/frameworks/support/+/refs/heads/androidx-main/core/core/src/main/AndroidManifest.xml) and [ContextCompat implementation](https://android.googlesource.com/platform/frameworks/support/+/androidx-master-dev/core/core/src/main/java/androidx/core/content/ContextCompat.java).
