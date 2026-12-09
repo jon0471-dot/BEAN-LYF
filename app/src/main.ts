@@ -189,8 +189,8 @@ function shellMarkup(): string {
       <nav class="mobile-nav" aria-label="Mobile navigation">
         ${mobilePrimaryNav.map((item) => `<button type="button" class="mobile-nav-item ${currentPage === item.id ? "active" : ""}" data-page="${item.id}" aria-current="${currentPage === item.id ? "page" : "false"}"><span class="nav-icon">${item.icon}</span><span>${item.label}</span></button>`).join("")}
         <details class="mobile-more ${mobileMoreActive ? "active" : ""}">
-          <summary aria-label="More pages" title="More pages"><span class="nav-icon">⋯</span><span>More</span></summary>
-          <div class="mobile-more-panel">
+          <summary aria-label="More pages" title="More pages" aria-controls="mobile-more-panel" aria-expanded="false"><span class="nav-icon">⋯</span><span>More</span></summary>
+          <div class="mobile-more-panel" id="mobile-more-panel">
             <div class="mobile-more-heading">MORE WORKSPACE</div>
             ${mobileMoreItems.map((item) => `<button type="button" class="mobile-nav-item ${currentPage === item.id ? "active" : ""}" data-page="${item.id}" aria-current="${currentPage === item.id ? "page" : "false"}"><span class="nav-icon">${item.icon}</span><span>${item.label}</span></button>`).join("")}
           </div>
@@ -886,10 +886,32 @@ function settingsPageMarkup(): string {
 }
 
 function bindShellEvents(): void {
+  const mobileMore = appRoot?.querySelector<HTMLDetailsElement>(".mobile-more");
+  const mobileMoreSummary = mobileMore?.querySelector<HTMLElement>("summary");
+  if (mobileMore && mobileMoreSummary) {
+    const syncExpanded = () => mobileMoreSummary.setAttribute("aria-expanded", String(mobileMore.open));
+    syncExpanded();
+    mobileMore.addEventListener("toggle", syncExpanded);
+    mobileMore.addEventListener("keydown", (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || !mobileMore.open) return;
+      mobileMore.open = false;
+      syncExpanded();
+      mobileMoreSummary.focus();
+      event.preventDefault();
+      event.stopPropagation();
+    });
+  }
+
   appRoot?.querySelectorAll<HTMLElement>("[data-page]").forEach((element) => {
     element.addEventListener("click", () => {
       const page = element.dataset.page as Page | undefined;
-      if (page) navigate(page);
+      if (page) {
+        if (element.closest(".mobile-more") && mobileMore && mobileMoreSummary) {
+          mobileMore.open = false;
+          mobileMoreSummary.setAttribute("aria-expanded", "false");
+        }
+        navigate(page);
+      }
     });
   });
   appRoot?.querySelectorAll<HTMLElement>("[data-go]").forEach((element) => {
