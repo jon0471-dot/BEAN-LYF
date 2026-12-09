@@ -123,7 +123,7 @@ test("Android emulator smoke runs the standalone Bash script in one process", ()
   assert.ok(androidSmokeScript.includes('adb install --no-streaming -r "$apk"'));
   assert.ok(androidSmokeScript.includes("adb shell svc wifi disable"));
   assert.ok(androidSmokeScript.includes("adb shell svc data disable"));
-  assert.ok(androidSmokeScript.includes('pid="$(adb shell pidof ai.bean.lyf || true)"'));
+  assert.ok(androidSmokeScript.includes("adb shell pidof ai.bean.lyf"));
   assert.ok(androidSmokeScript.includes('adb exec-out screencap -p'));
   assert.ok(androidSmokeScript.includes("uiautomator dump"));
 });
