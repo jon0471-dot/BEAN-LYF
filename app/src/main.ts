@@ -882,7 +882,7 @@ function libraryPageMarkup(): string {
 }
 
 function settingsPageMarkup(): string {
-  return `<div class="page-intro"><div class="eyebrow">YOUR SPACE, YOUR RULES</div><h1>Settings & <em>privacy.</em></h1><p class="lead">Your companion identity database lives in your local application data folder.</p></div><div class="settings-grid"><article class="settings-card"><div class="card-kicker">LOCAL STORAGE</div><h2>On this device</h2><dl><dt>App version</dt><dd>${escapeHtml(localStatus?.appVersion ?? "—")}</dd><dt>Database</dt><dd>${escapeHtml(localStatus?.databaseFile ?? "—")}</dd><dt>Local data folder</dt><dd>${escapeHtml(localStatus?.dataDirectory ?? "—")}</dd><dt>Saved companions</dt><dd>${localStatus?.companionCount ?? companions.length}</dd></dl></article><article class="settings-card"><div class="card-kicker">PRIVACY</div><h2>Private by default</h2><p>There is no account requirement and this desktop shell does not start a network listener. Local AI components are connected through a separate integration boundary.</p><span class="status-line"><span class="privacy-dot"></span> Local application data</span></article><article class="settings-card"><div class="card-kicker">BACKUPS</div><h2>Keep a copy</h2><p>Export a portable JSON package of your companion identities.</p><button class="secondary-button" data-action="backup">Create companion backup</button></article></div>`;
+  return `<div class="page-intro"><div class="eyebrow">YOUR SPACE, YOUR RULES</div><h1>Settings & <em>privacy.</em></h1><p class="lead">Your companion identity database lives in your local application data folder.</p></div><div class="settings-grid"><article class="settings-card"><div class="card-kicker">LOCAL STORAGE</div><h2>On this device</h2><dl><dt>App version</dt><dd>${escapeHtml(localStatus?.appVersion ?? "—")}</dd><dt>Database</dt><dd>${escapeHtml(localStatus?.databaseFile ?? "—")}</dd><dt>Local data folder</dt><dd>${escapeHtml(localStatus?.dataDirectory ?? "—")}</dd><dt>Saved companions</dt><dd>${localStatus?.companionCount ?? companions.length}</dd></dl></article><article class="settings-card"><div class="card-kicker">PRIVACY</div><h2>Private by default</h2><p>There is no account requirement and this desktop shell does not start a network listener. Local AI components are connected through a separate integration boundary.</p><span class="status-line"><span class="privacy-dot"></span> Local application data</span></article><article class="settings-card"><div class="card-kicker">BACKUPS</div><h2>Keep a copy</h2><p>Export a portable JSON package of your companion identities.</p><button class="secondary-button" data-action="backup">Create companion backup</button><p>Save a consistent, integrity-checked snapshot of the local SQLite database, including companion, creator-profile and Pet Life records. Separate model and media files are not included.</p><button class="secondary-button" data-action="database-backup">Create local database snapshot</button></article></div>`;
 }
 
 function bindShellEvents(): void {
@@ -955,6 +955,24 @@ function bindShellEvents(): void {
       }
     });
   });
+  appRoot?.querySelectorAll<HTMLButtonElement>("[data-action='database-backup']").forEach((button) => {
+    button.addEventListener("click", async () => {
+      if (!isDesktop) {
+        toast("A local database snapshot is available in the installed BEAN LYF app.");
+        return;
+      }
+      button.disabled = true;
+      try {
+        const path = await invoke<string>("create_local_database_backup");
+        toast(`Verified database snapshot saved: ${path}`);
+      } catch (error) {
+        toast(`Database snapshot failed: ${String(error)}`);
+      } finally {
+        button.disabled = false;
+      }
+    });
+  });
+
   bindCreateForm();
   bindChat();
   bindArtworkReview();
