@@ -1738,4 +1738,43 @@ mod tests {
         assert!(super::open_database(&directory).is_err());
         fs::remove_dir_all(directory).unwrap();
     }
+
+    #[test]
+    fn pet_life_state_and_memories_survive_application_restart() {
+        use rusqlite::params;
+
+        let root = tempfile::tempdir().unwrap();
+        let data_dir = root.path().to_path_buf();
+        let db = super::open_database(&data_dir).unwrap();
+        db.execute(
+            "INSERT INTO companions (id, name, appearance, personality, purpose, accent, is_active, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, 'created', 'updated')",
+            params!["android-pet", "Miso", "A small fox", "Curious", "Company", "#c99b52"],
+        )
+        .unwrap();
+
+        let after_interaction =
+            super::pet_life::interact(&db, "android-pet", "pet", None, None).unwrap();
+        assert_eq!(after_interaction.total_interactions, 1);
+        assert_eq!(after_interaction.memories.len(), 1);
+        assert_eq!(after_interaction.diary.len(), 1);
+        drop(db);
+
+        // Android closes and recreates the native process between sessions. Reopening
+        // the same application data directory must restore the local life simulation.
+        let reopened = super::open_database(&data_dir).unwrap();
+        let restored = super::pet_life::snapshot(&reopened, "android-pet").unwrap();
+        assert_eq!(restored.total_interactions, 1);
+        assert_eq!(restored.memories.len(), 1);
+        assert_eq!(restored.diary.len(), 1);
+        assert!(restored.needs.fun > super::pet_life::Needs::default().fun);
+        let stored_rows: i64 = reopened
+            .query_row(
+                "SELECT COUNT(*) FROM companion_life WHERE companion_id = ?1",
+                ["android-pet"],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored_rows, 1);
+    }
 }
