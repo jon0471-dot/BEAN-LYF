@@ -28,7 +28,7 @@ capture_failure_evidence() {
   adb shell uiautomator dump /sdcard/bean-lyf-failure.xml >/dev/null 2>&1
   adb pull /sdcard/bean-lyf-failure.xml "$evidence_dir/hierarchy-failure.xml" >/dev/null 2>&1
 }
-trap 'capture_failure_evidence "$?"' EXIT
+trap 'status=$?; trap - EXIT; capture_failure_evidence "$status"; exit "$status"' EXIT
 
 if [[ ! -d "$apk_dir" ]]; then
   printf 'Android emulator APK directory is missing: %s\n' "$apk_dir" >&2
