@@ -19,7 +19,8 @@ test("Android emulator evidence must identify the BEAN LYF UI and reject system 
 });
 
 test("Android emulator failures preserve diagnostics for inspection", () => {
-  assert.ok(script.includes("trap 'capture_failure_evidence"));
+  assert.ok(script.includes("capture_failure_evidence"));
+  assert.ok(script.includes("trap 'status=$?"));
   assert.ok(script.includes('adb logcat -d -t 3000'));
   assert.ok(script.includes('dumpsys window windows'));
   assert.ok(script.includes('bean-lyf-failure.png'));
