@@ -291,8 +291,8 @@ mod tests {
         conn.execute(
             "INSERT INTO creator_characters
              (id,schema_version,name,kind,profile_json,current_version,created_at,updated_at)
-             VALUES ('human-owner',1,'Owner Avatar','human_avatar','{\\\"schemaVersion\\\":1}',1,'created','updated')",
-            [],
+             VALUES ('human-owner',1,'Owner Avatar','human_avatar',?1,1,'created','updated')",
+            [r#"{"schemaVersion":1}"#],
         )
         .unwrap();
         conn.execute(
