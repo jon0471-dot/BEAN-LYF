@@ -268,6 +268,52 @@ pub fn interact(
     item: Option<&str>,
     target_id: Option<&str>,
 ) -> Result<PetLifeSnapshot, String> {
+    // Reject malformed requests before snapshot() can initialize or update a stored row.
+    const ACTIONS: &[&str] = &[
+        "pet", "greet", "feed", "play", "toy", "play_toy", "decorate", "nap", "wake",
+        "clean", "train", "celebrate", "equip", "unequip", "socialize",
+    ];
+    if !ACTIONS.contains(&action) {
+        return Err(format!("Unsupported pet activity: {action}"));
+    }
+    match action {
+        "play_toy" => {
+            let toy = item.ok_or("Choose a toy first")?;
+            if !PET_TOYS.contains(&toy) {
+                return Err("That toy is not in the Pet Home toy box".into());
+            }
+        }
+        "decorate" => {
+            let furniture = item.ok_or("Choose a room item first")?;
+            if !ROOM_FURNITURE.contains(&furniture) {
+                return Err("That room item is not available".into());
+            }
+        }
+        "equip" | "unequip" => {
+            let accessory = item.ok_or("Choose an accessory first")?;
+            if !ALL_ITEMS.contains(&accessory) {
+                return Err("That accessory is not available".into());
+            }
+        }
+        "socialize" => {
+            let friend_id = target_id.ok_or("Choose another companion first")?;
+            if friend_id == id {
+                return Err("A companion cannot visit itself".into());
+            }
+            let exists: bool = db
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM companions WHERE id=?1)",
+                    [friend_id],
+                    |row| row.get(0),
+                )
+                .map_err(|error| error.to_string())?;
+            if !exists {
+                return Err("That companion was not found".into());
+            }
+        }
+        _ => {}
+    }
+
     let mut state = snapshot(db, id)?;
     let stamp = now();
     state.total_interactions = state.total_interactions.saturating_add(1);
@@ -309,9 +355,6 @@ pub fn interact(
         }
         "play_toy" => {
             let toy = item.ok_or("Choose a toy first")?;
-            if !PET_TOYS.contains(&toy) {
-                return Err("That toy is not in the Pet Home toy box".into());
-            }
             let (fun_gain, energy_cost, bond_gain) = match toy {
                 "ball" => (23, 12, 2),
                 "feather" => (18, 9, 2),
@@ -337,9 +380,6 @@ pub fn interact(
         }
         "decorate" => {
             let furniture = item.ok_or("Choose a room item first")?;
-            if !ROOM_FURNITURE.contains(&furniture) {
-                return Err("That room item is not available".into());
-            }
             if let Some(index) = state
                 .room_furniture
                 .iter()
@@ -408,7 +448,7 @@ pub fn interact(
         }
         "equip" => {
             let item = item.ok_or("Choose an accessory first")?;
-            if !ALL_ITEMS.contains(&item) || !state.unlocked_items.iter().any(|owned| owned == item)
+            if !state.unlocked_items.iter().any(|owned| owned == item)
             {
                 return Err("That accessory has not been unlocked".into());
             }
@@ -432,9 +472,6 @@ pub fn interact(
         }
         "socialize" => {
             let friend_id = target_id.ok_or("Choose another companion first")?;
-            if friend_id == id {
-                return Err("A companion cannot visit itself".into());
-            }
             let friend_name: String = db
                 .query_row(
                     "SELECT name FROM companions WHERE id=?1",
@@ -705,4 +742,61 @@ mod tests {
         let equipped = interact(&db, "one", "equip", Some("crown"), None).unwrap();
         assert!(equipped.equipped_items.iter().any(|item| item == "crown"));
     }
+    #[test]
+    fn invalid_action_inputs_do_not_initialize_or_mutate_pet_state() {
+        let db = db_with_two_pets();
+        let invalid = [
+            ("unknown", None, None),
+            ("play_toy", None, None),
+            ("play_toy", Some("laser"), None),
+            ("decorate", Some("pool"), None),
+            ("equip", Some("magic-wand"), None),
+            ("unequip", Some("magic-wand"), None),
+            ("socialize", None, None),
+            ("socialize", None, Some("one")),
+            ("socialize", None, Some("missing")),
+        ];
+        for (action, item, target) in invalid {
+            assert!(
+                interact(&db, "one", action, item, target).is_err(),
+                "invalid action unexpectedly succeeded: {action}"
+            );
+        }
+        let rows: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM companion_life WHERE companion_id='one'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(rows, 0, "rejected actions must not create a default Pet Life row");
+    }
+
+    #[test]
+    fn memory_and_diary_retention_keep_the_newest_entries_with_bounded_sizes() {
+        let mut state = PetLifeSnapshot::default();
+        for index in 0..45 {
+            add_memory(&mut state, format!("memory-{index}"), "now");
+        }
+        for index in 0..95 {
+            add_diary(&mut state, &format!("diary-{index}"), "detail", "now");
+        }
+        assert_eq!(state.memories.len(), 40);
+        assert_eq!(state.memories.first().unwrap().text, "memory-44");
+        assert_eq!(state.memories.last().unwrap().text, "memory-5");
+        assert_eq!(state.diary.len(), 90);
+        assert_eq!(state.diary.first().unwrap().title, "diary-94");
+        assert_eq!(state.diary.last().unwrap().title, "diary-5");
+    }
+
+    #[test]
+    fn unsupported_friend_targets_are_rejected_without_creating_either_record() {
+        let db = db_with_two_pets();
+        assert!(interact(&db, "one", "socialize", None, Some("missing")).is_err());
+        let rows: i64 = db
+            .query_row("SELECT COUNT(*) FROM companion_life", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(rows, 0);
+    }
+
 }
