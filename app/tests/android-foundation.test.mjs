@@ -100,6 +100,7 @@ test("Android emulator smoke runs the standalone Bash script in one process", ()
   assert.ok(emulatorJob.includes("uses: actions/checkout@v4"));
   assert.ok(emulatorJob.indexOf("Check out source for the smoke script") < emulatorJob.indexOf("Download x86_64 emulator APK"));
   assert.ok(emulatorJob.includes('script: bash "$GITHUB_WORKSPACE/app/scripts/android-emulator-smoke.sh"'));
+  assert.ok(emulatorJob.includes("profile: pixel_2"));
   assert.ok(androidWorkflow.includes("        if: always()"));
   assert.ok(androidWorkflow.includes("          if-no-files-found: warn"));
   assert.ok(androidWorkflow.includes("uses: gradle/actions/setup-gradle@v6"));
@@ -124,6 +125,8 @@ test("Android emulator smoke runs the standalone Bash script in one process", ()
   assert.ok(androidSmokeScript.includes("adb shell svc wifi disable"));
   assert.ok(androidSmokeScript.includes("adb shell svc data disable"));
   assert.ok(androidSmokeScript.includes("adb shell pidof ai.bean.lyf"));
+  assert.ok(androidSmokeScript.includes("adb shell am start -W -n ai.bean.lyf/.MainActivity"));
+  assert.ok(!androidSmokeScript.includes("adb shell monkey -p ai.bean.lyf 1"));
   assert.ok(androidSmokeScript.includes('adb exec-out screencap -p'));
   assert.ok(androidSmokeScript.includes("uiautomator dump"));
 });

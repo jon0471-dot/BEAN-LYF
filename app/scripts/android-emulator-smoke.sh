@@ -52,7 +52,9 @@ printf 'Installing emulator APK: %s\n' "$apk"
 adb install --no-streaming -r "$apk"
 adb shell svc wifi disable
 adb shell svc data disable
-adb shell monkey -p ai.bean.lyf 1
+# Let Android finish settling its launcher after install before starting the app directly.
+sleep 10
+adb shell am start -W -n ai.bean.lyf/.MainActivity
 
 wait_for_app_foreground() {
   local app_pid activity_state foreground_activity

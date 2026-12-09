@@ -26,3 +26,10 @@ test("Android emulator failures preserve diagnostics for inspection", () => {
   assert.ok(script.includes('bean-lyf-failure.png'));
   assert.ok(script.includes('hierarchy-failure.xml'));
 });
+
+
+test("Android emulator starts the app activity directly after the system launcher settles", () => {
+  assert.ok(script.includes("sleep 10"));
+  assert.ok(script.includes("adb shell am start -W -n ai.bean.lyf/.MainActivity"));
+  assert.ok(!script.includes("adb shell monkey -p ai.bean.lyf 1"));
+});
