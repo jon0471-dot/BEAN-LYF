@@ -104,6 +104,10 @@ test("Android emulator smoke runs the standalone Bash script in one process", ()
   assert.ok(androidWorkflow.includes("          if-no-files-found: warn"));
   assert.ok(androidWorkflow.includes("uses: gradle/actions/setup-gradle@v6"));
   assert.ok(androidWorkflow.includes("cache-provider: basic"));
+  const androidInitIndex = androidWorkflow.indexOf("Initialize Tauri Android project");
+  const gradleCacheIndex = androidWorkflow.indexOf("Set up Gradle dependency cache");
+  const arm64BuildIndex = androidWorkflow.indexOf("Build ARM64 debug APK");
+  assert.ok(androidInitIndex < gradleCacheIndex && gradleCacheIndex < arm64BuildIndex);
   assert.ok(androidWorkflow.includes("bash app/scripts/android-gradle-build-retry.sh aarch64"));
   assert.ok(androidWorkflow.includes("bash app/scripts/android-gradle-build-retry.sh x86_64"));
   assert.ok(androidBuildRetryScript.startsWith("#!/usr/bin/env bash"));
