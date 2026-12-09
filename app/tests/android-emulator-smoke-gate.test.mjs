@@ -40,22 +40,23 @@ test("Android emulator waits for each requested BEAN LYF page before capturing e
   assert.ok(script.includes("for attempt in $(seq 1 30)"));
   assert.ok(script.includes("uiautomator-${state_name}-last-attempt.txt"));
   assert.ok(script.includes('package="ai.bean.lyf"'));
-  assert.ok(script.includes("did not expose the expected"));
+  assert.ok(script.includes("did not expose an app-owned WebView hierarchy"));
   assert.ok(script.includes("ui-hierarchy-${state_name}-ready.txt"));
   assert.ok(script.includes("ui-hierarchy-ready.txt"));
 });
 
 
-test("Android emulator smoke uses semantic clickable controls for mobile navigation", () => {
-  assert.ok(script.includes("tap_app_control()"));
-  assert.ok(script.includes("python3 -"));
+test("Android emulator smoke exercises offline navigation using display-relative taps", () => {
+  assert.ok(script.includes("adb shell wm size"));
+  assert.ok(script.includes("screen_width"));
+  assert.ok(script.includes("screen_height"));
+  assert.ok(script.includes("tap_viewport_ratio()"));
   assert.ok(script.includes('adb shell input tap "$x" "$y"'));
-  assert.ok(script.includes('capture_app_ui_state "create" "THE FIRST HELLO"'));
-  assert.ok(script.includes('tap_app_control "⌂ Home"'));
-  assert.ok(script.includes('tap_app_control "More pages"'));
-  assert.ok(script.includes('capture_app_ui_state "more" "MORE WORKSPACE"'));
-  assert.ok(script.includes('tap_app_control "Settings"'));
-  assert.ok(script.includes('capture_app_ui_state "settings" "LOCAL STORAGE"'));
-  assert.ok(script.includes("The More panel remained open after navigating to Settings"));
+  assert.ok(script.includes('tap_viewport_ratio "Home Create companion action" 0.783 0.491'));
+  assert.ok(script.includes('tap_viewport_ratio "Home bottom navigation" 0.10 0.96'));
+  assert.ok(script.includes('tap_viewport_ratio "More bottom navigation" 0.89 0.96'));
+  assert.ok(script.includes('tap_viewport_ratio "Settings entry in More panel" 0.65 0.90'));
+  assert.ok(script.includes("assert_screen_changed()"));
+  assert.ok(script.includes('class="android.webkit.WebView"'));
   assert.ok(script.includes("BEAN LYF completed Home → Create → Home → More → Settings navigation offline"));
 });
