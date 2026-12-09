@@ -21,3 +21,12 @@ test("Settings exposes the local database snapshot separately from the identity 
   assert.match(main, /invoke<string>\("create_local_database_backup"\)/);
   assert.match(main, /Separate model and media files are not included/);
 });
+    
+test("both native backup commands remain registered as Tauri commands", () => {
+  for (const name of ["create_local_database_backup", "create_companion_backup"]) {
+    const index = rust.indexOf("fn " + name);
+    assert.ok(index > 0, name + " function exists");
+    assert.ok(rust.slice(Math.max(0, index - 60), index).includes("#[tauri::command]"), name + " keeps its Tauri command annotation");
+    assert.ok(rust.includes(name + ","), name + " is included in the command handler");
+  }
+});
