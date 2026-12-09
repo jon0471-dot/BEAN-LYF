@@ -19,6 +19,35 @@ This record is the owner-run acceptance sheet for UCS 1.0-C. Complete it on a ph
 
 The current automated baseline is the Android acceptance workflow for the UCS 1.0-C CI hardening change. Its successful run produced ARM64 and x86_64 APK artifacts plus emulator screenshot/UI-hierarchy evidence. Use the checksum manifest from the same source SHA as the device APK; do not substitute the GitHub artifact ZIP digest for the APK's own SHA-256.
 
+## Current verified automated baseline
+
+The mainline Android and Windows acceptance workflows passed for source commit `06a2604f865c711bc1c55ec0af684356da605a1d` on December 9, 2026. The matching [mainline Android Actions run](https://github.com/jon0471-dot/BEAN-LYF/actions/runs/48230763667) published these artifacts:
+
+| Item | Verified value |
+|---|---|
+| ARM64 artifact | `bean-lyf-android-arm64-debug` |
+| ARM64 APK size | `141,163,211` bytes |
+| ARM64 APK SHA-256 | `31cdd031b702c10d2c12e4fa17b88658008c4f02d5c2c1ce4b8c22d109623303` |
+| x86_64 emulator artifact | `bean-lyf-android-x86_64-emulator` |
+| x86_64 APK size | `141,741,160` bytes |
+| x86_64 APK SHA-256 | `3bc1b5961af5f99a38ba9c5373d1b904aab41e17652fbece2c21886232f82e7b` |
+
+The ARM64 checksum above is the value to enter in the Build identity table when testing that exact APK on a physical device. Download the ARM64 APK artifact from the linked workflow run, extract the APK, and verify its SHA-256 locally before installing it. The artifact ZIP digest is not interchangeable with the APK checksum.
+
+### Automated emulator evidence (not physical-device sign-off)
+
+The same mainline run passed the Android emulator install/launch/offline smoke on API 35, x86_64, using the Pixel 2 profile. Its evidence bundle contains a 1080×1920 Home screenshot, an app-owned UI hierarchy, and the foreground record `ai.bean.lyf/.MainActivity`. The UI hierarchy was ready on attempt 2 after the WebView finished rendering. This establishes a visible app-shell launch in the emulator with Wi-Fi and mobile data disabled; it does not establish physical-device layout, keyboard, touch, persistence or permission acceptance.
+
+### Manifest permissions recorded by CI
+
+The exact ARM64 APK manifest inventory for the same source SHA listed:
+
+- `ai.bean.lyf.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`
+- `android.permission.ACCESS_LOCAL_NETWORK`
+- `android.permission.INTERNET`
+
+These are the observed declarations, not a completed permission justification. During the physical-device/release review, record the feature requiring each permission and remove any permission that is not justified by a current feature.
+
 ## Safe installation and existing data
 
 - [ ] Confirm the installed package is `ai.bean.lyf`.
