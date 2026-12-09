@@ -22,7 +22,7 @@ case "$abi" in
 esac
 
 dump="$("$aapt" dump permissions "$apk")"
-permissions="$(printf '%s\n' "$dump" | sed -nE "s/.*name=['\"]([^'\"]+)['\"].*/\1/p" | sort -u)"
+permissions="$(printf '%s\n' "$dump" | grep -E "^[[:space:]]*uses-permission(-sdk-[0-9]+)?:" | sed -nE "s/.*name=['\"]([^'\"]+)['\"].*/\1/p" | sort -u)"
 if [[ -z "$permissions" ]]; then
   printf 'No Android permission declarations were extracted from %s\n' "$apk" >&2
   printf '%s\n' "$dump" >&2
