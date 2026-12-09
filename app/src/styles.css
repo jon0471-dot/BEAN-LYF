@@ -1081,3 +1081,26 @@ html {
     scroll-padding-block-end: calc(112px + env(safe-area-inset-bottom));
   }
 }
+
+/* Mobile touch and motion accessibility. Keep compact layouts easy to operate
+   without forcing animation on users who request reduced motion. */
+@media (max-width: 680px) {
+  .mobile-nav-item,
+  .mobile-more > summary,
+  .mobile-more-panel .mobile-nav-item,
+  .page-content .primary-button,
+  .page-content .secondary-button {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
