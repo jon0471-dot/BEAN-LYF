@@ -1057,3 +1057,27 @@ body[data-surface="companion"] .companion-window-actions {
   .mobile-nav { gap: 2px; padding-inline: 5px; }
   .mobile-nav-item, .mobile-more > summary { font-size: 8px; }
 }
+
+/* Android/WebView viewport and keyboard behavior. Keep focused fields above the
+   on-screen keyboard and the fixed navigation bar on short phone viewports. */
+html {
+  scroll-padding-block: 16px calc(112px + env(safe-area-inset-bottom));
+}
+@supports (min-height: 100dvh) {
+  body,
+  #app,
+  .app-shell {
+    min-height: 100dvh;
+  }
+}
+@media (max-width: 680px) {
+  input:focus,
+  textarea:focus,
+  select:focus,
+  [contenteditable="true"]:focus {
+    scroll-margin-block: 16px calc(118px + env(safe-area-inset-bottom));
+  }
+  .page-content {
+    scroll-padding-block-end: calc(112px + env(safe-area-inset-bottom));
+  }
+}
