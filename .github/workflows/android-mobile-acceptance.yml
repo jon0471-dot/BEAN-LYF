@@ -86,7 +86,7 @@ jobs:
 
       - name: Inventory Android APK manifest permissions
         shell: bash
-        run: bash app/scripts/android-permission-inventory.sh app/src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk "$ANDROID_HOME/build-tools/35.0.0/aapt" arm64
+        run: bash app/scripts/android-permission-inventory.sh app/src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk "$ANDROID_HOME/build-tools/35.0.0/aapt" arm64 debug
 
       - name: Upload Android ARM64 debug APK
         uses: actions/upload-artifact@v4
@@ -124,7 +124,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: bean-lyf-android-permission-inventory
-          path: android-permission-audit/android-permissions-arm64.txt
+          path: android-permission-audit/android-permissions-arm64-debug.txt
           if-no-files-found: error
           retention-days: 30
 
