@@ -12,6 +12,7 @@ const entrySource = readFileSync(new URL("src-tauri/src/main.rs", appRoot), "utf
 const mainSource = readFileSync(new URL("src/main.ts", appRoot), "utf8");
 const styles = readFileSync(new URL("src/styles.css", appRoot), "utf8");
 const androidWorkflow = readFileSync(new URL("../.github/workflows/android-mobile-acceptance.yml", appRoot), "utf8");
+const androidSmokeScript = readFileSync(new URL("scripts/android-emulator-smoke.sh", appRoot), "utf8");
 
 test("Android tasks are exposed without changing dependency versions", () => {
   assert.equal(packageJson.scripts["android:init"], "tauri android init");
@@ -90,12 +91,19 @@ test("Tauri run function exports the generated mobile entry point", () => {
   assert.ok(compactRust.includes("#[cfg_attr(mobile, tauri::mobile_entry_point)] pub fn run()"));
 });
 
-test("Android emulator smoke script uses POSIX shell and the workspace artifact path", () => {
-  assert.ok(androidWorkflow.includes("            set -eu"));
-  assert.ok(!androidWorkflow.includes("set -euo pipefail"));
+test("Android emulator smoke runs the standalone Bash script in one process", () => {
+  assert.ok(androidWorkflow.includes('script: bash "$GITHUB_WORKSPACE/app/scripts/android-emulator-smoke.sh"'));
   assert.ok(androidWorkflow.includes("working-directory: ${{ github.workspace }}"));
-  assert.ok(androidWorkflow.includes('find "$GITHUB_WORKSPACE/android-emulator-apk"'));
-  assert.ok(androidWorkflow.includes('test -d "$GITHUB_WORKSPACE/android-emulator-apk"'));
-  assert.ok(androidWorkflow.includes('pid="$(adb shell pidof ai.bean.lyf || true)"'));
-  assert.ok(androidWorkflow.includes('if [ -n "$pid" ]; then'));
+  assert.ok(androidWorkflow.includes("        if: always()"));
+  assert.ok(androidWorkflow.includes("          if-no-files-found: warn"));
+  assert.ok(androidSmokeScript.startsWith("#!/usr/bin/env bash"));
+  assert.ok(androidSmokeScript.includes("set -euo pipefail"));
+  assert.ok(androidSmokeScript.includes("mapfile -t apk_files"));
+  assert.ok(androidSmokeScript.includes('find "$apk_dir" -type f -iname'));
+  assert.ok(androidSmokeScript.includes('adb install --no-streaming -r "$apk"'));
+  assert.ok(androidSmokeScript.includes("adb shell svc wifi disable"));
+  assert.ok(androidSmokeScript.includes("adb shell svc data disable"));
+  assert.ok(androidSmokeScript.includes('pid="$(adb shell pidof ai.bean.lyf || true)"'));
+  assert.ok(androidSmokeScript.includes('adb exec-out screencap -p'));
+  assert.ok(androidSmokeScript.includes("uiautomator dump"));
 });
