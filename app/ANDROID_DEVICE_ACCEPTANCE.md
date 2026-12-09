@@ -34,6 +34,38 @@ The mainline Android and Windows acceptance workflows passed for source commit `
 
 The ARM64 checksum above is the value to enter in the Build identity table when testing that exact APK on a physical device. Download the ARM64 APK artifact from the linked workflow run, extract the APK, and verify its SHA-256 locally before installing it. The artifact ZIP digest is not interchangeable with the APK checksum.
 
+
+Before installing, connect the physical Android device with USB debugging enabled and approve its RSA prompt. Extract the APK from the ARM64 artifact, open PowerShell in the directory containing the APK, and run:
+
+```powershell
+$apk = ".\app-universal-debug.apk"
+$expectedSha256 = "31cdd031b702c10d2c12e4fa17b88658008c4f02d5c2c1ce4b8c22d109623303"
+$actualSha256 = (Get-FileHash -Algorithm SHA256 $apk).Hash.ToLowerInvariant()
+if ($actualSha256 -ne $expectedSha256) {
+  throw "APK checksum mismatch. Do not install this file."
+}
+
+adb devices
+$deviceModel = (adb shell getprop ro.product.model).Trim()
+$androidVersion = (adb shell getprop ro.build.version.release).Trim()
+$apiLevel = (adb shell getprop ro.build.version.sdk).Trim()
+$abi = (adb shell getprop ro.product.cpu.abi).Trim()
+
+"Device: $deviceModel"
+"Android: $androidVersion (API $apiLevel)"
+"ABI: $abi"
+
+if ($abi -ne "arm64-v8a") {
+  throw "This baseline APK is ARM64; the connected device did not report arm64-v8a."
+}
+
+# -r updates the existing package without uninstalling or clearing app data.
+adb install -r $apk
+adb shell am start -W -n ai.bean.lyf/.MainActivity
+```
+
+Record the output in the Build identity table. Do not use `adb uninstall`, Android's Clear storage action, or a clean reinstall during upgrade/persistence acceptance. If the device reports more than one ABI or an unexpected ABI value, stop and review the device/package match rather than forcing installation.
+
 ### Automated emulator evidence (not physical-device sign-off)
 
 The same mainline run passed the Android emulator install/launch/offline smoke on API 35, x86_64, using the Pixel 2 profile. Its evidence bundle contains a 1080×1920 Home screenshot, an app-owned UI hierarchy, and the foreground record `ai.bean.lyf/.MainActivity`. The UI hierarchy was ready on attempt 2 after the WebView finished rendering. This establishes a visible app-shell launch in the emulator with Wi-Fi and mobile data disabled; it does not establish physical-device layout, keyboard, touch, persistence or permission acceptance.
