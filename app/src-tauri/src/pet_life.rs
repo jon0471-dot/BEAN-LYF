@@ -227,6 +227,12 @@ pub fn snapshot(db: &Connection, id: &str) -> Result<PetLifeSnapshot, String> {
     let mut state: PetLifeSnapshot = serde_json::from_str(&encoded)
         .map_err(|_| "Stored companion life data is invalid".to_string())?;
 
+    // Normalize legacy native snapshots created before level 50 became a hard cap.
+    if state.level >= 50 {
+        state.level = 50;
+        state.experience = 0;
+    }
+
     // A short bounded offline simulation keeps needs alive without punishing long absences.
     if let Ok(last) = DateTime::parse_from_rfc3339(&updated_at) {
         let elapsed_hours = (Utc::now() - last.with_timezone(&Utc))
@@ -248,10 +254,18 @@ pub fn snapshot(db: &Connection, id: &str) -> Result<PetLifeSnapshot, String> {
 }
 
 fn award_experience(state: &mut PetLifeSnapshot, points: u32) {
-    state.experience = state.experience.saturating_add(points);
-    while state.experience >= state.level.saturating_mul(100) && state.level < 50 {
-        state.experience -= state.level * 100;
-        state.level += 1;
+    if state.level >= 50 {
+        state.level = 50;
+        state.experience = 0;
+    } else {
+        state.experience = state.experience.saturating_add(points);
+        while state.experience >= state.level.saturating_mul(100) && state.level < 50 {
+            state.experience -= state.level * 100;
+            state.level += 1;
+        }
+        if state.level >= 50 {
+            state.experience = 0;
+        }
     }
     if state.level >= 3 && !state.unlocked_items.iter().any(|item| item == "crown") {
         state.unlocked_items.push("crown".into());
@@ -813,4 +827,58 @@ mod tests {
             .unwrap();
         assert_eq!(rows, 0);
     }
+
+    #[test]
+    fn level_50_is_a_hard_experience_cap() {
+        let mut state = PetLifeSnapshot::default();
+        state.level = 50;
+        state.experience = 4_900;
+
+        award_experience(&mut state, 14);
+
+        assert_eq!(state.level, 50);
+        assert_eq!(state.experience, 0);
+        assert!(state.unlocked_items.iter().any(|item| item == "crown"));
+        assert!(state.unlocked_items.iter().any(|item| item == "backpack"));
+    }
+
+    #[test]
+    fn reaching_level_50_discards_overflow_experience() {
+        let mut state = PetLifeSnapshot::default();
+        state.level = 49;
+        state.experience = 4_895;
+
+        award_experience(&mut state, 14);
+
+        assert_eq!(state.level, 50);
+        assert_eq!(state.experience, 0);
+    }
+
+    #[test]
+    fn level_49_carries_experience_normally_before_the_cap() {
+        let mut state = PetLifeSnapshot::default();
+        state.level = 49;
+        state.experience = 4_800;
+
+        award_experience(&mut state, 14);
+
+        assert_eq!(state.level, 49);
+        assert_eq!(state.experience, 4_814);
+    }
+
+    #[test]
+    fn restoring_legacy_level_50_state_clears_stored_experience() {
+        let db = db_with_two_pets();
+        let mut legacy = snapshot(&db, "one").unwrap();
+        legacy.level = 50;
+        legacy.experience = 4_900;
+        store(&db, "one", &legacy).unwrap();
+
+        let restored = snapshot(&db, "one").unwrap();
+
+        assert_eq!(restored.level, 50);
+        assert_eq!(restored.experience, 0);
+        assert_eq!(snapshot(&db, "one").unwrap().experience, 0);
+    }
+
 }
