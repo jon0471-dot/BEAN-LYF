@@ -87,7 +87,7 @@ test("malformed JSON is rejected and original companion bytes are preserved", ()
 test("wrong root type is rejected and original companion data is preserved", () => {
   const original = JSON.stringify({companions:[]});
   const storage = memoryStorage(original);
-  assert.throws(() => updateBrowserCompanionRecord(storage, "one", (item) => item), /not an array/);
+  assert.throws(() => updateBrowserCompanionRecord(storage, "one", (item) => item), /must be an array/);
   assert.equal(storage.getItem("bean-lyf-companions"), original);
 });
 
