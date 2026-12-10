@@ -37,3 +37,23 @@ test("level 49 progression still carries XP correctly before the cap", () => {
   assert.equal(next.level, 49);
   assert.equal(next.experience, 4814);
 });
+
+test("over-cap legacy preview state is normalized to level 50", () => {
+  const state = defaultPetLife();
+  state.level = 75;
+  state.experience = 9900;
+  const next = applyLocalPetAction(state, "train");
+  assert.equal(next.level, 50);
+  assert.equal(next.experience, 0);
+  assert.ok(next.unlockedItems.includes("crown"));
+  assert.ok(next.unlockedItems.includes("backpack"));
+});
+
+test("max-level actions still repair missing level rewards", () => {
+  const state = defaultPetLife();
+  state.level = 50;
+  state.unlockedItems = ["cap", "glasses", "scarf", "bow"];
+  const next = applyLocalPetAction(state, "train");
+  assert.ok(next.unlockedItems.includes("crown"));
+  assert.ok(next.unlockedItems.includes("backpack"));
+});
