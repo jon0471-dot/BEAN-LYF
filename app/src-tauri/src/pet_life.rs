@@ -341,7 +341,10 @@ pub fn interact(
         _ => {}
     }
 
-    let mut state = snapshot(db, id)?;
+    // All reads and writes after validation share one transaction. Any later error,
+    // including a failed second companion update, rolls the entire action back.
+    let tx = db.unchecked_transaction().map_err(|error| error.to_string())?;
+    let mut state = snapshot(&tx, id)?;
     let stamp = now();
     state.total_interactions = state.total_interactions.saturating_add(1);
 
@@ -498,7 +501,7 @@ pub fn interact(
         }
         "socialize" => {
             let friend_id = target_id.ok_or("Choose another companion first")?;
-            let friend_name: String = db
+            let friend_name: String = tx
                 .query_row(
                     "SELECT name FROM companions WHERE id=?1",
                     [friend_id],
@@ -527,7 +530,7 @@ pub fn interact(
             state.current_activity = format!("visiting {friend_name}");
             award_experience(&mut state, 8);
 
-            let mut other = snapshot(db, friend_id)?;
+            let mut other = snapshot(&tx, friend_id)?;
             if let Some(link) = other
                 .friends
                 .iter_mut()
@@ -535,7 +538,7 @@ pub fn interact(
             {
                 link.affinity = clamp(link.affinity as i32 + 5);
             } else {
-                let owner_name: String = db
+                let owner_name: String = tx
                     .query_row("SELECT name FROM companions WHERE id=?1", [id], |row| {
                         row.get(0)
                     })
@@ -550,7 +553,7 @@ pub fn interact(
             other.current_activity = "visiting a friend".into();
             add_memory(
                 &mut other,
-                format!("Spent time with {}", state_name(db, id)?),
+                format!("Spent time with {}", state_name(&tx, id)?),
                 &stamp,
             );
             add_diary(
@@ -560,7 +563,7 @@ pub fn interact(
                 &stamp,
             );
             other.mood = mood_for(&other.needs).to_string();
-            store(db, friend_id, &other)?;
+            store(&tx, friend_id, &other)?;
             let _ = affinity;
             (
                 "A friend visit".to_string(),
@@ -574,7 +577,8 @@ pub fn interact(
     add_memory(&mut state, memory, &stamp);
     add_diary(&mut state, &title, &detail, &stamp);
     state.mood = mood_for(&state.needs).to_string();
-    store(db, id, &state)?;
+    store(&tx, id, &state)?;
+    tx.commit().map_err(|error| error.to_string())?;
     Ok(state)
 }
 
@@ -595,10 +599,11 @@ pub fn set_routine(
     if wake_hour > 23 || sleep_hour > 23 || !(5..=90).contains(&play_minutes) {
         return Err("Routine times or play duration are outside the allowed range".into());
     }
-    let mut state = snapshot(db, id)?;
+    // Reject an invalid routine before snapshot() can initialize or update persisted state.
     if wake_hour == sleep_hour {
         return Err("Wake-up and bedtime must be different".into());
     }
+    let mut state = snapshot(db, id)?;
     state.routine = Routine {
         wake_hour,
         sleep_hour,
@@ -687,6 +692,18 @@ mod tests {
     fn routine_and_home_choices_are_validated_and_saved() {
         let db = db_with_two_pets();
         assert!(set_routine(&db, "one", 8, 8, 20).is_err());
+        let rows: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM companion_life WHERE companion_id='one'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            rows,
+            0,
+            "rejected equal-hour routine must not initialize Pet Life state"
+        );
         let state = set_routine(&db, "one", 7, 22, 30).unwrap();
         assert_eq!(state.routine.wake_hour, 7);
         let state = set_home_theme(&db, "one", "moonlit").unwrap();
@@ -702,6 +719,31 @@ mod tests {
         let second = snapshot(&db, "two").unwrap();
         assert_eq!(second.friends[0].name, "Miso");
         assert_eq!(second.needs.fun, 92);
+    }
+
+    #[test]
+    fn socialize_rolls_back_both_companions_when_the_second_write_fails() {
+        let db = db_with_two_pets();
+        db.execute_batch(
+            "CREATE TRIGGER fail_sender_pet_life_update
+             BEFORE UPDATE ON companion_life
+             WHEN NEW.companion_id='one'
+             BEGIN
+                 SELECT RAISE(ABORT, 'injected sender write failure');
+             END;",
+        )
+        .unwrap();
+
+        assert!(interact(&db, "one", "socialize", None, Some("two")).is_err());
+
+        let rows: i64 = db
+            .query_row("SELECT COUNT(*) FROM companion_life", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(
+            rows,
+            0,
+            "failed socialization must roll back both snapshot initialization and the friend's update"
+        );
     }
 
     #[test]
@@ -761,6 +803,18 @@ mod tests {
     fn accessory_unlocks_are_checked() {
         let db = db_with_two_pets();
         assert!(interact(&db, "one", "equip", Some("crown"), None).is_err());
+        let rows: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM companion_life WHERE companion_id='one'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            rows,
+            0,
+            "rejected locked accessory must not initialize Pet Life state"
+        );
         let mut state = snapshot(&db, "one").unwrap();
         state.level = 3;
         state.unlocked_items.push("crown".into());
