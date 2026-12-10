@@ -1,10 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import "./styles.css";
 import { analyzePersonality } from "./behavior";
-import {
-  applyLocalFriendVisit, applyLocalHomeTheme, applyLocalPetAction, applyLocalRoutine,
-  readBrowserPetLifeSnapshot, saveBrowserPetLifeSnapshots, type PetLifeSnapshot,
-} from "./pet-life";
+import { applyLocalFriendVisit, applyLocalHomeTheme, applyLocalPetAction, applyLocalRoutine, readBrowserPetLifeSnapshot, saveBrowserPetLifeSnapshots, type PetLifeSnapshot } from "./pet-life";
 import { bindCreatorStudio, bindMyCharacters, creatorStudioPageMarkup, myCharactersPageMarkup, prepareCreatorEdit } from "./creator-studio";
 
 // Public assets are served unchanged by Vite and remain compatible with the classic-script UI harness.

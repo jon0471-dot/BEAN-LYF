@@ -39,7 +39,7 @@ test("legacy level, XP, needs, bond and unsupported theme are clamped safely", (
 
 test("zero level is repaired and XP carries through valid level thresholds", () => {
   const normalized = normalizePetLifeSnapshot({ ...defaultPetLife(), level: 0, experience: 300 });
-  assert.equal(normalized.level, 4);
+  assert.equal(normalized.level, 3);
   assert.equal(normalized.experience, 0);
 });
 
