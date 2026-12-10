@@ -613,7 +613,10 @@ fn open_database(data_dir: &PathBuf) -> Result<Connection, Box<dyn std::error::E
                 "updated_at",
             ][..],
         ),
-        ("activity", &["id", "companion_id", "kind", "summary", "created_at"][..]),
+        (
+            "activity",
+            &["id", "companion_id", "kind", "summary", "created_at"][..],
+        ),
         ("settings", &["key", "value", "updated_at"][..]),
         (
             "companion_state",
@@ -2585,7 +2588,10 @@ mod tests {
                 Ok(_) => panic!("incompatible {table} table must not be accepted"),
                 Err(error) => error.to_string(),
             };
-            assert!(error.contains(table), "unexpected error for {table}: {error}");
+            assert!(
+                error.contains(table),
+                "unexpected error for {table}: {error}"
+            );
 
             let reopened = rusqlite::Connection::open(&database_path).unwrap();
             let version: i64 = reopened
@@ -2651,6 +2657,4 @@ mod tests {
         assert_eq!(marker, "must survive");
         assert_eq!(companions_table, 0);
     }
-
-
 }
