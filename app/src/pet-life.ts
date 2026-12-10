@@ -50,17 +50,18 @@ export function defaultPetLife(): PetLifeSnapshot {
 
 function clamp(value: number): number { return Math.max(0, Math.min(100, value)); }
 function awardXp(state: PetLifeSnapshot, points: number): void {
-  // Level 50 is the progression cap. Do not keep accumulating invisible XP.
+  // Keep the preview and native runtime consistent, including legacy over-cap saves.
   if (state.level >= 50) {
+    state.level = 50;
     state.experience = 0;
-    return;
+  } else {
+    state.experience += points;
+    while (state.experience >= state.level * 100 && state.level < 50) {
+      state.experience -= state.level * 100;
+      state.level += 1;
+    }
+    if (state.level >= 50) state.experience = 0;
   }
-  state.experience += points;
-  while (state.experience >= state.level * 100 && state.level < 50) {
-    state.experience -= state.level * 100;
-    state.level += 1;
-  }
-  if (state.level >= 50) state.experience = 0;
   if (state.level >= 3 && !state.unlockedItems.includes("crown")) state.unlockedItems.push("crown");
   if (state.level >= 5 && !state.unlockedItems.includes("backpack")) state.unlockedItems.push("backpack");
 }

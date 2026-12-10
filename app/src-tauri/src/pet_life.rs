@@ -830,9 +830,11 @@ mod tests {
 
     #[test]
     fn level_50_is_a_hard_experience_cap() {
-        let mut state = PetLifeSnapshot::default();
-        state.level = 50;
-        state.experience = 4_900;
+        let mut state = PetLifeSnapshot {
+            level: 50,
+            experience: 4_900,
+            ..PetLifeSnapshot::default()
+        };
 
         award_experience(&mut state, 14);
 
@@ -844,9 +846,11 @@ mod tests {
 
     #[test]
     fn reaching_level_50_discards_overflow_experience() {
-        let mut state = PetLifeSnapshot::default();
-        state.level = 49;
-        state.experience = 4_895;
+        let mut state = PetLifeSnapshot {
+            level: 49,
+            experience: 4_895,
+            ..PetLifeSnapshot::default()
+        };
 
         award_experience(&mut state, 14);
 
@@ -856,9 +860,11 @@ mod tests {
 
     #[test]
     fn level_49_carries_experience_normally_before_the_cap() {
-        let mut state = PetLifeSnapshot::default();
-        state.level = 49;
-        state.experience = 4_800;
+        let mut state = PetLifeSnapshot {
+            level: 49,
+            experience: 4_800,
+            ..PetLifeSnapshot::default()
+        };
 
         award_experience(&mut state, 14);
 
@@ -881,4 +887,18 @@ mod tests {
         assert_eq!(snapshot(&db, "one").unwrap().experience, 0);
     }
 
+    #[test]
+    fn restoring_legacy_over_cap_state_clamps_level_and_clears_experience() {
+        let db = db_with_two_pets();
+        let mut legacy = snapshot(&db, "one").unwrap();
+        legacy.level = 75;
+        legacy.experience = 9_999;
+        store(&db, "one", &legacy).unwrap();
+
+        let restored = snapshot(&db, "one").unwrap();
+
+        assert_eq!(restored.level, 50);
+        assert_eq!(restored.experience, 0);
+        assert_eq!(snapshot(&db, "one").unwrap().level, 50);
+    }
 }
