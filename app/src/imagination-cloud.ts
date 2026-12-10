@@ -62,7 +62,7 @@ function saveSettings(): boolean {
     return false;
   }
   try {
-    writeCloudSettings(localStorage, settingsKey, settings, settingsLoad.preservedFields);
+    writeCloudSettings(localStorage, settingsKey, settings, settingsLoad.preservedFields, settingsLoad.healthy);
     return true;
   } catch (error) {
     setStatus("Cloud preferences could not be saved: " + String(error));

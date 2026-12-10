@@ -117,7 +117,11 @@ export function writeCloudSettings(
   key: string,
   settings: ImaginationCloudSettings,
   preservedFields: Record<string, unknown> = {},
+  healthy = true,
 ): void {
+  if (!healthy) {
+    throw new Error("Cloud preferences are unreadable; original preference data was preserved and cannot be overwritten");
+  }
   if (!key || key.trim().length === 0 || key.length > 512) {
     throw new Error("Cloud settings key is invalid");
   }

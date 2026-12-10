@@ -44,7 +44,11 @@ test("malformed JSON is rejected and remains untouched", () => {
   const result = readCloudSettings(storage, "cloud", defaults);
   assert.equal(result.healthy, false);
   assert.equal(storage.getItem("cloud"), original);
-  assert.throws(() => writeCloudSettings(storage, "cloud", result.settings, result.preservedFields), /invalid known preference|original/i);
+  assert.throws(
+    () => writeCloudSettings(storage, "cloud", result.settings, result.preservedFields, result.healthy),
+    /unreadable/,
+  );
+  assert.equal(storage.getItem("cloud"), original);
 });
 
 test("wrong root data type is rejected and remains untouched", () => {
