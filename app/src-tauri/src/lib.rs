@@ -2609,7 +2609,6 @@ mod tests {
                 assert_eq!(marker, "keep-me");
             }
             drop(reopened);
-            fs::remove_dir_all(root.path()).unwrap();
         }
     }
 
