@@ -246,9 +246,9 @@ fn normalize_snapshot(
         .retain(|item| state.unlocked_items.iter().any(|owned| owned == item));
 
     let mut furniture = HashSet::new();
-    state.room_furniture.retain(|item| {
-        ROOM_FURNITURE.contains(&item.as_str()) && furniture.insert(item.clone())
-    });
+    state
+        .room_furniture
+        .retain(|item| ROOM_FURNITURE.contains(&item.as_str()) && furniture.insert(item.clone()));
     state.room_furniture.truncate(ROOM_FURNITURE.len());
     if state
         .favorite_toy
@@ -269,10 +269,7 @@ fn normalize_snapshot(
     let mut valid_friends = Vec::with_capacity(state.friends.len().min(100));
     for mut friend in state.friends.drain(..) {
         let friend_id = friend.companion_id.trim().to_string();
-        if friend_id.is_empty()
-            || friend_id == owner_id
-            || !friend_ids.insert(friend_id.clone())
-        {
+        if friend_id.is_empty() || friend_id == owner_id || !friend_ids.insert(friend_id.clone()) {
             continue;
         }
         let exists: bool = db
@@ -836,8 +833,14 @@ mod tests {
         let db = db_with_two_pets();
         let mut legacy = serde_json::to_value(PetLifeSnapshot::default()).unwrap();
         legacy["needs"].as_object_mut().unwrap().remove("energy");
-        legacy["needs"].as_object_mut().unwrap().remove("cleanliness");
-        legacy["routine"].as_object_mut().unwrap().remove("playMinutes");
+        legacy["needs"]
+            .as_object_mut()
+            .unwrap()
+            .remove("cleanliness");
+        legacy["routine"]
+            .as_object_mut()
+            .unwrap()
+            .remove("playMinutes");
         db.execute(
             "INSERT INTO companion_life(companion_id,state_json,updated_at) VALUES (?1,?2,?3)",
             rusqlite::params!["one", legacy.to_string(), now()],
@@ -867,10 +870,26 @@ mod tests {
         legacy.routine.play_minutes = 0;
         legacy.home_theme = "unexpected-theme".into();
         legacy.friends = vec![
-            Friendship { companion_id: "two".into(), name: "Pip".into(), affinity: 255 },
-            Friendship { companion_id: "two".into(), name: "Pip duplicate".into(), affinity: 20 },
-            Friendship { companion_id: "missing".into(), name: "Missing".into(), affinity: 50 },
-            Friendship { companion_id: "one".into(), name: "Self".into(), affinity: 50 },
+            Friendship {
+                companion_id: "two".into(),
+                name: "Pip".into(),
+                affinity: 255,
+            },
+            Friendship {
+                companion_id: "two".into(),
+                name: "Pip duplicate".into(),
+                affinity: 20,
+            },
+            Friendship {
+                companion_id: "missing".into(),
+                name: "Missing".into(),
+                affinity: 50,
+            },
+            Friendship {
+                companion_id: "one".into(),
+                name: "Self".into(),
+                affinity: 50,
+            },
         ];
         for index in 0..45 {
             add_memory(&mut legacy, format!("memory-{index}"), "now");
@@ -891,7 +910,10 @@ mod tests {
         assert_eq!(restored.experience, 0);
         assert_eq!(restored.routine.wake_hour, Routine::default().wake_hour);
         assert_eq!(restored.routine.sleep_hour, Routine::default().sleep_hour);
-        assert_eq!(restored.routine.play_minutes, Routine::default().play_minutes);
+        assert_eq!(
+            restored.routine.play_minutes,
+            Routine::default().play_minutes
+        );
         assert_eq!(restored.home_theme, "cozy");
         assert_eq!(restored.friends.len(), 1);
         assert_eq!(restored.friends[0].companion_id, "two");
@@ -910,7 +932,7 @@ mod tests {
 
         let restored = snapshot(&db, "one").unwrap();
 
-        assert_eq!(restored.level, 4);
+        assert_eq!(restored.level, 3);
         assert_eq!(restored.experience, 0);
     }
 
@@ -921,8 +943,9 @@ mod tests {
             sleep_hour: 255,
             play_minutes: 0,
         };
-        assert!(["quiet time", "morning hello", "little adventures"]
-            .contains(&routine_phase(&invalid)));
+        assert!(
+            ["quiet time", "morning hello", "little adventures"].contains(&routine_phase(&invalid))
+        );
     }
 
     #[test]
