@@ -5,8 +5,15 @@ import { JSDOM } from "jsdom";
 import ts from "typescript";
 
 const mainSource = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+const helperSource = readFileSync(new URL("../src/cloud-settings-storage.ts", import.meta.url), "utf8");
+const helperJs = ts.transpileModule(helperSource, { compilerOptions: {
+  target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS,
+} }).outputText;
+const helperModule = { exports: {} };
+new Function("module", "exports", helperJs)(helperModule, helperModule.exports);
 const cloudSource = readFileSync(new URL("../src/imagination-cloud.ts", import.meta.url), "utf8")
-  .replace(/^import .*?;\s*$/gm, "");
+  .replace(/^import .*?;\s*$/gm, "")
+  .replace(/^import \{\s*readCloudSettings,[\s\S]*?\} from "\.\/cloud-settings-storage";\s*$/m, "");
 const js = ts.transpileModule(cloudSource, { compilerOptions: {
   target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None,
 } }).outputText;
@@ -46,6 +53,7 @@ test("pet click opens the adjacent Imagination Cloud, routes to the selected loc
     setPosition: async value => { sizing.position = value; },
     onFocusChanged: async callback => { focusCallback = callback; return () => {}; },
   };
+  dom.window.__cloudSettings = helperModule.exports;
   dom.window.__invoke = async (command, args) => {
     calls.push({ command, args });
     if (command !== "riishe_request") throw Error("unexpected command " + command);
@@ -71,7 +79,8 @@ test("pet click opens the adjacent Imagination Cloud, routes to the selected loc
   dom.window.eval("const invoke = window.__invoke; const isTauri = window.__isTauri;" +
     "const getCurrentWindow = window.__getCurrentWindow; const currentMonitor = window.__currentMonitor;" +
     "const LogicalSize = window.__LogicalSize;" +
-    "const LogicalPosition = window.__LogicalPosition;\n" + js);
+    "const LogicalPosition = window.__LogicalPosition;" +
+    "const { readCloudSettings, writeCloudSettings } = window.__cloudSettings;\n" + js);
   await tick();
   dom.window.document.querySelector("#floating-creature").click();
   await tick();

@@ -33,6 +33,9 @@ test("incomplete companion surfaces are retried after later DOM mutations", () =
   }
   const module = { exports: {} };
   const mockedRequire = (name) => {
+    if (name === "@tauri-apps/api/core") {
+      return { invoke: async () => undefined, isTauri: () => false };
+    }
     if (name === "./living-state") {
       return {
         initialLivingState: () => ({}),
