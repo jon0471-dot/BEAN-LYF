@@ -692,12 +692,18 @@ mod tests {
     fn routine_and_home_choices_are_validated_and_saved() {
         let db = db_with_two_pets();
         assert!(set_routine(&db, "one", 8, 8, 20).is_err());
-        let rows: i64 = db.query_row(
-            "SELECT COUNT(*) FROM companion_life WHERE companion_id='one'",
-            [],
-            |row| row.get(0),
-        ).unwrap();
-        assert_eq!(rows, 0, "rejected equal-hour routine must not initialize Pet Life state");
+        let rows: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM companion_life WHERE companion_id='one'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            rows,
+            0,
+            "rejected equal-hour routine must not initialize Pet Life state"
+        );
         let state = set_routine(&db, "one", 7, 22, 30).unwrap();
         assert_eq!(state.routine.wake_hour, 7);
         let state = set_home_theme(&db, "one", "moonlit").unwrap();
@@ -724,8 +730,9 @@ mod tests {
              WHEN NEW.companion_id='one'
              BEGIN
                  SELECT RAISE(ABORT, 'injected sender write failure');
-             END;"
-        ).unwrap();
+             END;",
+        )
+        .unwrap();
 
         assert!(interact(&db, "one", "socialize", None, Some("two")).is_err());
 
@@ -733,7 +740,8 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM companion_life", [], |row| row.get(0))
             .unwrap();
         assert_eq!(
-            rows, 0,
+            rows,
+            0,
             "failed socialization must roll back both snapshot initialization and the friend's update"
         );
     }
@@ -795,12 +803,18 @@ mod tests {
     fn accessory_unlocks_are_checked() {
         let db = db_with_two_pets();
         assert!(interact(&db, "one", "equip", Some("crown"), None).is_err());
-        let rows: i64 = db.query_row(
-            "SELECT COUNT(*) FROM companion_life WHERE companion_id='one'",
-            [],
-            |row| row.get(0),
-        ).unwrap();
-        assert_eq!(rows, 0, "rejected locked accessory must not initialize Pet Life state");
+        let rows: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM companion_life WHERE companion_id='one'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            rows,
+            0,
+            "rejected locked accessory must not initialize Pet Life state"
+        );
         let mut state = snapshot(&db, "one").unwrap();
         state.level = 3;
         state.unlocked_items.push("crown".into());
