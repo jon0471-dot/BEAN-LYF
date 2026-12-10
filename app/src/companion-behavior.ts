@@ -2,20 +2,18 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import "./companion-behavior.css";
 import { initialLivingState, transitionLiving, moodMessage } from "./living-state";
 import { chooseBehaviour } from "./behavior";
+import { updateBrowserCompanionRecord } from "./companion-storage";
 
 const app = document.querySelector<HTMLElement>("#app");
 if (!app) throw new Error("BEAN LYF companion root is missing");
 const isDesktop = isTauri();
 const initialized = new WeakSet<HTMLElement>();
 
-function updateBrowserCompanion(id: string, update: (item: Record<string, unknown>) => Record<string, unknown>): void {
-  const raw = localStorage.getItem("bean-lyf-companions");
-  const records = raw ? JSON.parse(raw) as Array<Record<string, unknown>> : [];
-  if (!Array.isArray(records)) throw new Error("Companion preview data is invalid");
-  const index = records.findIndex((item) => item.id === id);
-  if (index < 0) throw new Error("Companion identity was not found");
-  records[index] = update(records[index]);
-  localStorage.setItem("bean-lyf-companions", JSON.stringify(records));
+function updateBrowserCompanion(
+  id: string,
+  update: (item: Record<string, unknown>) => Record<string, unknown>,
+): void {
+  updateBrowserCompanionRecord(localStorage, id, update);
 }
 
 function attachLivingBehaviour(): void {
