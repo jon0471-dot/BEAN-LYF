@@ -987,6 +987,7 @@ function bindShellEvents(): void {
           const path = await invoke<string>("create_companion_backup");
           toast(`Backup saved: ${path}`);
         } else {
+          assertBrowserCompanionStoreHealthy();
           const json = JSON.stringify({ format: "bean-lyf-companions", version: 1, companions }, null, 2);
           const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
           const link = document.createElement("a");
