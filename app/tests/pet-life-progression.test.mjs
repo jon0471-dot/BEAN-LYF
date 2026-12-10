@@ -466,6 +466,34 @@ test("Pet Life reader still accepts partial legacy nested fields and normalizes 
   assert.deepEqual(restored.routine, defaultPetLife().routine);
 });
 
+test("Pet Life reader rejects non-string scalar fields without overwriting the snapshot", () => {
+  for (const field of ["mood", "routinePhase", "currentActivity", "homeTheme"]) {
+    const original = JSON.stringify({ ...defaultPetLife(), [field]: 55 });
+    const values = new Map([["bean-lyf-life:owner", original]]);
+    const storage = {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => values.set(key, value),
+      removeItem: (key) => values.delete(key),
+    };
+    assert.throws(() => readBrowserPetLifeSnapshot(storage, "owner"), new RegExp(field));
+    assert.equal(values.get("bean-lyf-life:owner"), original);
+  }
+});
+
+test("Pet Life reader rejects non-string toy identifiers instead of clearing saved toy state", () => {
+  for (const field of ["favoriteToy", "lastToyPlayed"]) {
+    const original = JSON.stringify({ ...defaultPetLife(), [field]: 42 });
+    const values = new Map([["bean-lyf-life:owner", original]]);
+    const storage = {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => values.set(key, value),
+      removeItem: (key) => values.delete(key),
+    };
+    assert.throws(() => readBrowserPetLifeSnapshot(storage, "owner"), new RegExp(field));
+    assert.equal(values.get("bean-lyf-life:owner"), original);
+  }
+});
+
 test("level 50 is a hard XP cap and never accumulates hidden experience", () => {
   const state = defaultPetLife();
   state.level = 50;

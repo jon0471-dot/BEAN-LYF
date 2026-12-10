@@ -253,6 +253,18 @@ function assertPetLifeSnapshotShape(value: unknown): asserts value is Record<str
     }
   }
 
+  const stringFields = ["mood", "routinePhase", "currentActivity", "homeTheme"];
+  for (const field of stringFields) {
+    if (field in raw && typeof raw[field] !== "string") {
+      fail(`expected '${field}' to be a string`);
+    }
+  }
+  for (const field of ["favoriteToy", "lastToyPlayed"]) {
+    if (field in raw && raw[field] !== null && typeof raw[field] !== "string") {
+      fail(`expected '${field}' to be a string or null`);
+    }
+  }
+
   const stringArrays = ["unlockedItems", "equippedItems", "roomFurniture"];
   for (const field of stringArrays) {
     if (!(field in raw)) continue;
