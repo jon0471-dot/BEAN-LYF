@@ -27,9 +27,9 @@ export function isBrowserCompanionRecord(value: unknown): value is BrowserCompan
 
   if (!boundedString(item.id, 128)
     || !boundedString(item.name, 80)
-    || !boundedString(item.appearance, 240)
-    || !boundedString(item.personality, 160)
-    || !boundedString(item.purpose, 240)
+    || !boundedString(item.appearance, 1200)
+    || !boundedString(item.personality, 500)
+    || !boundedString(item.purpose, 500)
     || typeof item.accent !== "string"
     || !/^#[0-9a-fA-F]{6}$/.test(item.accent)
     || typeof item.isActive !== "boolean"
