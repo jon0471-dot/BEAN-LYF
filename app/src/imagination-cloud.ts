@@ -1,14 +1,13 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
 import { LogicalPosition, LogicalSize } from "@tauri-apps/api/dpi";
+import {
+  readCloudSettings, writeCloudSettings,
+  type ImaginationCloudSettings, type CloudSettingsReadResult,
+} from "./cloud-settings-storage";
 
 type CloudSide = "left" | "right";
-type CloudSettings = {
-  openOnPetClick: boolean;
-  historyConsent: boolean;
-  closeOnBlur: boolean;
-  preferredSide: "auto" | CloudSide;
-};
+type CloudSettings = ImaginationCloudSettings;
 type CloudMessage = { role: "user" | "assistant"; content: string };
 type SpecialistStatus = {
   id: string;
@@ -46,21 +45,8 @@ const defaults: CloudSettings = {
   preferredSide: "auto",
 };
 
-function readSettings(): CloudSettings {
-  try {
-    const stored = JSON.parse(localStorage.getItem(settingsKey) ?? "{}") as Partial<CloudSettings>;
-    return {
-      openOnPetClick: typeof stored.openOnPetClick === "boolean" ? stored.openOnPetClick : defaults.openOnPetClick,
-      historyConsent: typeof stored.historyConsent === "boolean" ? stored.historyConsent : defaults.historyConsent,
-      closeOnBlur: typeof stored.closeOnBlur === "boolean" ? stored.closeOnBlur : defaults.closeOnBlur,
-      preferredSide: stored.preferredSide === "left" || stored.preferredSide === "right" ? stored.preferredSide : "auto",
-    };
-  } catch {
-    return { ...defaults };
-  }
-}
-
-let settings = readSettings();
+const settingsLoad: CloudSettingsReadResult = readCloudSettings(localStorage, settingsKey, defaults);
+let settings: CloudSettings = settingsLoad.settings;
 let conversationId: string = crypto.randomUUID();
 let messages: CloudMessage[] = [];
 let activeRequestId = "";
@@ -70,8 +56,18 @@ let lastSide: CloudSide = "right";
 let unlistenFocus: (() => void) | undefined;
 const attached = new WeakSet<HTMLElement>();
 
-function saveSettings(): void {
-  try { localStorage.setItem(settingsKey, JSON.stringify(settings)); } catch { /* storage can be disabled */ }
+function saveSettings(): boolean {
+  if (!settingsLoad.healthy) {
+    setStatus(settingsLoad.error ?? "Cloud settings are unreadable. Original preferences were preserved; changes are not saved.");
+    return false;
+  }
+  try {
+    writeCloudSettings(localStorage, settingsKey, settings, settingsLoad.preservedFields, settingsLoad.healthy);
+    return true;
+  } catch (error) {
+    setStatus("Cloud preferences could not be saved: " + String(error));
+    return false;
+  }
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -260,6 +256,9 @@ async function closeCloud(surface: HTMLElement): Promise<void> {
 function bindSettings(surface: HTMLElement): void {
   const panel = surface.querySelector<HTMLElement>("#cloud-settings");
   const button = surface.querySelector<HTMLButtonElement>("[data-cloud-settings-toggle]");
+  if (!settingsLoad.healthy) {
+    setStatus(settingsLoad.error ?? "Cloud preferences could not be read. The original preference record is preserved.");
+  }
   button?.addEventListener("click", () => {
     if (!panel) return;
     panel.hidden = !panel.hidden;
@@ -272,19 +271,24 @@ function bindSettings(surface: HTMLElement): void {
     if (control instanceof HTMLInputElement) control.checked = Boolean(initial);
     else control.value = String(initial);
     control.addEventListener("change", () => {
+      const previous = settings[key];
       if (key === "preferredSide") {
-        settings.preferredSide = (control as HTMLSelectElement).value as CloudSettings["preferredSide"];
-        saveSettings();
-        if (surface.classList.contains("cloud-open")) {
-          void resizeCompanion(true).then((side) => {
-            lastSide = side;
-            surface.dataset.cloudSide = side;
-          });
-        }
+        settings = { ...settings, preferredSide: (control as HTMLSelectElement).value as CloudSettings["preferredSide"] };
+      } else {
+        settings = { ...settings, [key]: (control as HTMLInputElement).checked };
+      }
+      if (!saveSettings()) {
+        settings = { ...settings, [key]: previous };
+        if (control instanceof HTMLInputElement) control.checked = Boolean(previous);
+        else control.value = String(previous);
         return;
       }
-      (settings as unknown as Record<string, boolean>)[key] = (control as HTMLInputElement).checked;
-      saveSettings();
+      if (key === "preferredSide" && surface.classList.contains("cloud-open")) {
+        void resizeCompanion(true).then((side) => {
+          lastSide = side;
+          surface.dataset.cloudSide = side;
+        });
+      }
     });
   });
 }
