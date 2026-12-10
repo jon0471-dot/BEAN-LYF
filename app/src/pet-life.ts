@@ -45,6 +45,11 @@ export interface PetLifeStorageUpdate {
   snapshot: PetLifeSnapshot;
 }
 
+export interface PetLifeStorageWrite {
+  key: string;
+  value: string;
+}
+
 const MAX_U32 = 0xffff_ffff;
 const VALID_THEMES = new Set(["cozy", "meadow", "moonlit", "sunny", "rainy"]);
 const VALID_TOYS = new Set(["ball", "feather", "puzzle", "plush", "bubbles"]);
@@ -222,23 +227,32 @@ export function readBrowserPetLifeSnapshot(
     : normalizePetLifeSnapshot(JSON.parse(saved), companionId);
 }
 
-export function saveBrowserPetLifeSnapshots(
+function saveBrowserStorageBatch(
   storage: PetLifeStorage,
-  updates: PetLifeStorageUpdate[],
+  updates: PetLifeStorageWrite[],
 ): void {
   if (!updates.length) return;
-  const ids = new Set<string>();
-  const prepared = updates.map(({ companionId, snapshot }) => {
-    if (!companionId || ids.has(companionId)) throw new Error("Pet Life save contains an invalid or duplicate companion ID");
-    ids.add(companionId);
-    return { key: "bean-lyf-life:" + companionId, encoded: JSON.stringify(snapshot) };
+
+  const keys = new Set<string>();
+  const prepared = updates.map(({ key, value }) => {
+    if (typeof key !== "string" || key.trim().length === 0 || key.length > 512) {
+      throw new Error("Browser storage write contains an invalid key");
+    }
+    if (typeof value !== "string") {
+      throw new Error("Browser storage write contains a non-string value");
+    }
+    if (keys.has(key)) throw new Error("Browser storage write contains a duplicate key");
+    keys.add(key);
+    return { key, value };
   });
+
+  // Read every prior value before the first write so the entire batch can roll back.
   const previous = prepared.map(({ key }) => ({ key, value: storage.getItem(key) }));
   const attempted: string[] = [];
   try {
     for (const item of prepared) {
       attempted.push(item.key);
-      storage.setItem(item.key, item.encoded);
+      storage.setItem(item.key, item.value);
     }
   } catch (error) {
     const rollbackErrors: unknown[] = [];
@@ -252,10 +266,31 @@ export function saveBrowserPetLifeSnapshots(
       }
     }
     if (rollbackErrors.length) {
-      throw new Error(`Pet Life save failed and rollback was incomplete: ${String(error)}; ${rollbackErrors.map(String).join("; ")}`);
+      throw new Error(
+        `Browser storage save failed and rollback was incomplete: ${String(error)}; ${rollbackErrors.map(String).join("; ")}`,
+      );
     }
     throw error;
   }
+}
+
+export function saveBrowserPetLifeSnapshots(
+  storage: PetLifeStorage,
+  updates: PetLifeStorageUpdate[],
+  additionalWrites: PetLifeStorageWrite[] = [],
+): void {
+  const ids = new Set<string>();
+  const petWrites = updates.map(({ companionId, snapshot }) => {
+    if (!companionId || ids.has(companionId)) {
+      throw new Error("Pet Life save contains an invalid or duplicate companion ID");
+    }
+    ids.add(companionId);
+    return {
+      key: "bean-lyf-life:" + companionId,
+      value: JSON.stringify(snapshot),
+    };
+  });
+  saveBrowserStorageBatch(storage, [...petWrites, ...additionalWrites]);
 }
 
 export function defaultPetLife(): PetLifeSnapshot {

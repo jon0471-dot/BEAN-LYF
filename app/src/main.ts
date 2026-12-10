@@ -118,6 +118,13 @@ function toast(message: string): void {
   toastTimer = window.setTimeout(() => element?.classList.remove("visible"), 2800);
 }
 
+function saveBrowserCompanions(next: Companion[]): void {
+  saveBrowserPetLifeSnapshots(localStorage, [], [
+    { key: "bean-lyf-companions", value: JSON.stringify(next) },
+  ]);
+  companions = next;
+}
+
 async function refreshData(): Promise<void> {
   if (isDesktop) {
     const [items, status] = await Promise.all([
@@ -499,23 +506,22 @@ function bindPetLife(): void {
           if (action === "nap" || action === "wake") await refreshData();
         } else {
           const nextSnapshot = applyLocalPetAction(snapshot, action, item, friend ? {id:friend.id,name:friend.name} : undefined);
+          const petUpdates = [{ companionId: active.id, snapshot: nextSnapshot }];
           if (action === "socialize" && friend) {
             const friendSnapshot = readBrowserPetLifeSnapshot(localStorage, friend.id);
             const nextFriendSnapshot = applyLocalFriendVisit(friendSnapshot, active);
-            saveBrowserPetLifeSnapshots(localStorage, [
-              { companionId: active.id, snapshot: nextSnapshot },
-              { companionId: friend.id, snapshot: nextFriendSnapshot },
-            ]);
-          } else {
-            saveBrowserPetLifeSnapshots(localStorage, [
-              { companionId: active.id, snapshot: nextSnapshot },
-            ]);
+            petUpdates.push({ companionId: friend.id, snapshot: nextFriendSnapshot });
           }
+          const nextCompanions = action === "nap" || action === "wake"
+            ? companions.map((item) => ({ ...item, resting: item.id === active.id ? action === "nap" : item.resting }))
+            : null;
+          const companionWrites = nextCompanions
+            ? [{ key: "bean-lyf-companions", value: JSON.stringify(nextCompanions) }]
+            : [];
+          // Pet Life and companion-resting state are one localStorage commit.
+          saveBrowserPetLifeSnapshots(localStorage, petUpdates, companionWrites);
           petLifeSnapshot = nextSnapshot;
-          if (action === "nap" || action === "wake") {
-            companions = companions.map((item) => ({ ...item, resting: item.id === active.id ? action === "nap" : item.resting }));
-            localStorage.setItem("bean-lyf-companions", JSON.stringify(companions));
-          }
+          if (nextCompanions) companions = nextCompanions;
         }
         renderShell();
       } catch (error) {
@@ -923,8 +929,7 @@ function bindShellEvents(): void {
       if (!id) return;
       try {
         if (isDesktop) await invoke("set_active_companion", { id });
-        else companions = companions.map((item) => ({ ...item, isActive: item.id === id }));
-        if (!isDesktop) localStorage.setItem("bean-lyf-companions", JSON.stringify(companions));
+        else saveBrowserCompanions(companions.map((item) => ({ ...item, isActive: item.id === id })));
         await refreshData();
         renderShell();
         toast("Active companion updated.");
@@ -1256,8 +1261,7 @@ function bindCreateForm(): void {
       } else {
         const now = new Date().toISOString();
         const next: Companion = { ...draft, id: crypto.randomUUID(), isActive: companions.length === 0, createdAt: now, updatedAt: now, resting: false, interactionCount: 0, lastInteractedAt: null };
-        companions = [next, ...companions.map((item) => ({ ...item, isActive: false }))];
-        localStorage.setItem("bean-lyf-companions", JSON.stringify(companions));
+        saveBrowserCompanions([next, ...companions.map((item) => ({ ...item, isActive: false }))]);
       }
       await refreshData();
       currentPage = "companions";
