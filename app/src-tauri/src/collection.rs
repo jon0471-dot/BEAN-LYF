@@ -107,7 +107,13 @@ pub fn migrate(db: &Connection) -> Result<(), String> {
         favorite INTEGER NOT NULL DEFAULT 0 CHECK (favorite IN (0, 1))
     );",
     )
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    super::validate_required_columns(
+        db,
+        "collection_adoptions",
+        &["preset_id", "companion_id", "favorite"],
+    )?;
+    Ok(())
 }
 
 pub fn list(db: &Connection) -> Result<Vec<CollectionEntry>, String> {
@@ -196,5 +202,48 @@ pub fn favorite(db: &Connection, preset_id: &str, favorite: bool) -> Result<(), 
         Ok(())
     } else {
         Err("Adopt this creature before favoriting".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::Connection;
+
+    use super::migrate;
+
+    #[test]
+    fn collection_migration_rejects_incompatible_existing_table() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE collection_adoptions (
+                preset_id TEXT PRIMARY KEY,
+                companion_id TEXT NOT NULL
+            );",
+        )
+        .unwrap();
+
+        let error = migrate(&db).unwrap_err();
+
+        assert!(error.contains("collection_adoptions"));
+        assert!(error.contains("favorite"));
+    }
+
+    #[test]
+    fn collection_migration_is_idempotent_for_compatible_schema() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE companions(id TEXT PRIMARY KEY);")
+            .unwrap();
+
+        migrate(&db).unwrap();
+        migrate(&db).unwrap();
+
+        let count: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('collection_adoptions')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 3);
     }
 }
