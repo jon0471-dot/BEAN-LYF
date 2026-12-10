@@ -966,34 +966,136 @@ fn local_status(state: State<'_, AppState>) -> Result<LocalStatus, String> {
     })
 }
 
-#[tauri::command]
-fn create_database_snapshot(connection: &Connection, backup_dir: &Path) -> Result<PathBuf, String> {
+struct RemoveFileOnDrop {
+    path: PathBuf,
+    armed: bool,
+}
+
+impl RemoveFileOnDrop {
+    fn new(path: PathBuf) -> Self {
+        Self { path, armed: true }
+    }
+
+    fn disarmed(path: PathBuf) -> Self {
+        Self { path, armed: false }
+    }
+
+    fn arm(&mut self) {
+        self.armed = true;
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for RemoveFileOnDrop {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+fn sync_backup_directory(directory: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    fs::File::open(directory)
+        .and_then(|file| file.sync_all())
+        .map_err(|error| format!("Could not flush backup directory metadata: {error}"))?;
+
+    #[cfg(not(unix))]
+    let _ = directory;
+
+    Ok(())
+}
+
+/// Publish a fully written and verified file without replacing an existing backup.
+/// The source and destination are in the same directory, so the hard link is atomic.
+fn publish_pending_backup(pending: &Path, destination: &Path) -> Result<(), String> {
+    let parent = destination
+        .parent()
+        .ok_or_else(|| "Backup destination has no parent directory".to_string())?;
+    let mut published = RemoveFileOnDrop::disarmed(destination.to_path_buf());
+
+    fs::hard_link(pending, destination)
+        .map_err(|error| format!("Could not publish backup without overwriting: {error}"))?;
+    published.arm();
+
+    if let Err(error) = sync_backup_directory(parent) {
+        drop(published);
+        let _ = sync_backup_directory(parent);
+        return Err(error);
+    }
+
+    if let Err(error) = fs::remove_file(pending) {
+        drop(published);
+        let _ = sync_backup_directory(parent);
+        return Err(format!("Could not remove temporary backup after publication: {error}"));
+    }
+
+    if let Err(error) = sync_backup_directory(parent) {
+        drop(published);
+        let _ = sync_backup_directory(parent);
+        return Err(error);
+    }
+
+    published.disarm();
+    Ok(())
+}
+
+/// Write backup bytes to a private staging file, flush them, then atomically publish.
+fn write_backup_file_with<F, S>(
+    backup_dir: &Path,
+    file_name: &str,
+    write: F,
+    sync: S,
+) -> Result<PathBuf, String>
+where
+    F: FnOnce(&mut fs::File) -> std::io::Result<()>,
+    S: FnOnce(&fs::File) -> std::io::Result<()>,
+{
+    let name = Path::new(file_name);
+    if file_name.is_empty()
+        || name.components().count() != 1
+        || name.file_name() != Some(name.as_os_str())
+    {
+        return Err("Backup filename must be a single safe path component".to_string());
+    }
+
     fs::create_dir_all(backup_dir).map_err(|error| error.to_string())?;
-    let stamp = Utc::now().format("%Y%m%d-%H%M%S-%f");
-    let path = backup_dir.join(format!(
-        "bean-lyf-database-{stamp}-{}.sqlite3",
-        Uuid::new_v4()
-    ));
-    let destination = path
-        .to_str()
-        .ok_or_else(|| "Database backup path is not valid UTF-8".to_string())?;
+    let destination = backup_dir.join(name);
+    let pending = backup_dir.join(format!(".{file_name}.{}.pending", Uuid::new_v4()));
+    let _pending_cleanup = RemoveFileOnDrop::new(pending.clone());
 
-    // VACUUM INTO creates a consistent SQLite snapshot, including committed WAL data,
-    // without copying a live database file or relying on a timing-sensitive file copy.
-    connection
-        .execute("VACUUM INTO ?1", [destination])
-        .map_err(|error| format!("Could not create database snapshot: {error}"))?;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&pending)
+        .map_err(|error| format!("Could not create temporary backup: {error}"))?;
+    write(&mut file).map_err(|error| format!("Could not write temporary backup: {error}"))?;
+    sync(&file).map_err(|error| format!("Could not flush temporary backup: {error}"))?;
+    drop(file);
 
-    let verification = Connection::open(&path).map_err(|error| {
-        let _ = fs::remove_file(&path);
-        format!("Could not verify database snapshot: {error}")
-    })?;
+    publish_pending_backup(&pending, &destination)?;
+    Ok(destination)
+}
+
+fn write_backup_file(backup_dir: &Path, file_name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    write_backup_file_with(
+        backup_dir,
+        file_name,
+        |file| file.write_all(bytes),
+        |file| file.sync_all(),
+    )
+}
+
+fn verify_and_publish_database_snapshot(pending: &Path, destination: &Path) -> Result<(), String> {
+    let verification = Connection::open(pending)
+        .map_err(|error| format!("Could not open temporary database snapshot: {error}"))?;
     let integrity: String = verification
         .query_row("PRAGMA integrity_check", [], |row| row.get(0))
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| format!("Could not verify temporary database snapshot: {error}"))?;
     if integrity != "ok" {
-        drop(verification);
-        let _ = fs::remove_file(&path);
         return Err(format!(
             "Database snapshot integrity check failed: {integrity}"
         ));
@@ -1003,12 +1105,33 @@ fn create_database_snapshot(connection: &Connection, backup_dir: &Path) -> Resul
     fs::OpenOptions::new()
         .read(true)
         .write(true)
-        .open(&path)
+        .open(pending)
         .and_then(|file| file.sync_all())
-        .map_err(|error| {
-            let _ = fs::remove_file(&path);
-            format!("Could not flush database snapshot to disk: {error}")
-        })?;
+        .map_err(|error| format!("Could not flush database snapshot to disk: {error}"))?;
+
+    publish_pending_backup(pending, destination)
+}
+
+#[tauri::command]
+fn create_database_snapshot(connection: &Connection, backup_dir: &Path) -> Result<PathBuf, String> {
+    fs::create_dir_all(backup_dir).map_err(|error| error.to_string())?;
+    let stamp = Utc::now().format("%Y%m%d-%H%M%S-%f");
+    let unique = Uuid::new_v4();
+    let file_name = format!("bean-lyf-database-{stamp}-{unique}.sqlite3");
+    let path = backup_dir.join(&file_name);
+    let pending = backup_dir.join(format!(".{file_name}.{unique}.pending"));
+    let _pending_cleanup = RemoveFileOnDrop::new(pending.clone());
+    let destination = pending
+        .to_str()
+        .ok_or_else(|| "Database backup path is not valid UTF-8".to_string())?;
+
+    // VACUUM INTO captures committed WAL data. It writes only to a private staging
+    // file; the final backup path appears only after integrity and durability checks.
+    connection
+        .execute("VACUUM INTO ?1", [destination])
+        .map_err(|error| format!("Could not create database snapshot: {error}"))?;
+
+    verify_and_publish_database_snapshot(&pending, &path)?;
     Ok(path)
 }
 
@@ -1032,9 +1155,8 @@ fn create_companion_backup(state: State<'_, AppState>) -> Result<String, String>
         read_companions(&connection)?
     };
     let backup_dir = state.data_dir.join("backups");
-    fs::create_dir_all(&backup_dir).map_err(|error| error.to_string())?;
     let stamp = Utc::now().format("%Y%m%d-%H%M%S-%f");
-    let path = backup_dir.join(format!("companions-{stamp}.json"));
+    let file_name = format!("companions-{stamp}-{}.json", Uuid::new_v4());
     let package = serde_json::json!({
         "format": "bean-lyf-companions",
         "version": 1,
@@ -1042,17 +1164,7 @@ fn create_companion_backup(state: State<'_, AppState>) -> Result<String, String>
         "companions": companions
     });
     let bytes = serde_json::to_vec_pretty(&package).map_err(|error| error.to_string())?;
-    let temporary = path.with_extension("json.tmp");
-    {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-            .map_err(|error| error.to_string())?;
-        file.write_all(&bytes).map_err(|error| error.to_string())?;
-        file.sync_all().map_err(|error| error.to_string())?;
-    }
-    fs::rename(&temporary, &path).map_err(|error| error.to_string())?;
+    let path = write_backup_file(&backup_dir, &file_name, &bytes)?;
     Ok(path.to_string_lossy().into_owned())
 }
 
@@ -1491,6 +1603,108 @@ mod tests {
     #[test]
     fn rejects_non_hex_accent() {
         assert!(validate_accent("gold".to_string()).is_err());
+    }
+
+    #[test]
+    fn backup_writer_publishes_complete_bytes_without_overwriting_existing_files() {
+        let root = tempfile::tempdir().unwrap();
+        let first = super::write_backup_file(root.path(), "companions-one.json", b"complete-json").unwrap();
+        assert_eq!(std::fs::read(&first).unwrap(), b"complete-json");
+        let second = super::write_backup_file(root.path(), "companions-two.json", b"second-json").unwrap();
+        assert_eq!(std::fs::read(&second).unwrap(), b"second-json");
+
+        let existing = root.path().join("companions-one.json");
+        assert!(super::write_backup_file(root.path(), "companions-one.json", b"replacement").is_err());
+        assert_eq!(std::fs::read(existing).unwrap(), b"complete-json");
+        assert_eq!(
+            std::fs::read_dir(root.path()).unwrap().count(),
+            2,
+            "successful and rejected writes must not leave staging files"
+        );
+    }
+
+    #[test]
+    fn backup_writer_cleans_partial_files_after_write_and_sync_failures() {
+        let root = tempfile::tempdir().unwrap();
+        let write_failure = super::write_backup_file_with(
+            root.path(),
+            "write-failure.json",
+            |file| {
+                file.write_all(b"partial")?;
+                Err(std::io::Error::other("injected write failure"))
+            },
+            |file| file.sync_all(),
+        );
+        assert!(write_failure.is_err());
+
+        let sync_failure = super::write_backup_file_with(
+            root.path(),
+            "sync-failure.json",
+            |file| file.write_all(b"complete-but-unflushed"),
+            |_| Err(std::io::Error::other("injected flush failure")),
+        );
+        assert!(sync_failure.is_err());
+
+        assert_eq!(
+            std::fs::read_dir(root.path()).unwrap().count(),
+            0,
+            "failed backup writes must remove both partial output and pending files"
+        );
+    }
+
+    #[test]
+    fn backup_writer_rejects_path_traversal_names_before_creating_files() {
+        let root = tempfile::tempdir().unwrap();
+        for name in ["../escape.json", "nested/escape.json", "", ".", ".."] {
+            assert!(
+                super::write_backup_file(root.path(), name, b"unsafe").is_err(),
+                "unsafe backup name must be rejected: {name}"
+            );
+        }
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn invalid_sqlite_snapshot_is_not_published_and_pending_file_is_cleaned() {
+        let root = tempfile::tempdir().unwrap();
+        let pending = root.path().join(".damaged.sqlite3.pending");
+        let destination = root.path().join("database-backup.sqlite3");
+        std::fs::write(&pending, b"not a valid SQLite database").unwrap();
+        let _pending_cleanup = super::RemoveFileOnDrop::new(pending.clone());
+
+        assert!(super::verify_and_publish_database_snapshot(&pending, &destination).is_err());
+
+        drop(_pending_cleanup);
+        assert!(!pending.exists());
+        assert!(!destination.exists());
+    }
+
+    #[test]
+    fn SQLite_snapshot_contains_committed_rows_and_passes_integrity_check() {
+        let root = tempfile::tempdir().unwrap();
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE records (id INTEGER PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO records(value) VALUES ('committed row');",
+        )
+        .unwrap();
+
+        let backup = super::create_database_snapshot(&db, root.path()).unwrap();
+        let snapshot = rusqlite::Connection::open(&backup).unwrap();
+        let value: String = snapshot
+            .query_row("SELECT value FROM records WHERE id=1", [], |row| row.get(0))
+            .unwrap();
+        let integrity: String = snapshot
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .unwrap();
+
+        assert_eq!(value, "committed row");
+        assert_eq!(integrity, "ok");
+        assert_eq!(
+            std::fs::read_dir(root.path()).unwrap().count(),
+            1,
+            "only the verified published snapshot should remain"
+        );
     }
 
     #[test]
