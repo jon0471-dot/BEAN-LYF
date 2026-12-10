@@ -343,7 +343,9 @@ pub fn interact(
 
     // All reads and writes after validation share one transaction. Any later error,
     // including a failed second companion update, rolls the entire action back.
-    let tx = db.unchecked_transaction().map_err(|error| error.to_string())?;
+    let tx = db
+        .unchecked_transaction()
+        .map_err(|error| error.to_string())?;
     let mut state = snapshot(&tx, id)?;
     let stamp = now();
     state.total_interactions = state.total_interactions.saturating_add(1);
@@ -740,8 +742,7 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM companion_life", [], |row| row.get(0))
             .unwrap();
         assert_eq!(
-            rows,
-            0,
+            rows, 0,
             "failed socialization must roll back both snapshot initialization and the friend's update"
         );
     }
