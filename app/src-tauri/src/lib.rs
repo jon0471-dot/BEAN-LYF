@@ -432,8 +432,7 @@ async fn riishe_request(
         tauri::async_runtime::spawn_blocking(move || {
             let id = Uuid::new_v4().to_string();
             let frame = serde_json::json!({"id": id, "method": method, "params": params});
-            let encoded =
-                serde_json::to_vec(&frame).map_err(|_| "Invalid request".to_string())?;
+            let encoded = serde_json::to_vec(&frame).map_err(|_| "Invalid request".to_string())?;
             if encoded.len() >= AI_MAX_LINE as usize {
                 return Err("RIISHE request too large".into());
             }
