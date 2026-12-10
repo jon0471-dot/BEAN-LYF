@@ -1,0 +1,3 @@
+export const CURRENT_LIFE_SCHEMA=2;
+export function migrateLifeSnapshot(input){if(!input||typeof input!=="object"||Array.isArray(input))throw new TypeError("snapshot object required");const version=Number.isInteger(input.schemaVersion)?input.schemaVersion:1;if(version>CURRENT_LIFE_SCHEMA||version<1)throw new Error("unsupported snapshot schema");let state={...input};if(version===1)state={...state,schemaVersion:2,wellness:{lastCheckInAt:state.updatedAt??null},quests:Array.isArray(state.quests)?state.quests:[]};return Object.freeze(state);}
+export function validateLifeSnapshot(state){return !!state&&typeof state==="object"&&!Array.isArray(state)&&state.schemaVersion===CURRENT_LIFE_SCHEMA&&(!state.quests||Array.isArray(state.quests));}
