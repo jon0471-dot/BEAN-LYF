@@ -1,7 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import "./styles.css";
 import { analyzePersonality } from "./behavior";
-import { applyLocalFriendVisit, applyLocalHomeTheme, applyLocalPetAction, applyLocalRoutine, readBrowserPetLifeSnapshot, saveBrowserPetLifeSnapshots, type PetLifeSnapshot } from "./pet-life";
+import { applyLocalFriendVisit, applyLocalHomeTheme, applyLocalPetAction, applyLocalRoutine, readBrowserJsonArray, readBrowserPetLifeSnapshot, saveBrowserPetLifeSnapshots, type PetLifeSnapshot } from "./pet-life";
 import { bindCreatorStudio, bindMyCharacters, creatorStudioPageMarkup, myCharactersPageMarkup, prepareCreatorEdit } from "./creator-studio";
 
 // Public assets are served unchanged by Vite and remain compatible with the classic-script UI harness.
@@ -84,6 +84,7 @@ let currentPage: Page = "home";
 let reviewCompanionId = "";
 let reviewRequest = 0;
 let companions: Companion[] = [];
+let browserCompanionStoreHealthy = true;
 let localStatus: LocalStatus | null = null;
 let toastTimer: number | undefined;
 let freeCreatures: FreeCreature[] = [];
@@ -118,7 +119,31 @@ function toast(message: string): void {
   toastTimer = window.setTimeout(() => element?.classList.remove("visible"), 2800);
 }
 
+function assertBrowserCompanionStoreHealthy(): void {
+  if (!browserCompanionStoreHealthy) {
+    throw new Error("Saved companion data is unreadable; changes are blocked to protect the original browser data.");
+  }
+}
+
+function isBrowserCompanionRecord(value: unknown): value is Companion {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const item = value as Record<string, unknown>;
+  const boundedString = (field: unknown, maximum: number): field is string =>
+    typeof field === "string" && field.trim().length > 0 && field.length <= maximum;
+
+  return boundedString(item.id, 128)
+    && boundedString(item.name, 80)
+    && boundedString(item.appearance, 240)
+    && boundedString(item.personality, 160)
+    && boundedString(item.purpose, 240)
+    && typeof item.accent === "string" && /^#[0-9a-fA-F]{6}$/.test(item.accent)
+    && typeof item.isActive === "boolean"
+    && boundedString(item.createdAt, 80)
+    && boundedString(item.updatedAt, 80);
+}
+
 function saveBrowserCompanions(next: Companion[]): void {
+  assertBrowserCompanionStoreHealthy();
   saveBrowserPetLifeSnapshots(localStorage, [], [
     { key: "bean-lyf-companions", value: JSON.stringify(next) },
   ]);
@@ -136,15 +161,25 @@ async function refreshData(): Promise<void> {
     return;
   }
   try {
-    const saved = JSON.parse(localStorage.getItem("bean-lyf-companions") ?? "[]") as Companion[];
-    companions = Array.isArray(saved) ? saved.map((item) => ({
+    const saved = readBrowserJsonArray(localStorage, "bean-lyf-companions", isBrowserCompanionRecord);
+    const ids = new Set<string>();
+    for (const item of saved) {
+      if (ids.has(item.id)) {
+        throw new Error("Saved browser companion data contains duplicate IDs; the original record was preserved");
+      }
+      ids.add(item.id);
+    }
+    companions = saved.map((item) => ({
       ...item,
       resting: item.resting === true,
       interactionCount: Number.isSafeInteger(item.interactionCount) && item.interactionCount >= 0 ? item.interactionCount : 0,
       lastInteractedAt: typeof item.lastInteractedAt === "string" ? item.lastInteractedAt : null,
-    })) : [];
-  } catch {
-    companions = [];
+    }));
+    browserCompanionStoreHealthy = true;
+  } catch (error) {
+    // Never turn corrupt data into an empty list: that could overwrite the user's only copy.
+    browserCompanionStoreHealthy = false;
+    toast("Saved browser companion data could not be read. The original data was preserved; editing is disabled. " + String(error));
   }
   localStatus = {
     appVersion: "browser-preview",
@@ -462,6 +497,11 @@ function bindPetHome(): void {
 }
 
 async function loadPetLife(): Promise<void> {
+  if (!isDesktop && !browserCompanionStoreHealthy) {
+    petLifeSnapshot = null;
+    petLifeCompanionId = "";
+    return;
+  }
   const active = activeCompanion();
   if (!active) { petLifeSnapshot = null; petLifeCompanionId = ""; return; }
   try {
@@ -479,6 +519,7 @@ async function loadPetLife(): Promise<void> {
 
 function saveBrowserPetLife(): void {
   if (!isDesktop && petLifeSnapshot && petLifeCompanionId) {
+    assertBrowserCompanionStoreHealthy();
     saveBrowserPetLifeSnapshots(localStorage, [
       { companionId: petLifeCompanionId, snapshot: petLifeSnapshot },
     ]);
@@ -505,6 +546,7 @@ function bindPetLife(): void {
           });
           if (action === "nap" || action === "wake") await refreshData();
         } else {
+          assertBrowserCompanionStoreHealthy();
           const nextSnapshot = applyLocalPetAction(snapshot, action, item, friend ? {id:friend.id,name:friend.name} : undefined);
           const petUpdates = [{ companionId: active.id, snapshot: nextSnapshot }];
           if (action === "socialize" && friend) {

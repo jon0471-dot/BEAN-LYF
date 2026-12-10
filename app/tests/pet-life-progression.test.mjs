@@ -11,7 +11,7 @@ const module = { exports: {} };
 new Function("module", "exports", js)(module, module.exports);
 const {
   defaultPetLife, applyLocalPetAction, normalizePetLifeSnapshot, applyLocalFriendVisit,
-  readBrowserPetLifeSnapshot, saveBrowserPetLifeSnapshots,
+  readBrowserJsonArray, readBrowserPetLifeSnapshot, saveBrowserPetLifeSnapshots,
 } = module.exports;
 
 test("legacy nested state receives safe defaults and invalid routine ranges", () => {
@@ -282,6 +282,92 @@ test("multi-key storage reads all original values before its first write", () =>
     [{ key: "bean-lyf-companions", value: "list" }],
   );
   assert.deepEqual(events.map((event) => event[0]), ["get", "get", "set", "set"]);
+});
+
+test("browser JSON array reader returns empty only for a truly missing key", () => {
+  const values = new Map();
+  const storage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: (key) => values.delete(key),
+  };
+  assert.deepEqual(readBrowserJsonArray(storage, "bean-lyf-companions", Array.isArray), []);
+});
+
+test("malformed browser companion JSON is rejected without rewriting original bytes", () => {
+  const original = "{broken json";
+  const values = new Map([["bean-lyf-companions", original]]);
+  let writes = 0;
+  const storage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => { writes += 1; values.set(key, value); },
+    removeItem: (key) => { writes += 1; values.delete(key); },
+  };
+
+  assert.throws(
+    () => readBrowserJsonArray(storage, "bean-lyf-companions", (value) =>
+      value !== null && typeof value === "object"),
+    /original record was preserved/,
+  );
+  assert.equal(values.get("bean-lyf-companions"), original);
+  assert.equal(writes, 0);
+});
+
+test("wrong-root-type browser companion data is rejected and preserved", () => {
+  const original = JSON.stringify({companions:[]});
+  const values = new Map([["bean-lyf-companions", original]]);
+  const storage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: (key) => values.delete(key),
+  };
+  assert.throws(
+    () => readBrowserJsonArray(storage, "bean-lyf-companions", (value) => typeof value === "string"),
+    /must be an array/,
+  );
+  assert.equal(values.get("bean-lyf-companions"), original);
+});
+
+test("invalid companion entries are rejected instead of silently dropping identity data", () => {
+  const original = JSON.stringify([{id:"owner",name:"Miso"},null]);
+  const values = new Map([["bean-lyf-companions", original]]);
+  const storage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: (key) => values.delete(key),
+  };
+  assert.throws(
+    () => readBrowserJsonArray(storage, "bean-lyf-companions", (value) =>
+      value !== null && typeof value === "object" && "id" in value),
+    /item 2 is invalid/,
+  );
+  assert.equal(values.get("bean-lyf-companions"), original);
+});
+
+test("invalid browser storage read keys are rejected before accessing storage", () => {
+  let reads = 0;
+  const storage = {
+    getItem: () => { reads += 1; return null; },
+    setItem: () => {},
+    removeItem: () => {},
+  };
+  assert.throws(() => readBrowserJsonArray(storage, " ".repeat(513), () => true), /invalid key/);
+  assert.equal(reads, 0);
+});
+
+test("duplicate browser companion IDs remain visible for explicit recovery and are not rewritten", () => {
+  const original = JSON.stringify([{id:"same"},{id:"same"}]);
+  const values = new Map([["bean-lyf-companions", original]]);
+  const storage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: (key) => values.delete(key),
+  };
+  const loaded = readBrowserJsonArray(storage, "bean-lyf-companions", (value) =>
+    value !== null && typeof value === "object" && "id" in value);
+  assert.equal(loaded.length, 2);
+  assert.equal(new Set(loaded.map(item => item.id)).size, 1);
+  assert.equal(values.get("bean-lyf-companions"), original);
 });
 
 test("level 50 is a hard XP cap and never accumulates hidden experience", () => {

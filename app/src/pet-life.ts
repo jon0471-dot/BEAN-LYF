@@ -227,6 +227,40 @@ export function readBrowserPetLifeSnapshot(
     : normalizePetLifeSnapshot(JSON.parse(saved), companionId);
 }
 
+export function readBrowserJsonArray<T>(
+  storage: PetLifeStorage,
+  key: string,
+  isValidItem: (value: unknown) => value is T,
+): T[] {
+  if (!key || key.trim().length === 0 || key.length > 512) {
+    throw new Error("Browser storage read contains an invalid key");
+  }
+  const encoded = storage.getItem(key);
+  if (encoded === null) return [];
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(encoded);
+  } catch {
+    throw new Error("Saved browser data is not valid JSON; the original record was preserved");
+  }
+  if (!Array.isArray(parsed)) {
+    throw new Error("Saved browser data must be an array; the original record was preserved");
+  }
+
+  const items: T[] = [];
+  for (let index = 0; index < parsed.length; index += 1) {
+    const item: unknown = parsed[index];
+    if (!isValidItem(item)) {
+      throw new Error(
+        `Saved browser data item ${index + 1} is invalid; the original record was preserved`,
+      );
+    }
+    items.push(item);
+  }
+  return items;
+}
+
 function saveBrowserStorageBatch(
   storage: PetLifeStorage,
   updates: PetLifeStorageWrite[],
