@@ -76,6 +76,7 @@ test("pet click opens the adjacent Imagination Cloud, routes to the selected loc
   dom.window.__LogicalSize = class { constructor(width, height) { this.width = width; this.height = height; } };
   dom.window.__LogicalPosition = class { constructor(x, y) { this.x = x; this.y = y; } };
   dom.window.crypto.randomUUID = () => "cloud-conversation";
+  dom.window.__cloudSettings = helperModule.exports;
   dom.window.eval("const invoke = window.__invoke; const isTauri = window.__isTauri;" +
     "const getCurrentWindow = window.__getCurrentWindow; const currentMonitor = window.__currentMonitor;" +
     "const LogicalSize = window.__LogicalSize;" +

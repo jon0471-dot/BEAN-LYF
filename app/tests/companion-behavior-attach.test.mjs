@@ -36,6 +36,7 @@ test("incomplete companion surfaces are retried after later DOM mutations", () =
     if (name === "@tauri-apps/api/core") {
       return { invoke: async () => undefined, isTauri: () => false };
     }
+    if (name === "./companion-behavior.css") return {};
     if (name === "./living-state") {
       return {
         initialLivingState: () => ({}),
