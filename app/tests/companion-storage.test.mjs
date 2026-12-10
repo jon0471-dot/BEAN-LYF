@@ -13,7 +13,6 @@ const petJavascript = ts.transpileModule(petSource, {
 }).outputText;
 const petModule = { exports: {} };
 new Function("module", "exports", petJavascript)(petModule, petModule.exports);
-const originalRequire = globalThis.require;
 const helperModule = { exports: {} };
 const mockedRequire = (name) => {
   if (name === "./pet-life") return petModule.exports;
