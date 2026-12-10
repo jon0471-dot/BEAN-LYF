@@ -417,24 +417,36 @@ async fn riishe_request(
     if !AI_ALLOWED_METHODS.contains(&method.as_str()) || !params.is_object() {
         return Err("Unsupported RIISHE request".into());
     }
-    let worker = state.worker.clone();
-    let data_dir = app_state.data_dir.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let id = Uuid::new_v4().to_string();
-        let frame = serde_json::json!({"id": id, "method": method, "params": params});
-        let encoded = serde_json::to_vec(&frame).map_err(|_| "Invalid request".to_string())?;
-        if encoded.len() >= AI_MAX_LINE as usize {
-            return Err("RIISHE request too large".into());
-        }
+    #[cfg(not(desktop))]
+    {
+        // Android intentionally has no Windows Python worker bundle or inference runtime.
+        // Keep the mobile shell local/offline without attempting to launch a desktop binary.
+        let _ = (&app, &state, &app_state);
+        return Err("RIISHE local inference is not configured for this platform".to_string());
+    }
 
-        let mut guard = worker
-            .lock()
-            .map_err(|_| "Worker lock unavailable".to_string())?;
-        ensure_worker(&mut guard, || launch_ai_worker(&app, &data_dir)).map(|_| ())?;
-        exchange_worker_slot(&mut guard, &id, &encoded)
-    })
-    .await
-    .map_err(|_| "Worker request interrupted".to_string())?
+    #[cfg(desktop)]
+    {
+        let worker = state.worker.clone();
+        let data_dir = app_state.data_dir.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let id = Uuid::new_v4().to_string();
+            let frame = serde_json::json!({"id": id, "method": method, "params": params});
+            let encoded =
+                serde_json::to_vec(&frame).map_err(|_| "Invalid request".to_string())?;
+            if encoded.len() >= AI_MAX_LINE as usize {
+                return Err("RIISHE request too large".into());
+            }
+
+            let mut guard = worker
+                .lock()
+                .map_err(|_| "Worker lock unavailable".to_string())?;
+            ensure_worker(&mut guard, || launch_ai_worker(&app, &data_dir)).map(|_| ())?;
+            exchange_worker_slot(&mut guard, &id, &encoded)
+        })
+        .await
+        .map_err(|_| "Worker request interrupted".to_string())?
+    }
 }
 
 struct AppState {
