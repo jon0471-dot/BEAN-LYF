@@ -201,7 +201,7 @@ export function applyLocalFriendVisit(
   owner: { id: string; name: string },
 ): PetLifeSnapshot {
   if (!owner.id || !owner.name.trim()) throw new Error("A companion identity is required");
-  const state = normalizePetLifeSnapshot(current, owner.id);
+  const state = normalizePetLifeSnapshot(current);
   const existing = state.friends.find((entry) => entry.companionId === owner.id);
   if (existing) existing.affinity = clamp(existing.affinity + 5);
   else state.friends.push({ companionId: owner.id, name: owner.name.slice(0, 80), affinity: 5 });
