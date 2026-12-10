@@ -91,15 +91,38 @@ class MemoryStore:
         if self._closed:
             raise MemoryError("Memory store is closed.")
 
+    @staticmethod
+    def _identifier(value: Any, field: str, maximum: int = 128) -> str:
+        if not isinstance(value, str) or not value.strip() or len(value) > maximum:
+            raise ValueError(f"{field} must be non-empty text of at most {maximum} characters")
+        return value
+
+    @staticmethod
+    def _document(value: Any, field: str, maximum: int = 256 * 1024) -> str:
+        if not isinstance(value, dict):
+            raise ValueError(f"{field} must be a JSON object")
+        try:
+            payload = json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False)
+        except (TypeError, ValueError, RecursionError) as exc:
+            raise ValueError(f"{field} must contain finite JSON-compatible values") from exc
+        if len(payload.encode("utf-8")) > maximum:
+            raise ValueError(f"{field} exceeds {maximum} bytes")
+        return payload
+
     def save_memory(self, owner_id: str, text: str, *, approved: bool = False,
                     tags: tuple[str, ...] = (), kind: str = "user") -> MemoryRecord:
         if approved is not True:
             raise MemoryError("Memory persistence requires explicit user approval.")
-        if not owner_id or not isinstance(text, str) or not text.strip() or len(text) > 16_384:
-            raise ValueError("owner_id and non-empty text of at most 16 KiB are required")
-        if len(tags) > 32 or any(not isinstance(tag, str) or not tag or len(tag) > 64 for tag in tags):
-            raise ValueError("tags must contain at most 32 non-empty strings of at most 64 characters")
-        if kind not in {"user", "conversation", "agent", "skill", "preference"}:
+        self._identifier(owner_id, "owner_id")
+        if not isinstance(text, str) or not text.strip() or len(text.encode("utf-8")) > 16_384:
+            raise ValueError("text must be non-empty UTF-8 text of at most 16384 bytes")
+        if not isinstance(tags, tuple) or len(tags) > 32 or any(
+            not isinstance(tag, str) or not tag.strip() or len(tag) > 64 for tag in tags
+        ):
+            raise ValueError("tags must be a tuple of at most 32 non-empty strings of at most 64 characters")
+        if len(set(tags)) != len(tags):
+            raise ValueError("tags must not contain duplicates")
+        if not isinstance(kind, str) or kind not in {"user", "conversation", "agent", "skill", "preference"}:
             raise ValueError("unsupported memory kind")
         record = MemoryRecord(uuid.uuid4().hex, owner_id, text, tuple(tags), time.time(), kind)
         with self._lock:
@@ -115,10 +138,11 @@ class MemoryStore:
                                   *, approved: bool = False) -> str:
         if approved is not True:
             raise MemoryError("Conversation history persistence requires explicit user approval.")
-        if not conversation_id or role not in {"system", "user", "assistant", "tool"}:
-            raise ValueError("conversation_id and a supported role are required")
-        if not isinstance(content, str) or len(content) > 65_536:
-            raise ValueError("content must be a string of at most 64 KiB")
+        self._identifier(conversation_id, "conversation_id")
+        if not isinstance(role, str) or role not in {"system", "user", "assistant", "tool"}:
+            raise ValueError("role must be one of system, user, assistant, or tool")
+        if not isinstance(content, str) or len(content.encode("utf-8")) > 65_536:
+            raise ValueError("content must be UTF-8 text of at most 65536 bytes")
         message_id = uuid.uuid4().hex
         with self._lock:
             self._ensure_open()
@@ -132,7 +156,7 @@ class MemoryStore:
     def conversation(self, conversation_id: str, limit: int = 200, *, latest: bool = False) -> tuple[dict[str, Any], ...]:
         if not isinstance(conversation_id, str) or not conversation_id:
             raise ValueError("conversation_id must be non-empty text")
-        if not 1 <= limit <= 1000 or type(latest) is not bool:
+        if type(limit) is not int or not 1 <= limit <= 1000 or type(latest) is not bool:
             raise ValueError("limit must be from 1 to 1000 and latest must be boolean")
         ordering = "DESC" if latest else "ASC"
         with self._lock:
@@ -168,8 +192,11 @@ class MemoryStore:
         return tuple(summaries)
 
     def search(self, owner_id: str, query: str, limit: int = 10) -> tuple[MemoryRecord, ...]:
-        if not 1 <= limit <= 100:
-            raise ValueError("limit must be from 1 to 100")
+        self._identifier(owner_id, "owner_id")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer from 1 to 100")
+        if not isinstance(query, str) or len(query) > 4096:
+            raise ValueError("query must be text of at most 4096 characters")
         terms = tuple(dict.fromkeys(term.lower() for term in re.findall(r"[\w-]{2,}", query)))
         if not terms:
             return ()
@@ -192,6 +219,7 @@ class MemoryStore:
         return tuple(item[2] for item in scored[:limit])
 
     def delete_conversation(self, conversation_id: str) -> int:
+        self._identifier(conversation_id, "conversation_id")
         with self._lock:
             self._ensure_open()
             cursor = self._connection.execute(
@@ -201,6 +229,7 @@ class MemoryStore:
             return cursor.rowcount
 
     def delete_owner(self, owner_id: str) -> int:
+        self._identifier(owner_id, "owner_id")
         with self._lock:
             self._ensure_open()
             cursor = self._connection.execute("DELETE FROM memories WHERE owner_id=?", (owner_id,))
@@ -208,9 +237,8 @@ class MemoryStore:
             return cursor.rowcount
 
     def save_agent(self, agent_id: str, document: dict[str, Any]) -> None:
-        payload = json.dumps(document, ensure_ascii=False, sort_keys=True)
-        if len(payload.encode("utf-8")) > 256 * 1024:
-            raise ValueError("agent document exceeds 256 KiB")
+        self._identifier(agent_id, "agent_id")
+        payload = self._document(document, "agent document")
         with self._lock:
             self._ensure_open()
             self._connection.execute(
@@ -221,12 +249,14 @@ class MemoryStore:
             self._connection.commit()
 
     def load_agent(self, agent_id: str) -> dict[str, Any] | None:
+        self._identifier(agent_id, "agent_id")
         with self._lock:
             self._ensure_open()
             row = self._connection.execute("SELECT document_json FROM agents WHERE agent_id=?", (agent_id,)).fetchone()
         return json.loads(row[0]) if row else None
 
     def delete_agent(self, agent_id: str) -> bool:
+        self._identifier(agent_id, "agent_id")
         with self._lock:
             self._ensure_open()
             cursor = self._connection.execute("DELETE FROM agents WHERE agent_id=?", (agent_id,))
@@ -236,6 +266,14 @@ class MemoryStore:
 
     def audit_tool(self, audit_id: str, agent_id: str, tool_id: str, status: str,
                    input_digest: str, output_digest: str, error_text: str = "") -> None:
+        self._identifier(audit_id, "audit_id")
+        self._identifier(agent_id, "agent_id")
+        self._identifier(tool_id, "tool_id")
+        self._identifier(status, "status", 64)
+        self._identifier(input_digest, "input_digest", 256)
+        self._identifier(output_digest, "output_digest", 256)
+        if not isinstance(error_text, str):
+            raise ValueError("error_text must be text")
         with self._lock:
             self._ensure_open()
             self._connection.execute(
@@ -251,7 +289,10 @@ class MemoryStore:
 
     def save_inference_proof(self, specialist_id: str, model_id: str, model_version: str,
                              document: dict[str, Any]) -> None:
-        payload = json.dumps(document, sort_keys=True)
+        self._identifier(specialist_id, "specialist_id")
+        self._identifier(model_id, "model_id")
+        self._identifier(model_version, "model_version")
+        payload = self._document(document, "inference proof")
         with self._lock:
             self._ensure_open()
             self._connection.execute(
@@ -264,6 +305,9 @@ class MemoryStore:
 
     def load_inference_proof(self, specialist_id: str, model_id: str,
                              model_version: str) -> dict[str, Any] | None:
+        self._identifier(specialist_id, "specialist_id")
+        self._identifier(model_id, "model_id")
+        self._identifier(model_version, "model_version")
         with self._lock:
             self._ensure_open()
             row = self._connection.execute(
@@ -273,11 +317,13 @@ class MemoryStore:
         return json.loads(row[0]) if row else None
 
     def save_training_run(self, run_id: str, document: dict[str, Any]) -> None:
+        self._identifier(run_id, "run_id")
+        payload = self._document(document, "training run document")
         with self._lock:
             self._ensure_open()
             self._connection.execute(
                 "INSERT INTO training_runs VALUES (?, ?, ?)",
-                (run_id, json.dumps(document, sort_keys=True), time.time()),
+                (run_id, payload, time.time()),
             )
             self._connection.commit()
 
