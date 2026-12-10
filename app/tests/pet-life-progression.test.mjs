@@ -134,6 +134,156 @@ test("browser Pet Life reader normalizes old saves before returning them", () =>
   assert.deepEqual(restored.routine, defaultPetLife().routine);
 });
 
+test("Pet Life snapshot and companion list commit together", () => {
+  const values = new Map([
+    ["bean-lyf-life:owner", "old-life"],
+    ["bean-lyf-companions", "old-companions"],
+  ]);
+  let writes = 0;
+  const storage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => {
+      writes += 1;
+      if (writes === 2) throw new Error("quota injected");
+      values.set(key, value);
+    },
+    removeItem: (key) => values.delete(key),
+  };
+
+  assert.throws(() => saveBrowserPetLifeSnapshots(
+    storage,
+    [{ companionId: "owner", snapshot: defaultPetLife() }],
+    [{ key: "bean-lyf-companions", value: "new-companions" }],
+  ), /quota injected/);
+  assert.equal(values.get("bean-lyf-life:owner"), "old-life");
+  assert.equal(values.get("bean-lyf-companions"), "old-companions");
+});
+
+test("failed companion write removes a newly created Pet Life snapshot", () => {
+  const values = new Map();
+  let writes = 0;
+  const storage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => {
+      writes += 1;
+      if (writes === 2) throw new Error("quota injected");
+      values.set(key, value);
+    },
+    removeItem: (key) => values.delete(key),
+  };
+
+  assert.throws(() => saveBrowserPetLifeSnapshots(
+    storage,
+    [{ companionId: "new-owner", snapshot: defaultPetLife() }],
+    [{ key: "bean-lyf-companions", value: "next-list" }],
+  ), /quota injected/);
+  assert.equal(values.size, 0);
+});
+
+test("multi-key storage validates duplicate and invalid keys before writing", () => {
+  const values = new Map([["bean-lyf-life:owner", "untouched"]]);
+  let writes = 0;
+  const storage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => { writes += 1; values.set(key, value); },
+    removeItem: (key) => values.delete(key),
+  };
+
+  assert.throws(() => saveBrowserPetLifeSnapshots(
+    storage,
+    [{ companionId: "owner", snapshot: defaultPetLife() }],
+    [{ key: "bean-lyf-life:owner", value: "duplicate" }],
+  ), /duplicate key/);
+  assert.throws(() => saveBrowserPetLifeSnapshots(
+    storage,
+    [],
+    [{ key: "   ", value: "invalid" }],
+  ), /invalid key/);
+  assert.equal(writes, 0);
+  assert.equal(values.get("bean-lyf-life:owner"), "untouched");
+});
+
+test("multi-key writer rejects oversized storage keys before reading storage", () => {
+  let reads = 0;
+  const storage = {
+    getItem: () => { reads += 1; return null; },
+    setItem: () => { throw new Error("must not write"); },
+    removeItem: () => {},
+  };
+  assert.throws(() => saveBrowserPetLifeSnapshots(
+    storage,
+    [],
+    [{ key: "k".repeat(513), value: "too-long" }],
+  ), /invalid key/);
+  assert.equal(reads, 0);
+});
+
+test("multi-key rollback proceeds in reverse order after third-write failure", () => {
+  const values = new Map([
+    ["bean-lyf-life:one", "before-one"],
+    ["bean-lyf-life:two", "before-two"],
+  ]);
+  const writes = [];
+  let attempts = 0;
+  const storage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => {
+      attempts += 1;
+      writes.push(["set", key, value]);
+      if (attempts === 3) throw new Error("quota injected");
+      values.set(key, value);
+    },
+    removeItem: (key) => { writes.push(["remove", key]); values.delete(key); },
+  };
+
+  assert.throws(() => saveBrowserPetLifeSnapshots(storage, [
+    { companionId: "one", snapshot: defaultPetLife() },
+    { companionId: "two", snapshot: defaultPetLife() },
+  ], [{ key: "bean-lyf-companions", value: "new-list" }]), /quota injected/);
+  assert.equal(values.get("bean-lyf-life:one"), "before-one");
+  assert.equal(values.get("bean-lyf-life:two"), "before-two");
+  assert.equal(values.has("bean-lyf-companions"), false);
+  assert.deepEqual(writes.filter((entry) => entry[0] === "set").slice(-2).map((entry) => entry[1]), [
+    "bean-lyf-life:two",
+    "bean-lyf-life:one",
+  ]);
+});
+
+test("multi-key storage reports incomplete rollback instead of hiding it", () => {
+  const values = new Map([["bean-lyf-life:owner", "before"]]);
+  let write = 0;
+  const storage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => {
+      write += 1;
+      if (write === 2) throw new Error("quota injected");
+      if (write === 3) throw new Error("rollback blocked");
+      values.set(key, value);
+    },
+    removeItem: (key) => values.delete(key),
+  };
+  assert.throws(() => saveBrowserPetLifeSnapshots(
+    storage,
+    [{ companionId: "owner", snapshot: defaultPetLife() }],
+    [{ key: "bean-lyf-companions", value: "new-list" }],
+  ), /rollback was incomplete/);
+});
+
+test("multi-key storage reads all original values before its first write", () => {
+  const events = [];
+  const storage = {
+    getItem: (key) => { events.push(["get", key]); return null; },
+    setItem: (key, value) => { events.push(["set", key]); },
+    removeItem: (key) => { events.push(["remove", key]); },
+  };
+  saveBrowserPetLifeSnapshots(
+    storage,
+    [{ companionId: "owner", snapshot: defaultPetLife() }],
+    [{ key: "bean-lyf-companions", value: "list" }],
+  );
+  assert.deepEqual(events.map((event) => event[0]), ["get", "get", "set", "set"]);
+});
+
 test("level 50 is a hard XP cap and never accumulates hidden experience", () => {
   const state = defaultPetLife();
   state.level = 50;
