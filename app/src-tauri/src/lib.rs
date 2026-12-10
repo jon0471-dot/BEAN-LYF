@@ -57,9 +57,7 @@ impl AiChild {
 }
 
 fn discard_exited_worker(worker: &mut Option<AiChild>) -> bool {
-    let exited = worker
-        .as_mut()
-        .is_some_and(|current| !current.is_running());
+    let exited = worker.as_mut().is_some_and(|current| !current.is_running());
     if exited {
         worker.take();
     }
@@ -122,15 +120,12 @@ fn exchange_worker_slot(
     result
 }
 
-fn parse_worker_response(
-    line: &[u8],
-    expected_id: &str,
-) -> Result<serde_json::Value, String> {
+fn parse_worker_response(line: &[u8], expected_id: &str) -> Result<serde_json::Value, String> {
     if line.len() as u64 > AI_MAX_LINE || line.last() != Some(&b'\n') {
         return Err("Worker protocol limit or disconnect".to_string());
     }
-    let reply: serde_json::Value = serde_json::from_slice(line)
-        .map_err(|_| "Worker response was invalid".to_string())?;
+    let reply: serde_json::Value =
+        serde_json::from_slice(line).map_err(|_| "Worker response was invalid".to_string())?;
     if reply.get("id").and_then(|value| value.as_str()) != Some(expected_id) {
         return Err("Worker response ID mismatch".to_string());
     }
@@ -1750,7 +1745,11 @@ mod tests {
         )
         .is_err());
         assert!(super::parse_worker_response(br#"{"id":"request-1"}"#, "request-1").is_err());
-        assert!(super::parse_worker_response(&vec![b'x'; super::AI_MAX_LINE as usize + 1], "request-1").is_err());
+        assert!(super::parse_worker_response(
+            &vec![b'x'; super::AI_MAX_LINE as usize + 1],
+            "request-1"
+        )
+        .is_err());
     }
 
     #[test]
