@@ -370,6 +370,130 @@ test("duplicate browser companion IDs remain visible for explicit recovery and a
   assert.equal(values.get("bean-lyf-companions"), original);
 });
 
+test("Pet Life reader rejects a non-object root and preserves its exact bytes", () => {
+  const original = JSON.stringify([{level:1,needs:{}}]);
+  const values = new Map([["bean-lyf-life:owner", original]]);
+  let writes = 0;
+  const storage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => { writes += 1; values.set(key, value); },
+    removeItem: (key) => { writes += 1; values.delete(key); },
+  };
+  assert.throws(() => readBrowserPetLifeSnapshot(storage, "owner"), /object root/);
+  assert.equal(values.get("bean-lyf-life:owner"), original);
+  assert.equal(writes, 0);
+});
+
+test("Pet Life reader rejects malformed JSON without changing stored data", () => {
+  const original = "{not-json";
+  const values = new Map([["bean-lyf-life:owner", original]]);
+  const storage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: (key) => values.delete(key),
+  };
+  assert.throws(() => readBrowserPetLifeSnapshot(storage, "owner"), /original snapshot was preserved/);
+  assert.equal(values.get("bean-lyf-life:owner"), original);
+});
+
+test("Pet Life reader rejects a needs container with the wrong type", () => {
+  const original = JSON.stringify({ ...defaultPetLife(), needs: "damaged" });
+  const values = new Map([["bean-lyf-life:owner", original]]);
+  const storage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: (key) => values.delete(key),
+  };
+  assert.throws(() => readBrowserPetLifeSnapshot(storage, "owner"), /needs.*object/);
+  assert.equal(values.get("bean-lyf-life:owner"), original);
+});
+
+test("Pet Life reader rejects a routine container with the wrong type", () => {
+  const original = JSON.stringify({ ...defaultPetLife(), routine: [] });
+  const values = new Map([["bean-lyf-life:owner", original]]);
+  const storage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: (key) => values.delete(key),
+  };
+  assert.throws(() => readBrowserPetLifeSnapshot(storage, "owner"), /routine.*object/);
+  assert.equal(values.get("bean-lyf-life:owner"), original);
+});
+
+test("Pet Life reader rejects non-array memories and diary without deleting source bytes", () => {
+  for (const field of ["memories", "diary"]) {
+    const original = JSON.stringify({ ...defaultPetLife(), [field]: "damaged" });
+    const values = new Map([["bean-lyf-life:owner", original]]);
+    const storage = {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => values.set(key, value),
+      removeItem: (key) => values.delete(key),
+    };
+    assert.throws(() => readBrowserPetLifeSnapshot(storage, "owner"), new RegExp(field));
+    assert.equal(values.get("bean-lyf-life:owner"), original);
+  }
+});
+
+test("Pet Life reader rejects invalid history entries instead of dropping saved records", () => {
+  const original = JSON.stringify({
+    ...defaultPetLife(),
+    memories: [{id:"one",text:"saved"},{id:"two",text:"also saved"},null],
+  });
+  const values = new Map([["bean-lyf-life:owner", original]]);
+  const storage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: (key) => values.delete(key),
+  };
+  assert.throws(() => readBrowserPetLifeSnapshot(storage, "owner"), /valid memory objects/);
+  assert.equal(values.get("bean-lyf-life:owner"), original);
+});
+
+test("Pet Life reader still accepts partial legacy nested fields and normalizes numeric ranges", () => {
+  const legacy = {
+    needs: { hunger: 240, energy: 70 },
+    routine: { wakeHour: 255, sleepHour: 255, playMinutes: 0 },
+  };
+  const values = new Map([["bean-lyf-life:owner", JSON.stringify(legacy)]]);
+  const storage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: (key) => values.delete(key),
+  };
+  const restored = readBrowserPetLifeSnapshot(storage, "owner");
+  assert.equal(restored.needs.hunger, 100);
+  assert.equal(restored.needs.energy, 70);
+  assert.deepEqual(restored.routine, defaultPetLife().routine);
+});
+
+test("Pet Life reader rejects non-string scalar fields without overwriting the snapshot", () => {
+  for (const field of ["mood", "routinePhase", "currentActivity", "homeTheme"]) {
+    const original = JSON.stringify({ ...defaultPetLife(), [field]: 55 });
+    const values = new Map([["bean-lyf-life:owner", original]]);
+    const storage = {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => values.set(key, value),
+      removeItem: (key) => values.delete(key),
+    };
+    assert.throws(() => readBrowserPetLifeSnapshot(storage, "owner"), new RegExp(field));
+    assert.equal(values.get("bean-lyf-life:owner"), original);
+  }
+});
+
+test("Pet Life reader rejects non-string toy identifiers instead of clearing saved toy state", () => {
+  for (const field of ["favoriteToy", "lastToyPlayed"]) {
+    const original = JSON.stringify({ ...defaultPetLife(), [field]: 42 });
+    const values = new Map([["bean-lyf-life:owner", original]]);
+    const storage = {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => values.set(key, value),
+      removeItem: (key) => values.delete(key),
+    };
+    assert.throws(() => readBrowserPetLifeSnapshot(storage, "owner"), new RegExp(field));
+    assert.equal(values.get("bean-lyf-life:owner"), original);
+  }
+});
+
 test("level 50 is a hard XP cap and never accumulates hidden experience", () => {
   const state = defaultPetLife();
   state.level = 50;

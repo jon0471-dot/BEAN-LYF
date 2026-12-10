@@ -217,14 +217,110 @@ export function applyLocalFriendVisit(
   return state;
 }
 
+function assertPetLifeSnapshotShape(value: unknown): asserts value is Record<string, unknown> {
+  const fail = (detail: string): never => {
+    throw new Error(`Saved Pet Life snapshot is structurally invalid (${detail}); the original snapshot was preserved`);
+  };
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    fail("expected an object root");
+  }
+  const raw = value as Record<string, unknown>;
+  const objectFields = ["needs", "routine"];
+  for (const field of objectFields) {
+    if (field in raw && (raw[field] === null || typeof raw[field] !== "object" || Array.isArray(raw[field]))) {
+      fail(`expected '${field}' to be an object`);
+    }
+  }
+
+  const numericFields = [
+    "level", "experience", "bond", "totalInteractions", "toyPlayCount",
+  ];
+  for (const field of numericFields) {
+    if (field in raw && (typeof raw[field] !== "number" || !Number.isFinite(raw[field]))) {
+      fail(`expected '${field}' to be numeric`);
+    }
+  }
+  const needs = raw.needs as Record<string, unknown> | undefined;
+  for (const field of ["hunger", "energy", "fun", "cleanliness"]) {
+    if (needs && field in needs && (typeof needs[field] !== "number" || !Number.isFinite(needs[field]))) {
+      fail(`expected needs.${field} to be numeric`);
+    }
+  }
+  const routine = raw.routine as Record<string, unknown> | undefined;
+  for (const field of ["wakeHour", "sleepHour", "playMinutes"]) {
+    if (routine && field in routine && (typeof routine[field] !== "number" || !Number.isFinite(routine[field]))) {
+      fail(`expected routine.${field} to be numeric`);
+    }
+  }
+
+  const stringFields = ["mood", "routinePhase", "currentActivity", "homeTheme"];
+  for (const field of stringFields) {
+    if (field in raw && typeof raw[field] !== "string") {
+      fail(`expected '${field}' to be a string`);
+    }
+  }
+  for (const field of ["favoriteToy", "lastToyPlayed"]) {
+    if (field in raw && raw[field] !== null && typeof raw[field] !== "string") {
+      fail(`expected '${field}' to be a string or null`);
+    }
+  }
+
+  const stringArrays = ["unlockedItems", "equippedItems", "roomFurniture"];
+  for (const field of stringArrays) {
+    if (!(field in raw)) continue;
+    if (!Array.isArray(raw[field]) || raw[field].some((item) => typeof item !== "string" || item.length === 0)) {
+      fail(`expected '${field}' to contain only non-empty strings`);
+    }
+  }
+  if ("friends" in raw) {
+    if (!Array.isArray(raw.friends) || raw.friends.some((entry) => {
+      if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return true;
+      const friend = entry as Record<string, unknown>;
+      return typeof friend.companionId !== "string"
+        || typeof friend.name !== "string"
+        || typeof friend.affinity !== "number"
+        || !Number.isFinite(friend.affinity);
+    })) {
+      fail("expected friends to contain valid friendship objects");
+    }
+  }
+  if ("memories" in raw) {
+    if (!Array.isArray(raw.memories) || raw.memories.some((entry) => {
+      if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return true;
+      const memory = entry as Record<string, unknown>;
+      return typeof memory.id !== "string" || typeof memory.text !== "string";
+    })) {
+      fail("expected memories to contain valid memory objects");
+    }
+  }
+  if ("diary" in raw) {
+    if (!Array.isArray(raw.diary) || raw.diary.some((entry) => {
+      if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return true;
+      const diary = entry as Record<string, unknown>;
+      return typeof diary.id !== "string"
+        || typeof diary.title !== "string"
+        || typeof diary.detail !== "string";
+    })) {
+      fail("expected diary to contain valid diary objects");
+    }
+  }
+}
+
 export function readBrowserPetLifeSnapshot(
   storage: PetLifeStorage,
   companionId: string,
 ): PetLifeSnapshot {
   const saved = storage.getItem("bean-lyf-life:" + companionId);
-  return saved === null
-    ? defaultPetLife()
-    : normalizePetLifeSnapshot(JSON.parse(saved), companionId);
+  if (saved === null) return defaultPetLife();
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(saved);
+  } catch {
+    throw new Error("Saved Pet Life snapshot is not valid JSON; the original snapshot was preserved");
+  }
+  assertPetLifeSnapshotShape(parsed);
+  return normalizePetLifeSnapshot(parsed, companionId);
 }
 
 export function readBrowserJsonArray<T>(

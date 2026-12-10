@@ -497,6 +497,8 @@ function bindPetHome(): void {
 }
 
 async function loadPetLife(): Promise<void> {
+  petLifeSnapshot = null;
+  petLifeCompanionId = "";
   if (!isDesktop && !browserCompanionStoreHealthy) {
     petLifeSnapshot = null;
     petLifeCompanionId = "";
