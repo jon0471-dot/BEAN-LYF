@@ -1,0 +1,3 @@
+const MEALS={snack:{hunger:12,fun:2},meal:{hunger:35,fun:1},treat:{hunger:5,fun:12}};
+export function applyMeal(needs,meal,lastMealAt,now=Date.now()){if(!MEALS[meal]||!needs||!Number.isFinite(now))throw new TypeError("invalid meal");if(lastMealAt!==null&&lastMealAt!==undefined&&(!Number.isFinite(lastMealAt)||now-lastMealAt<600000))throw new Error("meal cooldown active");const m=MEALS[meal];return Object.freeze({needs:{...needs,hunger:Math.min(100,needs.hunger+m.hunger),fun:Math.min(100,needs.fun+m.fun)},lastMealAt:now,meal});}
+export function mealSuggestion(hunger){if(!Number.isFinite(hunger))throw new TypeError("hunger required");return hunger<20?"meal":hunger<55?"snack":"no-meal-needed";}
