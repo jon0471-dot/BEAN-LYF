@@ -9,7 +9,130 @@ const js = ts.transpileModule(source, { compilerOptions: {
 } }).outputText;
 const module = { exports: {} };
 new Function("module", "exports", js)(module, module.exports);
-const { defaultPetLife, applyLocalPetAction } = module.exports;
+const {
+  defaultPetLife, applyLocalPetAction, normalizePetLifeSnapshot, applyLocalFriendVisit,
+  readBrowserPetLifeSnapshot, saveBrowserPetLifeSnapshots,
+} = module.exports;
+
+test("legacy nested state receives safe defaults and invalid routine ranges", () => {
+  const normalized = normalizePetLifeSnapshot({
+    ...defaultPetLife(),
+    needs: { hunger: 255 },
+    routine: { wakeHour: 255, sleepHour: 255, playMinutes: 0 },
+  }, "owner");
+  assert.deepEqual(normalized.routine, defaultPetLife().routine);
+  assert.deepEqual(normalized.needs, { hunger: 100, energy: 88, fun: 82, cleanliness: 96 });
+});
+
+test("legacy level, XP, needs, bond and unsupported theme are clamped safely", () => {
+  const normalized = normalizePetLifeSnapshot({
+    ...defaultPetLife(), level: 75, experience: 9999, bond: 255,
+    needs: { hunger: 255, energy: 255, fun: 255, cleanliness: 255 },
+    homeTheme: "unexpected",
+  });
+  assert.equal(normalized.level, 50);
+  assert.equal(normalized.experience, 0);
+  assert.equal(normalized.bond, 100);
+  assert.deepEqual(normalized.needs, { hunger: 100, energy: 100, fun: 100, cleanliness: 100 });
+  assert.equal(normalized.homeTheme, "cozy");
+});
+
+test("zero level is repaired and XP carries through valid level thresholds", () => {
+  const normalized = normalizePetLifeSnapshot({ ...defaultPetLife(), level: 0, experience: 300 });
+  assert.equal(normalized.level, 4);
+  assert.equal(normalized.experience, 0);
+});
+
+test("legacy friends are deduplicated and bounded, with self-links removed", () => {
+  const normalized = normalizePetLifeSnapshot({
+    ...defaultPetLife(),
+    friends: [
+      { companionId: "friend", name: "Pip", affinity: 255 },
+      { companionId: "friend", name: "Duplicate", affinity: 1 },
+      { companionId: "owner", name: "Self", affinity: 80 },
+    ],
+  }, "owner");
+  assert.equal(normalized.friends.length, 1);
+  assert.equal(normalized.friends[0].affinity, 100);
+});
+
+test("legacy memory and diary collections stay within persistence bounds", () => {
+  const memories = Array.from({length:45}, (_, i) => ({id:String(i),text:"memory-"+i,createdAt:"now"}));
+  const diary = Array.from({length:95}, (_, i) => ({id:String(i),title:"diary-"+i,detail:"detail",createdAt:"now"}));
+  const normalized = normalizePetLifeSnapshot({ ...defaultPetLife(), memories, diary });
+  assert.equal(normalized.memories.length, 40);
+  assert.equal(normalized.diary.length, 90);
+});
+
+test("browser socialization creates a reciprocal friendship and friend visit record", () => {
+  const owner = {id:"owner",name:"Miso"};
+  const friend = defaultPetLife();
+  friend.needs.fun = 50;
+  const updated = applyLocalFriendVisit(friend, owner);
+  assert.equal(updated.friends[0].companionId, "owner");
+  assert.equal(updated.friends[0].affinity, 5);
+  assert.equal(updated.needs.fun, 60);
+  assert.equal(updated.currentActivity, "visiting a friend");
+  assert.equal(updated.diary[0].title, "A friend visited");
+  assert.equal(updated.memories[0].text, "Spent time with Miso");
+});
+
+test("browser socialization increases an existing reciprocal affinity", () => {
+  const friend = defaultPetLife();
+  friend.friends = [{companionId:"owner",name:"Miso",affinity:95}];
+  const updated = applyLocalFriendVisit(friend, {id:"owner",name:"Miso"});
+  assert.equal(updated.friends[0].affinity, 100);
+});
+
+test("browser Pet Life pair save restores both prior values when the second write fails", () => {
+  const values = new Map([
+    ["bean-lyf-life:owner", "old-owner"],
+    ["bean-lyf-life:friend", "old-friend"],
+  ]);
+  let writeCount = 0;
+  const storage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => {
+      writeCount += 1;
+      if (writeCount === 2) throw new Error("quota injected");
+      values.set(key, value);
+    },
+    removeItem: (key) => values.delete(key),
+  };
+  assert.throws(() => saveBrowserPetLifeSnapshots(storage, [
+    {companionId:"owner",snapshot:defaultPetLife()},
+    {companionId:"friend",snapshot:defaultPetLife()},
+  ]), /quota injected/);
+  assert.equal(values.get("bean-lyf-life:owner"), "old-owner");
+  assert.equal(values.get("bean-lyf-life:friend"), "old-friend");
+});
+
+test("browser Pet Life batch validates duplicate IDs before changing storage", () => {
+  const values = new Map([["bean-lyf-life:owner","untouched"]]);
+  const storage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key,value) => values.set(key,value),
+    removeItem: (key) => values.delete(key),
+  };
+  assert.throws(() => saveBrowserPetLifeSnapshots(storage, [
+    {companionId:"owner",snapshot:defaultPetLife()},
+    {companionId:"owner",snapshot:defaultPetLife()},
+  ]), /duplicate/);
+  assert.equal(values.get("bean-lyf-life:owner"), "untouched");
+});
+
+test("browser Pet Life reader normalizes old saves before returning them", () => {
+  const values = new Map([["bean-lyf-life:owner", JSON.stringify({
+    ...defaultPetLife(), routine:{wakeHour:255,sleepHour:255,playMinutes:0},
+  })]]);
+  const storage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key,value) => values.set(key,value),
+    removeItem: (key) => values.delete(key),
+  };
+  const restored = readBrowserPetLifeSnapshot(storage, "owner");
+  assert.deepEqual(restored.routine, defaultPetLife().routine);
+});
 
 test("level 50 is a hard XP cap and never accumulates hidden experience", () => {
   const state = defaultPetLife();
