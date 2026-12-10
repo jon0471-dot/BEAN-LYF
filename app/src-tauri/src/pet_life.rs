@@ -1,4 +1,6 @@
 //! Local, persistent companion life simulation: needs, routines, memories, friendships and rewards.
+use std::collections::HashSet;
+
 use chrono::{DateTime, Local, SecondsFormat, Timelike, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -11,7 +13,7 @@ const PET_TOYS: &[&str] = &["ball", "feather", "puzzle", "plush", "bubbles"];
 const ROOM_FURNITURE: &[&str] = &["bed", "rug", "window", "plant", "lamp", "shelf"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct Needs {
     pub hunger: u8,
     pub energy: u8,
@@ -30,7 +32,7 @@ impl Default for Needs {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct Routine {
     pub wake_hour: u8,
     pub sleep_hour: u8,
@@ -166,6 +168,152 @@ fn store(db: &Connection, id: &str, state: &PetLifeSnapshot) -> Result<(), Strin
     Ok(())
 }
 
+fn normalize_text(value: &mut String, fallback: &str, max_chars: usize) {
+    let normalized: String = value.trim().chars().take(max_chars).collect();
+    *value = if normalized.is_empty() {
+        fallback.to_string()
+    } else {
+        normalized
+    };
+}
+
+fn normalize_string_list(values: &mut Vec<String>, max_items: usize, max_chars: usize) {
+    let mut seen = HashSet::new();
+    values.retain_mut(|value| {
+        let normalized = value.trim();
+        if normalized.is_empty() || normalized.chars().count() > max_chars {
+            return false;
+        }
+        *value = normalized.to_string();
+        seen.insert(value.clone())
+    });
+    values.truncate(max_items);
+}
+
+fn normalize_snapshot(
+    db: &Connection,
+    owner_id: &str,
+    state: &mut PetLifeSnapshot,
+) -> Result<(), String> {
+    state.needs.hunger = state.needs.hunger.min(100);
+    state.needs.energy = state.needs.energy.min(100);
+    state.needs.fun = state.needs.fun.min(100);
+    state.needs.cleanliness = state.needs.cleanliness.min(100);
+    state.bond = state.bond.min(100);
+
+    state.level = state.level.clamp(1, 50);
+    while state.level < 50 {
+        let threshold = state.level.saturating_mul(100);
+        if state.experience < threshold {
+            break;
+        }
+        state.experience -= threshold;
+        state.level += 1;
+    }
+    if state.level >= 50 {
+        state.level = 50;
+        state.experience = 0;
+    }
+
+    let routine = &state.routine;
+    if routine.wake_hour > 23
+        || routine.sleep_hour > 23
+        || routine.wake_hour == routine.sleep_hour
+        || !(5..=90).contains(&routine.play_minutes)
+    {
+        state.routine = Routine::default();
+    }
+    if !HOME_THEMES.contains(&state.home_theme.as_str()) {
+        state.home_theme = "cozy".into();
+    }
+    normalize_text(&mut state.current_activity, "wandering", 120);
+
+    normalize_string_list(&mut state.unlocked_items, 64, 80);
+    for item in STARTER_ITEMS {
+        if !state.unlocked_items.iter().any(|owned| owned == item) {
+            state.unlocked_items.push((*item).to_string());
+        }
+    }
+    if state.level >= 3 && !state.unlocked_items.iter().any(|item| item == "crown") {
+        state.unlocked_items.push("crown".into());
+    }
+    if state.level >= 5 && !state.unlocked_items.iter().any(|item| item == "backpack") {
+        state.unlocked_items.push("backpack".into());
+    }
+    normalize_string_list(&mut state.equipped_items, 64, 80);
+    state
+        .equipped_items
+        .retain(|item| state.unlocked_items.iter().any(|owned| owned == item));
+
+    let mut furniture = HashSet::new();
+    state.room_furniture.retain(|item| {
+        ROOM_FURNITURE.contains(&item.as_str()) && furniture.insert(item.clone())
+    });
+    state.room_furniture.truncate(ROOM_FURNITURE.len());
+    if state
+        .favorite_toy
+        .as_deref()
+        .is_some_and(|item| !PET_TOYS.contains(&item))
+    {
+        state.favorite_toy = None;
+    }
+    if state
+        .last_toy_played
+        .as_deref()
+        .is_some_and(|item| !PET_TOYS.contains(&item))
+    {
+        state.last_toy_played = None;
+    }
+
+    let mut friend_ids = HashSet::new();
+    let mut valid_friends = Vec::with_capacity(state.friends.len().min(100));
+    for mut friend in state.friends.drain(..) {
+        let friend_id = friend.companion_id.trim().to_string();
+        if friend_id.is_empty()
+            || friend_id == owner_id
+            || !friend_ids.insert(friend_id.clone())
+        {
+            continue;
+        }
+        let exists: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM companions WHERE id=?1)",
+                [&friend_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())?;
+        if !exists {
+            continue;
+        }
+        friend.companion_id = friend_id;
+        friend.affinity = friend.affinity.min(100);
+        normalize_text(&mut friend.name, "Companion", 80);
+        valid_friends.push(friend);
+        if valid_friends.len() == 100 {
+            break;
+        }
+    }
+    state.friends = valid_friends;
+
+    state.memories.truncate(40);
+    for memory in &mut state.memories {
+        normalize_text(&mut memory.id, "legacy-memory", 128);
+        normalize_text(&mut memory.text, "A remembered moment", 2000);
+        normalize_text(&mut memory.created_at, "unknown", 80);
+    }
+    state.diary.truncate(90);
+    for entry in &mut state.diary {
+        normalize_text(&mut entry.id, "legacy-diary", 128);
+        normalize_text(&mut entry.title, "A little moment", 160);
+        normalize_text(&mut entry.detail, "A saved companion moment", 2000);
+        normalize_text(&mut entry.created_at, "unknown", 80);
+    }
+
+    state.mood = mood_for(&state.needs).to_string();
+    state.routine_phase = routine_phase(&state.routine).to_string();
+    Ok(())
+}
+
 fn mood_for(needs: &Needs) -> &'static str {
     if needs.energy < 22 {
         "sleepy"
@@ -226,12 +374,7 @@ pub fn snapshot(db: &Connection, id: &str) -> Result<PetLifeSnapshot, String> {
     };
     let mut state: PetLifeSnapshot = serde_json::from_str(&encoded)
         .map_err(|_| "Stored companion life data is invalid".to_string())?;
-
-    // Normalize legacy native snapshots created before level 50 became a hard cap.
-    if state.level >= 50 {
-        state.level = 50;
-        state.experience = 0;
-    }
+    normalize_snapshot(db, id, &mut state)?;
 
     // A short bounded offline simulation keeps needs alive without punishing long absences.
     if let Ok(last) = DateTime::parse_from_rfc3339(&updated_at) {
@@ -647,15 +790,24 @@ pub fn set_home_theme(db: &Connection, id: &str, theme: &str) -> Result<PetLifeS
 
 /// The current local routine phase is descriptive and never forces a pet to remain awake or active.
 pub fn routine_phase(routine: &Routine) -> &'static str {
-    let hour = Local::now().hour() as u8;
-    let awake = if routine.wake_hour < routine.sleep_hour {
-        hour >= routine.wake_hour && hour < routine.sleep_hour
+    let defaults = Routine::default();
+    let valid = routine.wake_hour <= 23
+        && routine.sleep_hour <= 23
+        && routine.wake_hour != routine.sleep_hour;
+    let (wake_hour, sleep_hour) = if valid {
+        (routine.wake_hour, routine.sleep_hour)
     } else {
-        hour >= routine.wake_hour || hour < routine.sleep_hour
+        (defaults.wake_hour, defaults.sleep_hour)
+    };
+    let hour = Local::now().hour() as u8;
+    let awake = if wake_hour < sleep_hour {
+        hour >= wake_hour && hour < sleep_hour
+    } else {
+        hour >= wake_hour || hour < sleep_hour
     };
     if !awake {
         "quiet time"
-    } else if (hour + 24 - routine.wake_hour) % 24 < 2 {
+    } else if (hour + 24 - wake_hour) % 24 < 2 {
         "morning hello"
     } else {
         "little adventures"
@@ -677,6 +829,100 @@ mod tests {
         .unwrap();
         migrate(&db).unwrap();
         db
+    }
+
+    #[test]
+    fn partial_legacy_needs_and_routine_objects_receive_nested_defaults() {
+        let db = db_with_two_pets();
+        let mut legacy = serde_json::to_value(PetLifeSnapshot::default()).unwrap();
+        legacy["needs"].as_object_mut().unwrap().remove("energy");
+        legacy["needs"].as_object_mut().unwrap().remove("cleanliness");
+        legacy["routine"].as_object_mut().unwrap().remove("playMinutes");
+        db.execute(
+            "INSERT INTO companion_life(companion_id,state_json,updated_at) VALUES (?1,?2,?3)",
+            rusqlite::params!["one", legacy.to_string(), now()],
+        )
+        .unwrap();
+
+        let restored = snapshot(&db, "one").unwrap();
+
+        assert_eq!(restored.needs.energy, 88);
+        assert_eq!(restored.needs.cleanliness, 96);
+        assert_eq!(restored.routine.play_minutes, 20);
+    }
+
+    #[test]
+    fn corrupted_legacy_ranges_and_collections_are_normalized_before_use() {
+        let db = db_with_two_pets();
+        let mut legacy = PetLifeSnapshot::default();
+        legacy.needs.hunger = 255;
+        legacy.needs.energy = 255;
+        legacy.needs.fun = 255;
+        legacy.needs.cleanliness = 255;
+        legacy.bond = 255;
+        legacy.level = 75;
+        legacy.experience = 9_999;
+        legacy.routine.wake_hour = 255;
+        legacy.routine.sleep_hour = 255;
+        legacy.routine.play_minutes = 0;
+        legacy.home_theme = "unexpected-theme".into();
+        legacy.friends = vec![
+            Friendship { companion_id: "two".into(), name: "Pip".into(), affinity: 255 },
+            Friendship { companion_id: "two".into(), name: "Pip duplicate".into(), affinity: 20 },
+            Friendship { companion_id: "missing".into(), name: "Missing".into(), affinity: 50 },
+            Friendship { companion_id: "one".into(), name: "Self".into(), affinity: 50 },
+        ];
+        for index in 0..45 {
+            add_memory(&mut legacy, format!("memory-{index}"), "now");
+        }
+        for index in 0..95 {
+            add_diary(&mut legacy, &format!("diary-{index}"), "detail", "now");
+        }
+        store(&db, "one", &legacy).unwrap();
+
+        let restored = snapshot(&db, "one").unwrap();
+
+        assert_eq!(restored.needs.hunger, 100);
+        assert_eq!(restored.needs.energy, 100);
+        assert_eq!(restored.needs.fun, 100);
+        assert_eq!(restored.needs.cleanliness, 100);
+        assert_eq!(restored.bond, 100);
+        assert_eq!(restored.level, 50);
+        assert_eq!(restored.experience, 0);
+        assert_eq!(restored.routine.wake_hour, Routine::default().wake_hour);
+        assert_eq!(restored.routine.sleep_hour, Routine::default().sleep_hour);
+        assert_eq!(restored.routine.play_minutes, Routine::default().play_minutes);
+        assert_eq!(restored.home_theme, "cozy");
+        assert_eq!(restored.friends.len(), 1);
+        assert_eq!(restored.friends[0].companion_id, "two");
+        assert_eq!(restored.friends[0].affinity, 100);
+        assert_eq!(restored.memories.len(), 40);
+        assert_eq!(restored.diary.len(), 90);
+    }
+
+    #[test]
+    fn zero_legacy_level_is_promoted_without_leaving_invalid_xp_progress() {
+        let db = db_with_two_pets();
+        let mut legacy = snapshot(&db, "one").unwrap();
+        legacy.level = 0;
+        legacy.experience = 300;
+        store(&db, "one", &legacy).unwrap();
+
+        let restored = snapshot(&db, "one").unwrap();
+
+        assert_eq!(restored.level, 4);
+        assert_eq!(restored.experience, 0);
+    }
+
+    #[test]
+    fn routine_phase_never_underflows_for_out_of_range_legacy_hours() {
+        let invalid = Routine {
+            wake_hour: 255,
+            sleep_hour: 255,
+            play_minutes: 0,
+        };
+        assert!(["quiet time", "morning hello", "little adventures"]
+            .contains(&routine_phase(&invalid)));
     }
 
     #[test]
@@ -702,8 +948,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            rows,
-            0,
+            rows, 0,
             "rejected equal-hour routine must not initialize Pet Life state"
         );
         let state = set_routine(&db, "one", 7, 22, 30).unwrap();
@@ -812,8 +1057,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            rows,
-            0,
+            rows, 0,
             "rejected locked accessory must not initialize Pet Life state"
         );
         let mut state = snapshot(&db, "one").unwrap();

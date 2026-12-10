@@ -34,6 +34,230 @@ export interface PetLifeSnapshot {
   roomFurniture: string[];
 }
 
+export interface PetLifeStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+export interface PetLifeStorageUpdate {
+  companionId: string;
+  snapshot: PetLifeSnapshot;
+}
+
+const MAX_U32 = 0xffff_ffff;
+const VALID_THEMES = new Set(["cozy", "meadow", "moonlit", "sunny", "rainy"]);
+const VALID_TOYS = new Set(["ball", "feather", "puzzle", "plush", "bubbles"]);
+const VALID_FURNITURE = new Set(["bed", "rug", "window", "plant", "lamp", "shelf"]);
+const STARTER_ITEMS = ["cap", "glasses", "scarf", "bow"];
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown> : {};
+}
+
+function boundedInteger(value: unknown, minimum: number, maximum: number, fallback: number): number {
+  return typeof value === "number" && Number.isSafeInteger(value)
+    ? Math.max(minimum, Math.min(maximum, value)) : fallback;
+}
+
+function boundedText(value: unknown, fallback: string, maxLength: number): string {
+  return typeof value === "string" && value.trim().length
+    ? value.trim().slice(0, maxLength) : fallback;
+}
+
+function uniqueStrings(value: unknown, fallback: string[], maximum: number): string[] {
+  if (!Array.isArray(value)) return [...fallback];
+  return [...new Set(value.filter((item): item is string =>
+    typeof item === "string" && item.trim().length > 0 && item.trim().length <= 80
+  ).map((item) => item.trim()))].slice(0, maximum);
+}
+
+function normalizeMemories(value: unknown): PetMemory[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 40).flatMap((entry, index) => {
+    const item = asRecord(entry);
+    if (!Object.keys(item).length) return [];
+    return [{
+      id: boundedText(item.id, `legacy-memory-${index}`, 128),
+      text: boundedText(item.text, "A remembered moment", 2000),
+      createdAt: boundedText(item.createdAt, "unknown", 80),
+    }];
+  });
+}
+
+function normalizeDiary(value: unknown): PetDiaryEntry[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 90).flatMap((entry, index) => {
+    const item = asRecord(entry);
+    if (!Object.keys(item).length) return [];
+    return [{
+      id: boundedText(item.id, `legacy-diary-${index}`, 128),
+      title: boundedText(item.title, "A little moment", 160),
+      detail: boundedText(item.detail, "A saved companion moment", 2000),
+      createdAt: boundedText(item.createdAt, "unknown", 80),
+    }];
+  });
+}
+
+export function normalizePetLifeSnapshot(value: unknown, ownerId = ""): PetLifeSnapshot {
+  const defaults = defaultPetLife();
+  const raw = asRecord(value);
+  const needs = asRecord(raw.needs);
+  const savedRoutine = asRecord(raw.routine);
+  const wakeHour = savedRoutine.wakeHour;
+  const sleepHour = savedRoutine.sleepHour;
+  const playMinutes = savedRoutine.playMinutes;
+  const routineIsValid =
+    typeof wakeHour === "number" && Number.isInteger(wakeHour) && wakeHour >= 0 && wakeHour <= 23 &&
+    typeof sleepHour === "number" && Number.isInteger(sleepHour) && sleepHour >= 0 && sleepHour <= 23 &&
+    wakeHour !== sleepHour &&
+    typeof playMinutes === "number" && Number.isInteger(playMinutes) && playMinutes >= 5 && playMinutes <= 90;
+  const routine: PetRoutine = routineIsValid
+    ? { wakeHour: wakeHour as number, sleepHour: sleepHour as number, playMinutes: playMinutes as number }
+    : defaults.routine;
+
+  let level = boundedInteger(raw.level, 1, 50, defaults.level);
+  let experience = boundedInteger(raw.experience, 0, MAX_U32, defaults.experience);
+  while (level < 50 && experience >= level * 100) {
+    experience -= level * 100;
+    level += 1;
+  }
+  if (level >= 50) experience = 0;
+
+  const unlockedItems = uniqueStrings(raw.unlockedItems, defaults.unlockedItems, 64);
+  for (const item of STARTER_ITEMS) if (!unlockedItems.includes(item)) unlockedItems.push(item);
+  if (level >= 3 && !unlockedItems.includes("crown")) unlockedItems.push("crown");
+  if (level >= 5 && !unlockedItems.includes("backpack")) unlockedItems.push("backpack");
+  const equippedItems = uniqueStrings(raw.equippedItems, [], 64)
+    .filter((item) => unlockedItems.includes(item));
+
+  const friendIds = new Set<string>();
+  const friends: PetFriend[] = Array.isArray(raw.friends)
+    ? raw.friends.slice(0, 100).flatMap((entry) => {
+      const item = asRecord(entry);
+      const companionId = boundedText(item.companionId, "", 128);
+      if (!companionId || companionId === ownerId || friendIds.has(companionId)) return [];
+      friendIds.add(companionId);
+      return [{
+        companionId,
+        name: boundedText(item.name, "Companion", 80),
+        affinity: boundedInteger(item.affinity, 0, 100, 0),
+      }];
+    })
+    : [];
+
+  const furniture = uniqueStrings(raw.roomFurniture, defaults.roomFurniture, VALID_FURNITURE.size)
+    .filter((item) => VALID_FURNITURE.has(item));
+  const favoriteToy = typeof raw.favoriteToy === "string" && VALID_TOYS.has(raw.favoriteToy)
+    ? raw.favoriteToy : null;
+  const lastToyPlayed = typeof raw.lastToyPlayed === "string" && VALID_TOYS.has(raw.lastToyPlayed)
+    ? raw.lastToyPlayed : null;
+  const currentHour = new Date().getHours();
+  const awake = routine.wakeHour < routine.sleepHour
+    ? currentHour >= routine.wakeHour && currentHour < routine.sleepHour
+    : currentHour >= routine.wakeHour || currentHour < routine.sleepHour;
+  const routinePhase = !awake ? "quiet time"
+    : (currentHour + 24 - routine.wakeHour) % 24 < 2 ? "morning hello" : "little adventures";
+  const normalizedNeeds: PetNeeds = {
+    hunger: boundedInteger(needs.hunger, 0, 100, defaults.needs.hunger),
+    energy: boundedInteger(needs.energy, 0, 100, defaults.needs.energy),
+    fun: boundedInteger(needs.fun, 0, 100, defaults.needs.fun),
+    cleanliness: boundedInteger(needs.cleanliness, 0, 100, defaults.needs.cleanliness),
+  };
+  const mood = normalizedNeeds.energy < 22 ? "sleepy"
+    : normalizedNeeds.hunger < 22 ? "hungry"
+    : normalizedNeeds.fun < 22 ? "bored"
+    : normalizedNeeds.cleanliness < 22 ? "messy"
+    : normalizedNeeds.hunger > 75 && normalizedNeeds.energy > 75 && normalizedNeeds.fun > 75
+      ? "happy" : "content";
+
+  return {
+    needs: normalizedNeeds,
+    mood,
+    bond: boundedInteger(raw.bond, 0, 100, defaults.bond),
+    level,
+    experience,
+    totalInteractions: boundedInteger(raw.totalInteractions, 0, MAX_U32, defaults.totalInteractions),
+    routine,
+    routinePhase,
+    currentActivity: boundedText(raw.currentActivity, defaults.currentActivity, 120),
+    homeTheme: typeof raw.homeTheme === "string" && VALID_THEMES.has(raw.homeTheme)
+      ? raw.homeTheme : defaults.homeTheme,
+    unlockedItems,
+    equippedItems,
+    friends,
+    memories: normalizeMemories(raw.memories),
+    diary: normalizeDiary(raw.diary),
+    toyPlayCount: boundedInteger(raw.toyPlayCount, 0, MAX_U32, defaults.toyPlayCount),
+    favoriteToy,
+    lastToyPlayed,
+    roomFurniture: furniture,
+  };
+}
+
+export function applyLocalFriendVisit(
+  current: PetLifeSnapshot,
+  owner: { id: string; name: string },
+): PetLifeSnapshot {
+  if (!owner.id || !owner.name.trim()) throw new Error("A companion identity is required");
+  const state = normalizePetLifeSnapshot(current, owner.id);
+  const existing = state.friends.find((entry) => entry.companionId === owner.id);
+  if (existing) existing.affinity = clamp(existing.affinity + 5);
+  else state.friends.push({ companionId: owner.id, name: owner.name.slice(0, 80), affinity: 5 });
+  state.needs.fun = clamp(state.needs.fun + 10);
+  state.currentActivity = "visiting a friend";
+  record(state, "A friend visited", "A companion friend stopped by for a visit.", `Spent time with ${owner.name}`);
+  refreshMood(state);
+  return state;
+}
+
+export function readBrowserPetLifeSnapshot(
+  storage: PetLifeStorage,
+  companionId: string,
+): PetLifeSnapshot {
+  const saved = storage.getItem("bean-lyf-life:" + companionId);
+  return saved === null
+    ? defaultPetLife()
+    : normalizePetLifeSnapshot(JSON.parse(saved), companionId);
+}
+
+export function saveBrowserPetLifeSnapshots(
+  storage: PetLifeStorage,
+  updates: PetLifeStorageUpdate[],
+): void {
+  if (!updates.length) return;
+  const ids = new Set<string>();
+  const prepared = updates.map(({ companionId, snapshot }) => {
+    if (!companionId || ids.has(companionId)) throw new Error("Pet Life save contains an invalid or duplicate companion ID");
+    ids.add(companionId);
+    return { key: "bean-lyf-life:" + companionId, encoded: JSON.stringify(snapshot) };
+  });
+  const previous = prepared.map(({ key }) => ({ key, value: storage.getItem(key) }));
+  const attempted: string[] = [];
+  try {
+    for (const item of prepared) {
+      attempted.push(item.key);
+      storage.setItem(item.key, item.encoded);
+    }
+  } catch (error) {
+    const rollbackErrors: unknown[] = [];
+    for (const key of attempted.reverse()) {
+      const prior = previous.find((item) => item.key === key)?.value ?? null;
+      try {
+        if (prior === null) storage.removeItem(key);
+        else storage.setItem(key, prior);
+      } catch (rollbackError) {
+        rollbackErrors.push(rollbackError);
+      }
+    }
+    if (rollbackErrors.length) {
+      throw new Error(`Pet Life save failed and rollback was incomplete: ${String(error)}; ${rollbackErrors.map(String).join("; ")}`);
+    }
+    throw error;
+  }
+}
+
 export function defaultPetLife(): PetLifeSnapshot {
   return {
     needs: { hunger: 86, energy: 88, fun: 82, cleanliness: 96 },
@@ -82,7 +306,7 @@ function refreshMood(state: PetLifeSnapshot): void {
 export function applyLocalPetAction(
   current: PetLifeSnapshot, action: string, item?: string, friend?: { id: string; name: string },
 ): PetLifeSnapshot {
-  const state = JSON.parse(JSON.stringify(current)) as PetLifeSnapshot;
+  const state = normalizePetLifeSnapshot(current);
   state.totalInteractions += 1;
   let title = "A little moment", detail = "You spent time together.", memory = "Spent a little time with you";
   switch (action) {
@@ -180,7 +404,7 @@ export function applyLocalRoutine(
       wakeHour === sleepHour || playMinutes < 5 || playMinutes > 90) {
     throw new Error("Choose valid routine times and a play duration between 5 and 90 minutes");
   }
-  const state = JSON.parse(JSON.stringify(current)) as PetLifeSnapshot;
+  const state = normalizePetLifeSnapshot(current);
   state.routine = { wakeHour, sleepHour, playMinutes };
   const hour = new Date().getHours();
   const awake = wakeHour < sleepHour ? hour >= wakeHour && hour < sleepHour : hour >= wakeHour || hour < sleepHour;
@@ -192,7 +416,7 @@ export function applyLocalRoutine(
 export function applyLocalHomeTheme(current: PetLifeSnapshot, theme: string): PetLifeSnapshot {
   const allowed = ["cozy", "meadow", "moonlit", "sunny", "rainy"];
   if (!allowed.includes(theme)) throw new Error("Choose a supported home theme");
-  const state = JSON.parse(JSON.stringify(current)) as PetLifeSnapshot;
+  const state = normalizePetLifeSnapshot(current);
   state.homeTheme = theme;
   record(state, "Home refreshed", `Your companion's home is now ${theme}.`, `Made a home in the ${theme} theme`);
   return state;

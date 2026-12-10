@@ -1,7 +1,10 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import "./styles.css";
 import { analyzePersonality } from "./behavior";
-import { applyLocalHomeTheme, applyLocalPetAction, applyLocalRoutine, defaultPetLife, type PetLifeSnapshot } from "./pet-life";
+import {
+  applyLocalFriendVisit, applyLocalHomeTheme, applyLocalPetAction, applyLocalRoutine,
+  readBrowserPetLifeSnapshot, saveBrowserPetLifeSnapshots, type PetLifeSnapshot,
+} from "./pet-life";
 import { bindCreatorStudio, bindMyCharacters, creatorStudioPageMarkup, myCharactersPageMarkup, prepareCreatorEdit } from "./creator-studio";
 
 // Public assets are served unchanged by Vite and remain compatible with the classic-script UI harness.
@@ -461,22 +464,7 @@ async function loadPetLife(): Promise<void> {
     if (isDesktop) {
       petLifeSnapshot = await invoke<PetLifeSnapshot>("pet_life_state", { companionId: active.id });
     } else {
-      const saved = localStorage.getItem("bean-lyf-life:" + active.id);
-      if (saved) {
-        const defaults = defaultPetLife();
-        const parsed = JSON.parse(saved) as Partial<PetLifeSnapshot>;
-        petLifeSnapshot = {
-          ...defaults, ...parsed,
-          needs: { ...defaults.needs, ...parsed.needs },
-          routine: { ...defaults.routine, ...parsed.routine },
-          routinePhase: parsed.routinePhase ?? defaults.routinePhase,
-          memories: parsed.memories ?? defaults.memories,
-          diary: parsed.diary ?? defaults.diary,
-          friends: parsed.friends ?? defaults.friends,
-          unlockedItems: parsed.unlockedItems ?? defaults.unlockedItems,
-          equippedItems: parsed.equippedItems ?? defaults.equippedItems,
-        };
-      } else petLifeSnapshot = defaultPetLife();
+      petLifeSnapshot = readBrowserPetLifeSnapshot(localStorage, active.id);
     }
     petLifeCompanionId = active.id;
     if (currentPage === "pet-life") renderShell();
@@ -487,7 +475,9 @@ async function loadPetLife(): Promise<void> {
 
 function saveBrowserPetLife(): void {
   if (!isDesktop && petLifeSnapshot && petLifeCompanionId) {
-    localStorage.setItem("bean-lyf-life:" + petLifeCompanionId, JSON.stringify(petLifeSnapshot));
+    saveBrowserPetLifeSnapshots(localStorage, [
+      { companionId: petLifeCompanionId, snapshot: petLifeSnapshot },
+    ]);
   }
 }
 
@@ -511,12 +501,24 @@ function bindPetLife(): void {
           });
           if (action === "nap" || action === "wake") await refreshData();
         } else {
-          petLifeSnapshot = applyLocalPetAction(snapshot, action, item, friend ? {id:friend.id,name:friend.name} : undefined);
+          const nextSnapshot = applyLocalPetAction(snapshot, action, item, friend ? {id:friend.id,name:friend.name} : undefined);
+          if (action === "socialize" && friend) {
+            const friendSnapshot = readBrowserPetLifeSnapshot(localStorage, friend.id);
+            const nextFriendSnapshot = applyLocalFriendVisit(friendSnapshot, active);
+            saveBrowserPetLifeSnapshots(localStorage, [
+              { companionId: active.id, snapshot: nextSnapshot },
+              { companionId: friend.id, snapshot: nextFriendSnapshot },
+            ]);
+          } else {
+            saveBrowserPetLifeSnapshots(localStorage, [
+              { companionId: active.id, snapshot: nextSnapshot },
+            ]);
+          }
+          petLifeSnapshot = nextSnapshot;
           if (action === "nap" || action === "wake") {
             companions = companions.map((item) => ({ ...item, resting: item.id === active.id ? action === "nap" : item.resting }));
             localStorage.setItem("bean-lyf-companions", JSON.stringify(companions));
           }
-          saveBrowserPetLife();
         }
         renderShell();
       } catch (error) {
