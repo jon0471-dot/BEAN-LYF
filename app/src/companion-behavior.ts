@@ -19,14 +19,16 @@ function updateBrowserCompanion(
 function attachLivingBehaviour(): void {
   const surface = app?.querySelector<HTMLElement>(".companion-window");
   if (!surface || initialized.has(surface) || surface.classList.contains("empty-companion")) return;
-  initialized.add(surface);
-
   const bubble = surface.querySelector<HTMLElement>("#companion-bubble");
   const creature = surface.querySelector<HTMLButtonElement>("#floating-creature");
   const petButton = surface.querySelector<HTMLButtonElement>("[data-pet]");
   const menuItems = surface.querySelector<HTMLElement>(".companion-menu-items");
   const companionId = surface.dataset.companionId;
   if (!bubble || !creature || !petButton || !menuItems || !companionId) return;
+
+  // Mark only after every required node is present. MutationObserver must be able
+  // to retry an incomplete surface while its children are still mounting.
+  initialized.add(surface);
 
   const personality = surface.dataset.personality ?? "";
   const name = surface.dataset.name ?? "Companion";
