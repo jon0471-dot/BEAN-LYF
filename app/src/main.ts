@@ -3,8 +3,7 @@ import "./styles.css";
 import { analyzePersonality } from "./behavior";
 import {
   applyLocalFriendVisit, applyLocalHomeTheme, applyLocalPetAction, applyLocalRoutine,
-  defaultPetLife, normalizePetLifeSnapshot, readBrowserPetLifeSnapshot,
-  saveBrowserPetLifeSnapshots, type PetLifeSnapshot,
+  readBrowserPetLifeSnapshot, saveBrowserPetLifeSnapshots, type PetLifeSnapshot,
 } from "./pet-life";
 import { bindCreatorStudio, bindMyCharacters, creatorStudioPageMarkup, myCharactersPageMarkup, prepareCreatorEdit } from "./creator-studio";
 
