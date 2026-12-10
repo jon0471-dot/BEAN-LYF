@@ -442,6 +442,11 @@ async fn riishe_request(
     .map_err(|_| "Worker request interrupted".to_string())?
 }
 
+struct AppState {
+    connection: Mutex<Connection>,
+    data_dir: PathBuf,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Companion {
