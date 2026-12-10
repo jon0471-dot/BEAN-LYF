@@ -702,8 +702,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            rows,
-            0,
+            rows, 0,
             "rejected equal-hour routine must not initialize Pet Life state"
         );
         let state = set_routine(&db, "one", 7, 22, 30).unwrap();
@@ -812,8 +811,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            rows,
-            0,
+            rows, 0,
             "rejected locked accessory must not initialize Pet Life state"
         );
         let mut state = snapshot(&db, "one").unwrap();
