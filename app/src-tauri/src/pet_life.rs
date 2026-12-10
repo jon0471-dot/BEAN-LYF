@@ -343,7 +343,9 @@ pub fn interact(
 
     // All reads and writes after validation share one transaction. Any later error,
     // including a failed second companion update, rolls the entire action back.
-    let tx = db.unchecked_transaction().map_err(|error| error.to_string())?;
+    let tx = db
+        .unchecked_transaction()
+        .map_err(|error| error.to_string())?;
     let mut state = snapshot(&tx, id)?;
     let stamp = now();
     state.total_interactions = state.total_interactions.saturating_add(1);
@@ -700,7 +702,8 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            rows, 0,
+            rows,
+            0,
             "rejected equal-hour routine must not initialize Pet Life state"
         );
         let state = set_routine(&db, "one", 7, 22, 30).unwrap();
@@ -809,7 +812,8 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            rows, 0,
+            rows,
+            0,
             "rejected locked accessory must not initialize Pet Life state"
         );
         let mut state = snapshot(&db, "one").unwrap();
