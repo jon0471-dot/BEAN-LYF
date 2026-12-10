@@ -1,0 +1,96 @@
+export interface CreatorStorageAdapter {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+export interface CreatorStorageWrite {
+  key: string;
+  value: string;
+}
+
+/** Read a local record collection without treating corrupt bytes as an empty collection. */
+export function readBrowserRecords<T>(
+  storage: CreatorStorageAdapter,
+  key: string,
+  isValidRecord: (value: unknown) => boolean,
+): T[] {
+  if (!key || key.trim().length === 0 || key.length > 512) {
+    throw new Error("Creator Studio storage key is invalid");
+  }
+
+  const encoded = storage.getItem(key);
+  if (encoded === null) return [];
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(encoded);
+  } catch {
+    throw new Error(`Creator Studio record '${key}' is not valid JSON; original data was preserved`);
+  }
+  if (!Array.isArray(parsed)) {
+    throw new Error(`Creator Studio record '${key}' is not an array; original data was preserved`);
+  }
+
+  const records: T[] = [];
+  for (let index = 0; index < parsed.length; index += 1) {
+    const record: unknown = parsed[index];
+    if (!isValidRecord(record)) {
+      throw new Error(
+        `Creator Studio record '${key}' item ${index + 1} is invalid; original data was preserved`,
+      );
+    }
+    records.push(record as T);
+  }
+  return records;
+}
+
+/** Apply one or more local writes as a rollback-safe storage batch. */
+export function writeBrowserBatch(
+  storage: CreatorStorageAdapter,
+  updates: CreatorStorageWrite[],
+): void {
+  if (updates.length === 0) return;
+
+  const keys = new Set<string>();
+  const prepared = updates.map(({ key, value }) => {
+    if (typeof key !== "string" || key.trim().length === 0 || key.length > 512) {
+      throw new Error("Creator Studio storage write contains an invalid key");
+    }
+    if (typeof value !== "string") {
+      throw new Error("Creator Studio storage write contains a non-string value");
+    }
+    if (keys.has(key)) {
+      throw new Error("Creator Studio storage write contains a duplicate key");
+    }
+    keys.add(key);
+    return { key, value };
+  });
+
+  // Snapshot every original value before changing any key.
+  const previous = prepared.map(({ key }) => ({ key, value: storage.getItem(key) }));
+  const attempted: string[] = [];
+  try {
+    for (const item of prepared) {
+      attempted.push(item.key);
+      storage.setItem(item.key, item.value);
+    }
+  } catch (error) {
+    const rollbackErrors: unknown[] = [];
+    for (const key of attempted.reverse()) {
+      const oldValue = previous.find((item) => item.key === key)?.value ?? null;
+      try {
+        if (oldValue === null) storage.removeItem(key);
+        else storage.setItem(key, oldValue);
+      } catch (rollbackError) {
+        rollbackErrors.push(rollbackError);
+      }
+    }
+    if (rollbackErrors.length > 0) {
+      throw new Error(
+        `Creator Studio save failed and rollback was incomplete: ${String(error)}; ${rollbackErrors.map(String).join("; ")}; original storage may need recovery`,
+      );
+    }
+    throw error;
+  }
+}

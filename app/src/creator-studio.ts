@@ -1,10 +1,11 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
-  validateCharacterProfileV1, validateCreatorBriefV1,
+  validateCharacterProfileV1, validateCharacterVersionV1, validateCreatorBriefV1,
   type ArtStyle, type CharacterKind, type CharacterProfileV1,
   type CharacterVersionV1, type CreatorBriefV1,
 } from "./creator-contract";
 import { buildCharacterProfile, buildCreatorBrief, type CreatorFormValues } from "./creator-model";
+import { readBrowserRecords, writeBrowserBatch } from "./creator-storage";
 
 type Toast = (message: string) => void;
 type Navigate = () => void;
@@ -31,38 +32,80 @@ function safe(value: string): string {
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   })[character] ?? character);
 }
-function readBrowser<T>(key: string): T[] {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(key) ?? "[]") as unknown;
-    return Array.isArray(parsed) ? parsed as T[] : [];
-  } catch { return []; }
+function assertContract(label: string, result: { valid: boolean; errors: string[] }): void {
+  if (!result.valid) {
+    throw new Error(`${label} is invalid: ${result.errors.join("; ")}`);
+  }
 }
-function writeBrowser<T>(key: string, value: T[]): void { localStorage.setItem(key, JSON.stringify(value)); }
+
+function readBrowser<T>(key: string, validate: (value: unknown) => boolean): T[] {
+  return readBrowserRecords<T>(localStorage, key, validate);
+}
+
 async function listCharacters(): Promise<CharacterProfileV1[]> {
-  return desktop ? invoke<CharacterProfileV1[]>("creator_list_characters") : readBrowser<CharacterProfileV1>(characterKey);
+  return desktop
+    ? invoke<CharacterProfileV1[]>("creator_list_characters")
+    : readBrowser<CharacterProfileV1>(characterKey, (value) => validateCharacterProfileV1(value).valid);
 }
+
 async function listBriefs(): Promise<CreatorBriefV1[]> {
-  return desktop ? invoke<CreatorBriefV1[]>("creator_list_briefs") : readBrowser<CreatorBriefV1>(briefKey);
+  return desktop
+    ? invoke<CreatorBriefV1[]>("creator_list_briefs")
+    : readBrowser<CreatorBriefV1>(briefKey, (value) => validateCreatorBriefV1(value).valid);
 }
-async function saveCharacter(profile: CharacterProfileV1): Promise<void> {
-  if (desktop) { await invoke("creator_save_character", { profile }); return; }
-  const items = readBrowser<CharacterProfileV1>(characterKey);
-  const index = items.findIndex((item) => item.id === profile.id);
-  if (index >= 0) items[index] = profile; else items.unshift(profile);
-  writeBrowser(characterKey, items);
-  const versions = readBrowser<CharacterVersionV1>(versionKey);
-  versions.unshift({ characterId: profile.id, version: profile.currentVersion,
-    profileSnapshot: profile, reviewState: "draft", createdAt: profile.updatedAt });
-  writeBrowser(versionKey, versions);
-}
+
 async function listVersions(characterId: string): Promise<CharacterVersionV1[]> {
   if (desktop) return invoke<CharacterVersionV1[]>("creator_list_character_versions", { characterId });
-  return readBrowser<CharacterVersionV1>(versionKey).filter((item) => item.characterId === characterId)
+  return readBrowser<CharacterVersionV1>(
+    versionKey,
+    (value) => validateCharacterVersionV1(value).valid,
+  ).filter((item) => item.characterId === characterId)
     .sort((a, b) => b.version - a.version);
 }
-async function reviewVersion(characterId: string, version: number, outcome: "approved" | "rejected"): Promise<void> {
+
+async function saveCharacter(profile: CharacterProfileV1): Promise<void> {
+  if (desktop) { await invoke("creator_save_character", { profile }); return; }
+  assertContract("Character profile", validateCharacterProfileV1(profile));
+
+  // Read both stores before preparing either write. Corrupt profile or history data
+  // must stop the operation before one side of the character/version pair changes.
+  const items = readBrowser<CharacterProfileV1>(
+    characterKey,
+    (value) => validateCharacterProfileV1(value).valid,
+  );
+  const versions = readBrowser<CharacterVersionV1>(
+    versionKey,
+    (value) => validateCharacterVersionV1(value).valid,
+  );
+  const index = items.findIndex((item) => item.id === profile.id);
+  if (index >= 0) items[index] = profile; else items.unshift(profile);
+
+  const version: CharacterVersionV1 = {
+    characterId: profile.id,
+    version: profile.currentVersion,
+    profileSnapshot: profile,
+    reviewState: "draft",
+    createdAt: profile.updatedAt,
+  };
+  assertContract("Character version", validateCharacterVersionV1(version));
+  versions.unshift(version);
+
+  writeBrowserBatch(localStorage, [
+    { key: characterKey, value: JSON.stringify(items) },
+    { key: versionKey, value: JSON.stringify(versions) },
+  ]);
+}
+
+async function reviewVersion(
+  characterId: string,
+  version: number,
+  outcome: "approved" | "rejected",
+): Promise<void> {
   if (desktop) { await invoke("creator_review_character_version", { characterId, version, outcome }); return; }
-  const versions = readBrowser<CharacterVersionV1>(versionKey);
+  const versions = readBrowser<CharacterVersionV1>(
+    versionKey,
+    (value) => validateCharacterVersionV1(value).valid,
+  );
   const item = versions.find((entry) => entry.characterId === characterId && entry.version === version);
   if (!item || (item.reviewState !== "draft" && item.reviewState !== "pending_review")) {
     throw new Error("This version is missing or has already been reviewed.");
@@ -70,8 +113,10 @@ async function reviewVersion(characterId: string, version: number, outcome: "app
   item.reviewState = outcome;
   if (outcome === "approved") item.approvedAt = new Date().toISOString();
   else delete item.approvedAt;
-  writeBrowser(versionKey, versions);
+  assertContract("Updated character version", validateCharacterVersionV1(item));
+  writeBrowserBatch(localStorage, [{ key: versionKey, value: JSON.stringify(versions) }]);
 }
+
 async function restoreVersion(characterId: string, version: number): Promise<CharacterProfileV1> {
   if (desktop) return invoke<CharacterProfileV1>("creator_restore_character_version", { characterId, version });
   const snapshot = (await listVersions(characterId)).find((item) => item.version === version)?.profileSnapshot;
@@ -81,16 +126,22 @@ async function restoreVersion(characterId: string, version: number): Promise<Cha
   await saveCharacter(restored);
   return restored;
 }
+
 async function saveBrief(brief: CreatorBriefV1): Promise<void> {
   if (desktop) { await invoke("creator_save_brief", { brief }); return; }
-  const items = readBrowser<CreatorBriefV1>(briefKey);
+  assertContract("Creator brief", validateCreatorBriefV1(brief));
+  const items = readBrowser<CreatorBriefV1>(briefKey, (value) => validateCreatorBriefV1(value).valid);
   const index = items.findIndex((item) => item.id === brief.id);
   if (index >= 0) items[index] = brief; else items.unshift(brief);
-  writeBrowser(briefKey, items);
+  writeBrowserBatch(localStorage, [{ key: briefKey, value: JSON.stringify(items) }]);
 }
+
 async function deleteBrief(id: string): Promise<void> {
   if (desktop) { await invoke("creator_delete_brief", { id }); return; }
-  writeBrowser(briefKey, readBrowser<CreatorBriefV1>(briefKey).filter((item) => item.id !== id));
+  const items = readBrowser<CreatorBriefV1>(briefKey, (value) => validateCreatorBriefV1(value).valid);
+  writeBrowserBatch(localStorage, [
+    { key: briefKey, value: JSON.stringify(items.filter((item) => item.id !== id)) },
+  ]);
 }
 export function prepareCreatorEdit(profile: CharacterProfileV1 | null): void { pendingEdit = profile; }
 
