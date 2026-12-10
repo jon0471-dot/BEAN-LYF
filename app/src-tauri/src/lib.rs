@@ -1041,7 +1041,9 @@ where
     if let Err(error) = fs::remove_file(pending) {
         drop(published);
         let _ = sync_directory(parent);
-        return Err(format!("Could not remove temporary backup after publication: {error}"));
+        return Err(format!(
+            "Could not remove temporary backup after publication: {error}"
+        ));
     }
 
     if let Err(error) = sync_directory(parent) {
@@ -1500,6 +1502,8 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+
     use super::{bounded_text, record_interaction_state, set_resting_state, validate_accent};
 
     #[test]
@@ -1623,13 +1627,17 @@ mod tests {
     #[test]
     fn backup_writer_publishes_complete_bytes_without_overwriting_existing_files() {
         let root = tempfile::tempdir().unwrap();
-        let first = super::write_backup_file(root.path(), "companions-one.json", b"complete-json").unwrap();
+        let first =
+            super::write_backup_file(root.path(), "companions-one.json", b"complete-json").unwrap();
         assert_eq!(std::fs::read(&first).unwrap(), b"complete-json");
-        let second = super::write_backup_file(root.path(), "companions-two.json", b"second-json").unwrap();
+        let second =
+            super::write_backup_file(root.path(), "companions-two.json", b"second-json").unwrap();
         assert_eq!(std::fs::read(&second).unwrap(), b"second-json");
 
         let existing = root.path().join("companions-one.json");
-        assert!(super::write_backup_file(root.path(), "companions-one.json", b"replacement").is_err());
+        assert!(
+            super::write_backup_file(root.path(), "companions-one.json", b"replacement").is_err()
+        );
         assert_eq!(std::fs::read(existing).unwrap(), b"complete-json");
         assert_eq!(
             std::fs::read_dir(root.path()).unwrap().count(),
@@ -1737,11 +1745,9 @@ mod tests {
         std::fs::write(&pending, b"complete backup bytes").unwrap();
         let _pending_cleanup = super::RemoveFileOnDrop::new(pending.clone());
 
-        let result = super::publish_pending_backup_with(
-            &pending,
-            &destination,
-            |_| Err("injected directory sync failure".to_string()),
-        );
+        let result = super::publish_pending_backup_with(&pending, &destination, |_| {
+            Err("injected directory sync failure".to_string())
+        });
 
         assert!(result.is_err());
         assert!(!destination.exists());
@@ -1753,7 +1759,8 @@ mod tests {
     #[test]
     fn companion_backup_package_keeps_versioned_format_and_identity_data() {
         let root = tempfile::tempdir().unwrap();
-        let db = super::open_database(root.path()).unwrap();
+        let data_dir = root.path().to_path_buf();
+        let db = super::open_database(&data_dir).unwrap();
         db.execute(
             "INSERT INTO companions(id,name,appearance,personality,purpose,accent,is_active,created_at,updated_at)
              VALUES ('backup-pet','Miso','cloud fox','gentle','company','#c99b52',1,'created','updated')",
