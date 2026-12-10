@@ -131,7 +131,13 @@ pub fn migrate(db: &Connection) -> Result<(), String> {
             updated_at TEXT NOT NULL
         );",
     )
-    .map_err(|error| error.to_string())
+    .map_err(|error| error.to_string())?;
+    super::validate_required_columns(
+        db,
+        "companion_life",
+        &["companion_id", "state_json", "updated_at"],
+    )?;
+    Ok(())
 }
 
 fn now() -> String {
@@ -826,6 +832,40 @@ mod tests {
         .unwrap();
         migrate(&db).unwrap();
         db
+    }
+
+    #[test]
+    fn pet_life_migration_rejects_incompatible_existing_table() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE companions(id TEXT PRIMARY KEY);
+             CREATE TABLE companion_life (
+                companion_id TEXT PRIMARY KEY,
+                state_json TEXT NOT NULL
+             );",
+        )
+        .unwrap();
+
+        let error = migrate(&db).unwrap_err();
+
+        assert!(error.contains("companion_life"));
+        assert!(error.contains("updated_at"));
+    }
+
+    #[test]
+    fn pet_life_migration_is_idempotent_for_compatible_schema() {
+        let db = db_with_two_pets();
+
+        migrate(&db).unwrap();
+
+        let count: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('companion_life')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 3);
     }
 
     #[test]

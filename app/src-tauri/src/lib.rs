@@ -517,6 +517,35 @@ fn validate_accent(value: String) -> Result<String, String> {
     Ok(value.to_ascii_lowercase())
 }
 
+/// Validate the minimum column contract for an existing SQLite table.
+/// Callers must pass only hard-coded schema identifiers, never user input.
+pub(crate) fn validate_required_columns(
+    connection: &Connection,
+    table: &str,
+    required: &[&str],
+) -> Result<(), String> {
+    let mut statement = connection
+        .prepare(&format!("PRAGMA table_info({table})"))
+        .map_err(|error| error.to_string())?;
+    let columns = statement
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|error| error.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    let missing = required
+        .iter()
+        .filter(|column| !columns.iter().any(|found| found == **column))
+        .copied()
+        .collect::<Vec<_>>();
+    if !missing.is_empty() {
+        return Err(format!(
+            "Incompatible SQLite table '{table}'; missing required columns: {}",
+            missing.join(", ")
+        ));
+    }
+    Ok(())
+}
+
 fn open_database(data_dir: &PathBuf) -> Result<Connection, Box<dyn std::error::Error>> {
     fs::create_dir_all(data_dir)?;
     let database_path = data_dir.join("bean-lyf.sqlite3");
@@ -567,6 +596,40 @@ fn open_database(data_dir: &PathBuf) -> Result<Connection, Box<dyn std::error::E
         );
         ",
     )?;
+
+    // CREATE TABLE IF NOT EXISTS does not validate an older table with the same
+    // name. Check core table contracts before advancing any schema version.
+    for (table, required) in [
+        (
+            "companions",
+            &[
+                "id",
+                "name",
+                "appearance",
+                "personality",
+                "purpose",
+                "accent",
+                "is_active",
+                "created_at",
+                "updated_at",
+            ][..],
+        ),
+        ("activity", &["id", "companion_id", "kind", "summary", "created_at"][..]),
+        ("settings", &["key", "value", "updated_at"][..]),
+        (
+            "companion_state",
+            &[
+                "companion_id",
+                "resting",
+                "interaction_count",
+                "last_interacted_at",
+                "updated_at",
+            ][..],
+        ),
+    ] {
+        validate_required_columns(&connection, table, required)?;
+    }
+
     if schema_version < 2 {
         connection.execute_batch("PRAGMA user_version = 2;")?;
     }
@@ -2485,4 +2548,100 @@ mod tests {
         assert_eq!(pet_life_count, 1);
         assert_eq!(creator_count, 1);
     }
+    #[test]
+    fn incompatible_core_tables_are_rejected_without_advancing_schema_version() {
+        use std::fs;
+        use tempfile::tempdir;
+
+        let cases = [
+            (
+                "companions",
+                "id TEXT PRIMARY KEY, is_active INTEGER NOT NULL",
+            ),
+            ("activity", "id INTEGER PRIMARY KEY, kind TEXT NOT NULL"),
+            ("settings", "key TEXT PRIMARY KEY, value TEXT NOT NULL"),
+            (
+                "companion_state",
+                "companion_id TEXT PRIMARY KEY, resting INTEGER NOT NULL",
+            ),
+        ];
+
+        for (table, columns) in cases {
+            let root = tempdir().unwrap();
+            let database_path = root.path().join("bean-lyf.sqlite3");
+            let legacy = rusqlite::Connection::open(&database_path).unwrap();
+            legacy
+                .execute_batch(&format!("CREATE TABLE {table} ({columns});"))
+                .unwrap();
+            drop(legacy);
+
+            let error = match super::open_database(&root.path().to_path_buf()) {
+                Ok(_) => panic!("incompatible {table} table must not be accepted"),
+                Err(error) => error.to_string(),
+            };
+            assert!(error.contains(table), "unexpected error for {table}: {error}");
+
+            let reopened = rusqlite::Connection::open(&database_path).unwrap();
+            let version: i64 = reopened
+                .query_row("PRAGMA user_version", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(
+                version, 0,
+                "rejected {table} schema must not advance user_version"
+            );
+
+            // Validation must reject the schema without deleting any existing rows.
+            if table == "companions" {
+                let count: i64 = reopened
+                    .query_row("SELECT COUNT(*) FROM companions", [], |row| row.get(0))
+                    .unwrap();
+                assert_eq!(count, 0);
+            }
+            drop(reopened);
+            fs::remove_dir_all(root.path()).unwrap();
+        }
+    }
+
+    #[test]
+    fn future_database_schema_is_rejected_before_creating_current_tables() {
+        use tempfile::tempdir;
+
+        let root = tempdir().unwrap();
+        let database_path = root.path().join("bean-lyf.sqlite3");
+        let future = rusqlite::Connection::open(&database_path).unwrap();
+        future
+            .execute_batch(
+                "CREATE TABLE future_marker (value TEXT NOT NULL);
+                 INSERT INTO future_marker VALUES ('must survive');
+                 PRAGMA user_version = 5;",
+            )
+            .unwrap();
+        drop(future);
+
+        let error = match super::open_database(&root.path().to_path_buf()) {
+            Ok(_) => panic!("future schema must be rejected"),
+            Err(error) => error.to_string(),
+        };
+        assert!(error.contains("newer than this app supports"));
+
+        let reopened = rusqlite::Connection::open(&database_path).unwrap();
+        let version: i64 = reopened
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        let marker: String = reopened
+            .query_row("SELECT value FROM future_marker", [], |row| row.get(0))
+            .unwrap();
+        let companions_table: i64 = reopened
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='companions'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(version, 5);
+        assert_eq!(marker, "must survive");
+        assert_eq!(companions_table, 0);
+    }
+
+
 }
