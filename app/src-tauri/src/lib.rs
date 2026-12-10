@@ -171,16 +171,18 @@ fn copy_bounded_stderr<R: Read, W: Write>(
 }
 
 fn open_worker_stderr_log(path: &Path) -> Option<fs::File> {
+    // Never open a pre-existing path with truncate: a symlink can be swapped in
+    // after symlink_metadata and before open. Remove only the directory entry,
+    // then use create_new so the final open itself refuses symlinks and races.
     match fs::symlink_metadata(path) {
         Ok(metadata) if !metadata.file_type().is_file() => return None,
-        Ok(_) => {}
+        Ok(_) => fs::remove_file(path).ok()?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(_) => return None,
     }
     fs::OpenOptions::new()
-        .create(true)
         .write(true)
-        .truncate(true)
+        .create_new(true)
         .open(path)
         .ok()
 }
@@ -1806,6 +1808,25 @@ mod tests {
         let directory_target = root.path().join("log-directory");
         std::fs::create_dir(&directory_target).unwrap();
         assert!(super::open_worker_stderr_log(&directory_target).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn worker_stderr_log_refuses_symlinks_without_truncating_their_targets() {
+        use std::os::unix::fs::symlink;
+
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("outside.log");
+        let link = root.path().join("worker-stderr.log");
+        std::fs::write(&target, b"preserve this file").unwrap();
+        symlink(&target, &link).unwrap();
+
+        assert!(super::open_worker_stderr_log(&link).is_none());
+        assert_eq!(std::fs::read(&target).unwrap(), b"preserve this file");
+        assert!(std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
     }
 
     #[test]
