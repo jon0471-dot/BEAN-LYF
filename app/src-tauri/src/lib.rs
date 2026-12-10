@@ -534,7 +534,7 @@ pub(crate) fn validate_required_columns(
         .map_err(|error| error.to_string())?;
     let missing = required
         .iter()
-        .filter(|column| !columns.iter().any(|found| found == **column))
+        .filter(|column| !columns.iter().any(|found| found.as_str() == **column))
         .copied()
         .collect::<Vec<_>>();
     if !missing.is_empty() {
@@ -2550,13 +2550,12 @@ mod tests {
     }
     #[test]
     fn incompatible_core_tables_are_rejected_without_advancing_schema_version() {
-        use std::fs;
         use tempfile::tempdir;
 
         let cases = [
             (
                 "companions",
-                "id TEXT PRIMARY KEY, is_active INTEGER NOT NULL",
+                "id TEXT PRIMARY KEY, is_active INTEGER NOT NULL, legacy_marker TEXT NOT NULL",
             ),
             ("activity", "id INTEGER PRIMARY KEY, kind TEXT NOT NULL"),
             ("settings", "key TEXT PRIMARY KEY, value TEXT NOT NULL"),
@@ -2573,6 +2572,14 @@ mod tests {
             legacy
                 .execute_batch(&format!("CREATE TABLE {table} ({columns});"))
                 .unwrap();
+            if table == "companions" {
+                legacy
+                    .execute(
+                        "INSERT INTO companions(id,is_active,legacy_marker) VALUES ('legacy-id',0,'keep-me')",
+                        [],
+                    )
+                    .unwrap();
+            }
             drop(legacy);
 
             let error = match super::open_database(&root.path().to_path_buf()) {
@@ -2592,10 +2599,14 @@ mod tests {
 
             // Validation must reject the schema without deleting any existing rows.
             if table == "companions" {
-                let count: i64 = reopened
-                    .query_row("SELECT COUNT(*) FROM companions", [], |row| row.get(0))
+                let marker: String = reopened
+                    .query_row(
+                        "SELECT legacy_marker FROM companions WHERE id='legacy-id'",
+                        [],
+                        |row| row.get(0),
+                    )
                     .unwrap();
-                assert_eq!(count, 0);
+                assert_eq!(marker, "keep-me");
             }
             drop(reopened);
             fs::remove_dir_all(root.path()).unwrap();
