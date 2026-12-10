@@ -90,7 +90,7 @@ fn exchange_worker_request(
         .ok_or_else(|| "Worker input closed".to_string())?;
     input
         .write_all(encoded)
-        .and_then(|_| input.write_all(b"\\n"))
+        .and_then(|_| input.write_all(b"\n"))
         .and_then(|_| input.flush())
         .map_err(|_| "Worker disconnected".to_string())?;
 
@@ -126,7 +126,7 @@ fn parse_worker_response(
     line: &[u8],
     expected_id: &str,
 ) -> Result<serde_json::Value, String> {
-    if line.len() as u64 > AI_MAX_LINE || line.last() != Some(&b'\\n') {
+    if line.len() as u64 > AI_MAX_LINE || line.last() != Some(&b'\n') {
         return Err("Worker protocol limit or disconnect".to_string());
     }
     let reply: serde_json::Value = serde_json::from_slice(line)
@@ -386,7 +386,7 @@ fn launch_ai_worker(app: &AppHandle, data_dir: &Path) -> Result<AiChild, String>
                 let read = reader
                     .by_ref()
                     .take(AI_MAX_LINE + 1)
-                    .read_until(b'\\n', &mut line);
+                    .read_until(b'\n', &mut line);
                 match read {
                     Ok(0) | Err(_) => break,
                     Ok(size) => {
@@ -1734,9 +1734,9 @@ mod tests {
     #[test]
     fn worker_response_accepts_only_framed_matching_ids_and_results() {
         let mut framed = br#"{"id":"request-1","result":{"ok":true}}"#.to_vec();
-        framed.push(b'\\n');
+        framed.push(b'\n');
         let parsed = super::parse_worker_response(&framed, "request-1").unwrap();
-        assert_eq!(parsed["ok"], true);
+        assert!(parsed["ok"].as_bool().unwrap());
 
         assert!(super::parse_worker_response(b"{not-json}\\n", "request-1").is_err());
         assert!(super::parse_worker_response(
