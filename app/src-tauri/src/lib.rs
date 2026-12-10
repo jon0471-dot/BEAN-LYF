@@ -1012,6 +1012,17 @@ fn sync_backup_directory(directory: &Path) -> Result<(), String> {
 /// Publish a fully written and verified file without replacing an existing backup.
 /// The source and destination are in the same directory, so the hard link is atomic.
 fn publish_pending_backup(pending: &Path, destination: &Path) -> Result<(), String> {
+    publish_pending_backup_with(pending, destination, sync_backup_directory)
+}
+
+fn publish_pending_backup_with<F>(
+    pending: &Path,
+    destination: &Path,
+    mut sync_directory: F,
+) -> Result<(), String>
+where
+    F: FnMut(&Path) -> Result<(), String>,
+{
     let parent = destination
         .parent()
         .ok_or_else(|| "Backup destination has no parent directory".to_string())?;
@@ -1021,21 +1032,21 @@ fn publish_pending_backup(pending: &Path, destination: &Path) -> Result<(), Stri
         .map_err(|error| format!("Could not publish backup without overwriting: {error}"))?;
     published.arm();
 
-    if let Err(error) = sync_backup_directory(parent) {
+    if let Err(error) = sync_directory(parent) {
         drop(published);
-        let _ = sync_backup_directory(parent);
+        let _ = sync_directory(parent);
         return Err(error);
     }
 
     if let Err(error) = fs::remove_file(pending) {
         drop(published);
-        let _ = sync_backup_directory(parent);
+        let _ = sync_directory(parent);
         return Err(format!("Could not remove temporary backup after publication: {error}"));
     }
 
-    if let Err(error) = sync_backup_directory(parent) {
+    if let Err(error) = sync_directory(parent) {
         drop(published);
-        let _ = sync_backup_directory(parent);
+        let _ = sync_directory(parent);
         return Err(error);
     }
 
@@ -1145,6 +1156,16 @@ fn create_local_database_backup(state: State<'_, AppState>) -> Result<String, St
     Ok(path.to_string_lossy().into_owned())
 }
 
+fn companion_backup_package(companions: Vec<Companion>) -> Result<Vec<u8>, String> {
+    let package = serde_json::json!({
+        "format": "bean-lyf-companions",
+        "version": 1,
+        "createdAt": timestamp(),
+        "companions": companions
+    });
+    serde_json::to_vec_pretty(&package).map_err(|error| error.to_string())
+}
+
 #[tauri::command]
 fn create_companion_backup(state: State<'_, AppState>) -> Result<String, String> {
     let companions = {
@@ -1157,13 +1178,7 @@ fn create_companion_backup(state: State<'_, AppState>) -> Result<String, String>
     let backup_dir = state.data_dir.join("backups");
     let stamp = Utc::now().format("%Y%m%d-%H%M%S-%f");
     let file_name = format!("companions-{stamp}-{}.json", Uuid::new_v4());
-    let package = serde_json::json!({
-        "format": "bean-lyf-companions",
-        "version": 1,
-        "createdAt": timestamp(),
-        "companions": companions
-    });
-    let bytes = serde_json::to_vec_pretty(&package).map_err(|error| error.to_string())?;
+    let bytes = companion_backup_package(companions)?;
     let path = write_backup_file(&backup_dir, &file_name, &bytes)?;
     Ok(path.to_string_lossy().into_owned())
 }
@@ -1680,16 +1695,23 @@ mod tests {
     }
 
     #[test]
-    fn SQLite_snapshot_contains_committed_rows_and_passes_integrity_check() {
+    fn sqlite_snapshot_contains_committed_wal_rows_and_passes_integrity_check() {
         let root = tempfile::tempdir().unwrap();
-        let db = rusqlite::Connection::open_in_memory().unwrap();
+        let source = root.path().join("source.sqlite3");
+        let backup_dir = root.path().join("backups");
+        let db = rusqlite::Connection::open(&source).unwrap();
         db.execute_batch(
-            "CREATE TABLE records (id INTEGER PRIMARY KEY, value TEXT NOT NULL);
-             INSERT INTO records(value) VALUES ('committed row');",
+            "PRAGMA journal_mode=WAL;
+             CREATE TABLE records (id INTEGER PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO records(value) VALUES ('committed WAL row');",
         )
         .unwrap();
 
-        let backup = super::create_database_snapshot(&db, root.path()).unwrap();
+        let backup = super::create_database_snapshot(&db, &backup_dir).unwrap();
+        db.execute("UPDATE records SET value='newer live value' WHERE id=1", [])
+            .unwrap();
+        drop(db);
+
         let snapshot = rusqlite::Connection::open(&backup).unwrap();
         let value: String = snapshot
             .query_row("SELECT value FROM records WHERE id=1", [], |row| row.get(0))
@@ -1698,13 +1720,54 @@ mod tests {
             .query_row("PRAGMA integrity_check", [], |row| row.get(0))
             .unwrap();
 
-        assert_eq!(value, "committed row");
+        assert_eq!(value, "committed WAL row");
         assert_eq!(integrity, "ok");
         assert_eq!(
-            std::fs::read_dir(root.path()).unwrap().count(),
+            std::fs::read_dir(&backup_dir).unwrap().count(),
             1,
             "only the verified published snapshot should remain"
         );
+    }
+
+    #[test]
+    fn backup_writer_does_not_publish_when_directory_sync_fails() {
+        let root = tempfile::tempdir().unwrap();
+        let pending = root.path().join(".verified.pending");
+        let destination = root.path().join("verified.sqlite3");
+        std::fs::write(&pending, b"complete backup bytes").unwrap();
+        let _pending_cleanup = super::RemoveFileOnDrop::new(pending.clone());
+
+        let result = super::publish_pending_backup_with(
+            &pending,
+            &destination,
+            |_| Err("injected directory sync failure".to_string()),
+        );
+
+        assert!(result.is_err());
+        assert!(!destination.exists());
+        assert!(pending.exists());
+        drop(_pending_cleanup);
+        assert!(!pending.exists());
+    }
+
+    #[test]
+    fn companion_backup_package_keeps_versioned_format_and_identity_data() {
+        let root = tempfile::tempdir().unwrap();
+        let db = super::open_database(root.path()).unwrap();
+        db.execute(
+            "INSERT INTO companions(id,name,appearance,personality,purpose,accent,is_active,created_at,updated_at)
+             VALUES ('backup-pet','Miso','cloud fox','gentle','company','#c99b52',1,'created','updated')",
+            [],
+        )
+        .unwrap();
+        let companions = super::read_companions(&db).unwrap();
+        let encoded = super::companion_backup_package(companions).unwrap();
+        let package: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+
+        assert_eq!(package["format"], "bean-lyf-companions");
+        assert_eq!(package["version"], 1);
+        assert_eq!(package["companions"][0]["id"], "backup-pet");
+        assert_eq!(package["companions"][0]["name"], "Miso");
     }
 
     #[test]
