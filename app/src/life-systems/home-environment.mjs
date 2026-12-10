@@ -1,0 +1,3 @@
+const THEMES=new Set(["cozy","meadow","moonlit","sunny","rainy"]);
+export function scoreHomeEnvironment(home,needs){if(!home||!THEMES.has(home.theme)||!Array.isArray(home.furniture)||!needs)throw new TypeError("invalid home state");const f=new Set(home.furniture);const comfort=Math.min(100,40+(f.has("bed")?15:0)+(f.has("plant")?10:0)+(f.has("lamp")?10:0)+(f.has("rug")?10:0)+(home.theme==="cozy"?15:0));return Object.freeze({comfort,restReady:f.has("bed")&&Number.isFinite(needs.energy)&&needs.energy<30,missing:["bed","lamp"].filter(x=>!f.has(x))});}
+export function placeFurniture(items,item){if(!Array.isArray(items)||typeof item!=="string"||!item.trim())throw new TypeError("invalid furniture");return [...new Set([...items,item])].slice(0,24);}
