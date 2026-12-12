@@ -5,7 +5,7 @@ import {
   type CharacterVersionV1, type CreatorBriefV1,
 } from "./creator-contract";
 import { buildCharacterProfile, buildCreatorBrief, type CreatorFormValues } from "./creator-model";
-import { readBrowserRecords, writeBrowserBatch } from "./creator-storage";
+import { assertCreatorVersionTransition, readBrowserRecords, writeBrowserBatch } from "./creator-storage";
 
 type Toast = (message: string) => void;
 type Navigate = () => void;
@@ -78,6 +78,7 @@ async function saveCharacter(profile: CharacterProfileV1): Promise<void> {
     (value) => validateCharacterVersionV1(value).valid,
   );
   const index = items.findIndex((item) => item.id === profile.id);
+  assertCreatorVersionTransition(index >= 0 ? items[index] : null, profile, versions);
   if (index >= 0) items[index] = profile; else items.unshift(profile);
 
   const version: CharacterVersionV1 = {
