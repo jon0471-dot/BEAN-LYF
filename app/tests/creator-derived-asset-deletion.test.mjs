@@ -1,0 +1,4 @@
+import test from "node:test";import assert from "node:assert/strict";import {planDerivedAssetDeletion} from "../src/creator-systems/derived-asset-deletion.mjs";
+test("deletion plan orders derived assets before their source",()=>{const p=planDerivedAssetDeletion([{id:"original",sourceAssetIds:[]},{id:"edit",sourceAssetIds:["original"]},{id:"crop",sourceAssetIds:["edit"]}],"original");assert.deepEqual(p.deleteOrder,["crop","edit","original"]);assert.equal(p.requiresOwnerConfirmation,true);});
+test("missing roots and cycles fail closed",()=>{assert.throws(()=>planDerivedAssetDeletion([],"x"),/does not exist/);assert.throws(()=>planDerivedAssetDeletion([{id:"a",sourceAssetIds:["b"]},{id:"b",sourceAssetIds:["a"]}],"a"),/cycle/);});
+test("unrelated assets are excluded",()=>assert.deepEqual(planDerivedAssetDeletion([{id:"a",sourceAssetIds:[]},{id:"b",sourceAssetIds:[]}],"a").deleteOrder,["a"]));
