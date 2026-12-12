@@ -135,3 +135,16 @@ test('creator briefs are reviewable and reject unsupported style or invalid refe
     ...brief, referenceAssetIds: ['bad id'],
   }).valid, false);
 });
+
+test("creator brief validator only accepts states supported by native save operations", () => {
+  const brief = {
+    schemaVersion: 1, id: "brief-001", name: "Miso", subjectKind: "creature",
+    description: "A silver cloud fox.", appearance: profile.appearance,
+    artDirection: profile.artDirection, referenceAssetIds: [],
+    createdAt: timestamp, updatedAt: timestamp,
+  };
+  assert.equal(api.validateCreatorBriefV1({ ...brief, state: "draft" }).valid, true);
+  assert.equal(api.validateCreatorBriefV1({ ...brief, state: "ready_for_review" }).valid, true);
+  assert.equal(api.validateCreatorBriefV1({ ...brief, state: "approved" }).valid, false);
+  assert.equal(api.validateCreatorBriefV1({ ...brief, state: "rejected" }).valid, false);
+});
