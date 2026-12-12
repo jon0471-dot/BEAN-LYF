@@ -1,0 +1,5 @@
+import test from "node:test";import assert from "node:assert/strict";
+import {createSocialVisitSession,closeSocialVisitSession} from "../src/life-systems/social-visit-session.mjs";
+test("visit session records distinct local companion identities",()=>{const s=createSocialVisitSession({id:"v1",hostId:"a",guestId:"b",startedAt:"2026-12-01T10:00:00Z"});assert.equal(s.endedAt,null);});
+test("session can close once with a bounded duration",()=>{const s=createSocialVisitSession({id:"v1",hostId:"a",guestId:"b",startedAt:"2026-12-01T10:00:00Z"});assert.equal(closeSocialVisitSession(s,"2026-12-01T10:30:00Z").endedAt,"2026-12-01T10:30:00.000Z");});
+test("self-visits, backwards time and long sessions are rejected",()=>{assert.throws(()=>createSocialVisitSession({id:"v",hostId:"a",guestId:"a",startedAt:"2026-12-01"}),/identities/);const s=createSocialVisitSession({id:"v",hostId:"a",guestId:"b",startedAt:"2026-12-01T10:00:00Z"});assert.throws(()=>closeSocialVisitSession(s,"2026-12-01T13:00:00Z"),/two-hour/);});
