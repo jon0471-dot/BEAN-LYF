@@ -68,7 +68,10 @@ export function updateBrowserCompanionRecord(
   const index = records.findIndex((item) => item.id === companionId);
   if (index < 0) throw new Error("Companion identity was not found");
   const next = update({ ...records[index] });
-  if (!isBrowserCompanionRecord(next) || next.id !== companionId) {
+  if (!isBrowserCompanionRecord(next)) {
+    throw new Error("Companion preview update failed identity validation; original data was preserved");
+  }
+  if (next.id !== companionId) {
     throw new Error("Companion preview update cannot change identity; original data was preserved");
   }
   records[index] = next;
