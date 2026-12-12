@@ -1,2 +1,39 @@
-export function recordPreference(profile,signal,weight=1){if(!profile||typeof signal!=="string"||!signal.trim()||!Number.isFinite(weight)||weight<=0||weight>10)throw new TypeError("invalid preference signal");const scores={...(profile.scores??{})};scores[signal]=(Number.isFinite(scores[signal])?scores[signal]:0)+weight;return Object.freeze({scores,topPreferences:Object.entries(scores).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).slice(0,5).map(([key])=>key)});}
-export function preferenceWeight(profile,signal){return Number.isFinite(profile?.scores?.[signal])?profile.scores[signal]:0;}
+function isRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function normalizeScores(value) {
+  if (value === undefined) return Object.create(null);
+  if (!isRecord(value)) throw new TypeError("invalid preference scores");
+  const scores = Object.create(null);
+  for (const [key, score] of Object.entries(value)) {
+    if (!key.trim() || key.length > 120 || !Number.isFinite(score) || score < 0) {
+      throw new TypeError("invalid preference score");
+    }
+    scores[key] = score;
+  }
+  return scores;
+}
+
+export function recordPreference(profile, signal, weight = 1) {
+  if (!isRecord(profile) || typeof signal !== "string" || !signal.trim() || signal.length > 120
+    || !Number.isFinite(weight) || weight <= 0 || weight > 10) {
+    throw new TypeError("invalid preference signal");
+  }
+  const scores = normalizeScores(profile.scores);
+  const key = signal.trim();
+  const next = (scores[key] ?? 0) + weight;
+  if (!Number.isFinite(next)) throw new RangeError("preference score would overflow");
+  scores[key] = next;
+  const topPreferences = Object.entries(scores)
+    .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
+    .slice(0, 5)
+    .map(([name]) => name);
+  return Object.freeze({ scores, topPreferences });
+}
+
+export function preferenceWeight(profile, signal) {
+  if (!isRecord(profile?.scores) || typeof signal !== "string"
+    || !Object.hasOwn(profile.scores, signal) || !Number.isFinite(profile.scores[signal])) return 0;
+  return profile.scores[signal];
+}
