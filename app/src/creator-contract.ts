@@ -253,6 +253,10 @@ export function validateCharacterProfileV1(value: unknown): ContractValidation {
   }
   if (!validTimestamp(value.createdAt)) errors.push("profile.createdAt is invalid");
   if (!validTimestamp(value.updatedAt)) errors.push("profile.updatedAt is invalid");
+  if (validTimestamp(value.createdAt) && validTimestamp(value.updatedAt)
+    && Date.parse(value.updatedAt) < Date.parse(value.createdAt)) {
+    errors.push("profile.updatedAt cannot precede createdAt");
+  }
   return { valid: errors.length === 0, errors };
 }
 
@@ -270,6 +274,9 @@ export function validateCharacterVersionV1(value: unknown): ContractValidation {
   }
   if (isObject(value.profileSnapshot) && value.profileSnapshot.currentVersion !== value.version) {
     errors.push("version must match profileSnapshot.currentVersion");
+  }
+  if (isObject(value.profileSnapshot) && value.createdAt !== value.profileSnapshot.updatedAt) {
+    errors.push("version.createdAt must match profileSnapshot.updatedAt");
   }
   if (!validReviewState(value.reviewState)) errors.push("version.reviewState is invalid");
   if (!validTimestamp(value.createdAt)) errors.push("version.createdAt is invalid");
@@ -355,10 +362,17 @@ export function validateCreatorBriefV1(value: unknown): ContractValidation {
   errors.push(...validateAppearance(value.appearance));
   errors.push(...validateArtDirection(value.artDirection));
   if (!validUniqueIds(value.referenceAssetIds)) errors.push("brief.referenceAssetIds must be unique valid IDs");
+  if (value.characterId === undefined && Array.isArray(value.referenceAssetIds) && value.referenceAssetIds.length > 0) {
+    errors.push("unlinked creator briefs cannot reference character assets");
+  }
   if (value.state !== "draft" && value.state !== "ready_for_review" && value.state !== "approved" && value.state !== "rejected") {
     errors.push("brief.state is invalid");
   }
   if (!validTimestamp(value.createdAt)) errors.push("brief.createdAt is invalid");
   if (!validTimestamp(value.updatedAt)) errors.push("brief.updatedAt is invalid");
+  if (validTimestamp(value.createdAt) && validTimestamp(value.updatedAt)
+    && Date.parse(value.updatedAt) < Date.parse(value.createdAt)) {
+    errors.push("brief.updatedAt cannot precede createdAt");
+  }
   return { valid: errors.length === 0, errors };
 }
