@@ -6,15 +6,17 @@ function validMeter(value) {
 
 export function groomCompanion(state, action) {
   if (!state || typeof state !== "object" || Array.isArray(state)
+    || !Object.hasOwn(state, "cleanliness")
     || !Object.hasOwn(GAINS, action) || !validMeter(state.cleanliness)
-    || (state.energy !== undefined && !validMeter(state.energy))) {
+    || (Object.hasOwn(state, "energy") && !validMeter(state.energy))) {
     throw new TypeError("invalid grooming action");
   }
   const cost = action === "bath" ? 12 : action === "brush" ? 4 : 2;
+  const energy = Object.hasOwn(state, "energy") ? state.energy : 100;
   return Object.freeze({
     ...state,
     cleanliness: Math.min(100, state.cleanliness + GAINS[action]),
-    energy: Math.max(0, (state.energy ?? 100) - cost),
+    energy: Math.max(0, energy - cost),
     lastGrooming: action,
   });
 }

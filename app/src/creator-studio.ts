@@ -5,7 +5,10 @@ import {
   type CharacterVersionV1, type CreatorBriefV1,
 } from "./creator-contract";
 import { buildCharacterProfile, buildCreatorBrief, type CreatorFormValues } from "./creator-model";
-import { readBrowserRecords, writeBrowserBatch } from "./creator-storage";
+import {
+  assertCreatorBriefDeletable, assertCreatorBriefUpdate,
+  assertCreatorVersionTransition, readBrowserRecords, writeBrowserBatch,
+} from "./creator-storage";
 
 type Toast = (message: string) => void;
 type Navigate = () => void;
@@ -78,6 +81,7 @@ async function saveCharacter(profile: CharacterProfileV1): Promise<void> {
     (value) => validateCharacterVersionV1(value).valid,
   );
   const index = items.findIndex((item) => item.id === profile.id);
+  assertCreatorVersionTransition(index >= 0 ? items[index] : null, profile, versions);
   if (index >= 0) items[index] = profile; else items.unshift(profile);
 
   const version: CharacterVersionV1 = {
@@ -131,14 +135,22 @@ async function saveBrief(brief: CreatorBriefV1): Promise<void> {
   if (desktop) { await invoke("creator_save_brief", { brief }); return; }
   assertContract("Creator brief", validateCreatorBriefV1(brief));
   const items = readBrowser<CreatorBriefV1>(briefKey, (value) => validateCreatorBriefV1(value).valid);
+  const matches = items.filter((item) => item.id === brief.id);
+  if (matches.length > 1) throw new Error("duplicate creator brief identities; original data was preserved");
   const index = items.findIndex((item) => item.id === brief.id);
-  if (index >= 0) items[index] = brief; else items.unshift(brief);
+  if (index >= 0) {
+    assertCreatorBriefUpdate(items[index], brief);
+    items[index] = brief;
+  } else items.unshift(brief);
   writeBrowserBatch(localStorage, [{ key: briefKey, value: JSON.stringify(items) }]);
 }
 
 async function deleteBrief(id: string): Promise<void> {
   if (desktop) { await invoke("creator_delete_brief", { id }); return; }
   const items = readBrowser<CreatorBriefV1>(briefKey, (value) => validateCreatorBriefV1(value).valid);
+  const matches = items.filter((item) => item.id === id);
+  if (matches.length !== 1) throw new Error("creator brief is missing or has duplicate identities");
+  assertCreatorBriefDeletable(matches[0]);
   writeBrowserBatch(localStorage, [
     { key: briefKey, value: JSON.stringify(items.filter((item) => item.id !== id)) },
   ]);

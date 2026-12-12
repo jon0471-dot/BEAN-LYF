@@ -307,6 +307,16 @@ pub struct ArtworkState {
     pub revision: i64,
     pub can_rollback: bool,
 }
+
+fn next_revision(current: i64) -> Result<i64, String> {
+    if current < 0 {
+        return Err("Portrait revision is invalid".into());
+    }
+    current
+        .checked_add(1)
+        .ok_or_else(|| "Portrait revision overflow".into())
+}
+
 fn portrait(conn: &Connection, companion: &str) -> Result<(Option<String>, i64), String> {
     conn.query_row(
         "SELECT asset_id,revision FROM companion_portraits WHERE companion_id=?1",
@@ -449,6 +459,7 @@ pub fn approve(
     if revision != expected_revision || revision < 0 {
         return Err("Portrait changed; reload before approving".into());
     }
+    let next_revision = next_revision(revision)?;
     if let Some(ref previous) = old {
         let saved: Option<String> = tx
             .query_row(
@@ -474,9 +485,9 @@ pub fn approve(
         return Err("Artwork was rejected, changed or already reviewed".into());
     }
     tx.execute(
-        "INSERT INTO companion_portraits(companion_id,asset_id,revision) VALUES (?1,?2,1)
-        ON CONFLICT(companion_id) DO UPDATE SET asset_id=excluded.asset_id, revision=revision+1",
-        params![companion, id],
+        "INSERT INTO companion_portraits(companion_id,asset_id,revision) VALUES (?1,?2,?3)
+        ON CONFLICT(companion_id) DO UPDATE SET asset_id=excluded.asset_id, revision=excluded.revision",
+        params![companion, id, next_revision],
     )
     .map_err(|e| e.to_string())?;
     tx.execute("INSERT INTO portrait_history(companion_id,previous_asset_id,new_asset_id,action,created_at)
@@ -523,6 +534,7 @@ pub fn rollback(
     if revision != expected_revision || revision < 1 {
         return Err("Portrait changed; reload before restoring".into());
     }
+    let next_revision = next_revision(revision)?;
     let (previous, latest): (Option<String>, Option<String>) = tx
         .query_row(
             "SELECT previous_asset_id,new_asset_id
@@ -549,8 +561,8 @@ pub fn rollback(
         }
     }
     tx.execute(
-        "UPDATE companion_portraits SET asset_id=?2, revision=revision+1 WHERE companion_id=?1",
-        params![companion, previous],
+        "UPDATE companion_portraits SET asset_id=?2, revision=?3 WHERE companion_id=?1",
+        params![companion, previous, next_revision],
     )
     .map_err(|e| e.to_string())?;
     tx.execute("INSERT INTO portrait_history(companion_id,previous_asset_id,new_asset_id,action,created_at)
@@ -934,4 +946,12 @@ mod tests {
             assert!(validate(root.path(), &id, &companion).is_err());
         }
     }
+    #[test]
+    fn portrait_revision_increment_rejects_overflow_and_invalid_values() {
+        assert_eq!(next_revision(0).unwrap(), 1);
+        assert_eq!(next_revision(i64::MAX - 1).unwrap(), i64::MAX);
+        assert!(next_revision(i64::MAX).unwrap_err().contains("overflow"));
+        assert!(next_revision(-1).unwrap_err().contains("invalid"));
+    }
+
 }

@@ -135,3 +135,29 @@ test('creator briefs are reviewable and reject unsupported style or invalid refe
     ...brief, referenceAssetIds: ['bad id'],
   }).valid, false);
 });
+
+test("RFC3339 timestamps reject impossible calendar dates and clock components", () => {
+  for (const invalid of [
+    "2026-02-30T00:00:00.000Z",
+    "2026-04-31T12:00:00Z",
+    "2026-13-01T00:00:00Z",
+    "2026-01-01T24:00:00Z",
+    "2026-01-01T10:60:00Z",
+    "2026-01-01T10:00:60Z",
+    "2026-01-01T10:00:00+25:00",
+    "2026-01-01T10:00:00+05:60",
+  ]) {
+    assert.equal(api.validateCharacterProfileV1({ ...profile, createdAt: invalid }).valid, false, invalid);
+  }
+});
+
+test("RFC3339 timestamps accept real leap days and supported timezone offsets", () => {
+  assert.equal(api.validateCharacterProfileV1({
+    ...profile, createdAt: "2024-02-29T23:59:59.123456789Z",
+    updatedAt: "2024-03-01T05:29:59.123456789+05:30",
+  }).valid, true);
+  assert.equal(api.validateCharacterProfileV1({
+    ...profile, createdAt: "2026-12-08T00:00:00-04:00",
+    updatedAt: "2026-12-08T04:00:00Z",
+  }).valid, true);
+});

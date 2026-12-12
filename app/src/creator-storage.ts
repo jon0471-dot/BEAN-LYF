@@ -112,3 +112,77 @@ export function writeBrowserBatch(
     throw error;
   }
 }
+
+export interface CreatorVersionGateProfile {
+  id: string;
+  currentVersion: number;
+  createdAt: string;
+  updatedAt: string;
+}
+export interface CreatorVersionGateEntry { characterId: string; version: number; }
+
+/** Match native SQLite's immutable identity and monotonic version-save rules in browser preview. */
+export function assertCreatorVersionTransition(
+  previous: CreatorVersionGateProfile | null,
+  next: CreatorVersionGateProfile,
+  versions: CreatorVersionGateEntry[],
+): void {
+  if (!Number.isSafeInteger(next.currentVersion) || next.currentVersion < 1) {
+    throw new Error("Creator character version must be a positive safe integer");
+  }
+  if (previous === null) {
+    if (next.currentVersion !== 1) throw new Error("a new character must begin at version 1");
+    if (versions.some((item) => item.characterId === next.id)) {
+      throw new Error("orphaned creator version history already exists for this character");
+    }
+  } else {
+    if (next.id !== previous.id) throw new Error("character identity is immutable");
+    if (!Number.isSafeInteger(previous.currentVersion) || previous.currentVersion < 1
+      || !Number.isSafeInteger(previous.currentVersion + 1)) {
+      throw new Error("creator character version overflow");
+    }
+    if (next.currentVersion !== previous.currentVersion + 1) {
+      throw new Error("stale character edit: create the next version from the latest profile");
+    }
+    if (next.createdAt !== previous.createdAt) throw new Error("character createdAt is immutable");
+    const previousTime = Date.parse(previous.updatedAt);
+    const nextTime = Date.parse(next.updatedAt);
+    if (!Number.isFinite(previousTime) || !Number.isFinite(nextTime) || nextTime < previousTime) {
+      throw new Error("profile.updatedAt cannot move backwards");
+    }
+  }
+  if (versions.some((item) => item.characterId === next.id && item.version === next.currentVersion)) {
+    throw new Error("creator version identity already exists");
+  }
+}
+
+
+export interface CreatorBriefGateRecord {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  state: string;
+}
+
+/** Keep browser brief writes consistent with native review locks and immutable creation identity. */
+export function assertCreatorBriefUpdate(
+  previous: CreatorBriefGateRecord,
+  next: CreatorBriefGateRecord,
+): void {
+  if (next.id !== previous.id) throw new Error("creator brief identity is immutable");
+  if (next.createdAt !== previous.createdAt) throw new Error("brief createdAt is immutable");
+  if (previous.state !== "draft" && previous.state !== "ready_for_review") {
+    throw new Error("a reviewed creator brief cannot be overwritten");
+  }
+  const previousTime = Date.parse(previous.updatedAt);
+  const nextTime = Date.parse(next.updatedAt);
+  if (!Number.isFinite(previousTime) || !Number.isFinite(nextTime) || nextTime < previousTime) {
+    throw new Error("brief updatedAt cannot move backwards");
+  }
+}
+
+export function assertCreatorBriefDeletable(brief: CreatorBriefGateRecord): void {
+  if (brief.state !== "draft" && brief.state !== "ready_for_review") {
+    throw new Error("only an unreviewed creator brief can be deleted");
+  }
+}
