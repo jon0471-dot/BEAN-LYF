@@ -9,16 +9,21 @@ function validNeed(value) {
   return Number.isFinite(value) && value >= 0 && value <= 100;
 }
 
+function validTimestamp(value) {
+  return Number.isSafeInteger(value) && value >= 0
+    && Number.isFinite(new Date(value).getTime());
+}
+
 export function applyMeal(needs, meal, lastMealAt, now = Date.now()) {
   if (!Object.hasOwn(MEALS, meal) || !needs || typeof needs !== "object" || Array.isArray(needs)
     || !Object.hasOwn(needs, "hunger") || !Object.hasOwn(needs, "fun")
     || !validNeed(needs.hunger) || !validNeed(needs.fun)
-    || !Number.isSafeInteger(now) || now < 0) {
+    || !validTimestamp(now)) {
     throw new TypeError("invalid meal");
   }
 
   if (lastMealAt !== null && lastMealAt !== undefined) {
-    if (!Number.isSafeInteger(lastMealAt) || lastMealAt < 0) {
+    if (!validTimestamp(lastMealAt)) {
       throw new TypeError("invalid previous meal timestamp");
     }
     if (now - lastMealAt < MEAL_COOLDOWN_MS) {

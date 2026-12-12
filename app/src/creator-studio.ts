@@ -7,7 +7,7 @@ import {
 import { buildCharacterProfile, buildCreatorBrief, type CreatorFormValues } from "./creator-model";
 import {
   assertCreatorBriefDeletable, assertCreatorBriefUpdate,
-  readBrowserRecords, writeBrowserBatch,
+  assertCreatorVersionTransition, readBrowserRecords, writeBrowserBatch,
 } from "./creator-storage";
 
 type Toast = (message: string) => void;
@@ -81,6 +81,7 @@ async function saveCharacter(profile: CharacterProfileV1): Promise<void> {
     (value) => validateCharacterVersionV1(value).valid,
   );
   const index = items.findIndex((item) => item.id === profile.id);
+  assertCreatorVersionTransition(index >= 0 ? items[index] : null, profile, versions);
   if (index >= 0) items[index] = profile; else items.unshift(profile);
 
   const version: CharacterVersionV1 = {

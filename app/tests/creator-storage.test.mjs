@@ -186,6 +186,30 @@ test("incomplete rollback is reported explicitly", () => {
   ]), /rollback was incomplete/);
 });
 
+test("browser creator version gate rejects stale edits and preserves the profile", () => {
+  const { assertCreatorVersionTransition } = module.exports;
+  const current = { id: "character-1", currentVersion: 3, createdAt: "2026-12-08T00:00:00.000Z", updatedAt: "2026-12-10T00:00:00.000Z" };
+  const history = [1, 2, 3].map((version) => ({ characterId: "character-1", version }));
+  assert.throws(() => assertCreatorVersionTransition(current, { ...current, currentVersion: 2 }, history), /stale character edit/);
+  assert.throws(() => assertCreatorVersionTransition(current, { ...current, id: "other", currentVersion: 4 }, history), /identity is immutable/);
+  assert.throws(() => assertCreatorVersionTransition(current, { ...current, currentVersion: 4, createdAt: "2026-12-09T00:00:00.000Z" }, history), /createdAt is immutable/);
+  assert.throws(() => assertCreatorVersionTransition(current, { ...current, currentVersion: 4, updatedAt: "2026-12-09T23:59:59.000Z" }, history), /cannot move backwards/);
+});
+
+test("browser creator version gate rejects duplicate history identity and enforces version one on create", () => {
+  const { assertCreatorVersionTransition } = module.exports;
+  const next = { id: "character-1", currentVersion: 1, createdAt: "2026-12-08T00:00:00.000Z", updatedAt: "2026-12-08T00:00:00.000Z" };
+  assert.throws(() => assertCreatorVersionTransition(null, { ...next, currentVersion: 2 }, []), /begin at version 1/);
+  assert.throws(() => assertCreatorVersionTransition(null, next, [{ characterId: next.id, version: 1 }]), /orphaned creator version history/);
+  assert.throws(() => assertCreatorVersionTransition(
+    { ...next },
+    { ...next, currentVersion: 2, updatedAt: "2026-12-08T01:00:00.000Z" },
+    [{ characterId: next.id, version: 2 }],
+  ), /already exists/);
+  assert.doesNotThrow(() => assertCreatorVersionTransition({ ...next }, { ...next, currentVersion: 2, updatedAt: "2026-12-08T01:00:00.000Z" }, [{ characterId: next.id, version: 1 }]));
+});
+
+
 test("brief updates preserve immutable creation identity and reject reviewed state", () => {
   const { assertCreatorBriefUpdate } = module.exports;
   const current = { id: "brief-1", createdAt: "2026-12-08T00:00:00.000Z", updatedAt: "2026-12-09T00:00:00.000Z", state: "draft" };
