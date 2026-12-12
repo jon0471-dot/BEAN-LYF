@@ -5,7 +5,10 @@ import {
   type CharacterVersionV1, type CreatorBriefV1,
 } from "./creator-contract";
 import { buildCharacterProfile, buildCreatorBrief, type CreatorFormValues } from "./creator-model";
-import { readBrowserRecords, writeBrowserBatch } from "./creator-storage";
+import {
+  assertCreatorBriefDeletable, assertCreatorBriefUpdate,
+  readBrowserRecords, writeBrowserBatch,
+} from "./creator-storage";
 
 type Toast = (message: string) => void;
 type Navigate = () => void;
