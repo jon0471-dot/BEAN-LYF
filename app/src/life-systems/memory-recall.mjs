@@ -4,6 +4,12 @@ function validMemory(memory) {
     && memory.createdAt >= 0 && Number.isFinite(new Date(memory.createdAt).getTime());
 }
 
+function validMemoryTimestamp(memory) {
+  return memory !== null && typeof memory === "object" && !Array.isArray(memory)
+    && Number.isSafeInteger(memory.createdAt) && memory.createdAt >= 0
+    && Number.isFinite(new Date(memory.createdAt).getTime());
+}
+
 export function rankMemories(memories, query, limit = 5) {
   if (!Array.isArray(memories) || typeof query !== "string"
     || !Number.isInteger(limit) || limit < 1 || limit > 20) {
@@ -27,8 +33,8 @@ export function pruneMemories(memories, max = 100) {
   if (!Array.isArray(memories) || !Number.isInteger(max) || max < 0) {
     throw new TypeError("invalid memory retention");
   }
-  if (memories.some((memory) => !validMemory(memory))) {
-    throw new TypeError("memory list contains an invalid record");
+  if (memories.some((memory) => !validMemoryTimestamp(memory))) {
+    throw new TypeError("memory list contains an invalid timestamp");
   }
   return [...memories].sort((left, right) => right.createdAt - left.createdAt).slice(0, max);
 }
