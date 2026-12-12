@@ -33,3 +33,27 @@ test('repeated touches respect a companion personality without random switching'
   assert.deepEqual(touches('Playful and bold'), ['happy', 'happy', 'curious', 'excited']);
   assert.equal(transitionLiving(initialLivingState(false), 'attention', 'gentle').mood, 'curious');
 });
+
+test("living-state transitions reject unknown events instead of treating them as petting", () => {
+  const state = initialLivingState(false);
+  assert.throws(() => transitionLiving(state, "unknown", "playful"), TypeError);
+  assert.equal(state.touches, 0);
+});
+
+test("living-state rejects malformed and unsafe touch counters before transitions", () => {
+  assert.throws(() => transitionLiving({ mood: "idle", touches: Number.NaN }, "pet", "gentle"), TypeError);
+  assert.throws(() => transitionLiving({ mood: "unknown", touches: 0 }, "pet", "gentle"), TypeError);
+  assert.throws(() => initialLivingState("false"), TypeError);
+});
+
+test("living-state touch count saturates instead of overflowing", () => {
+  const state = { mood: "idle", touches: Number.MAX_SAFE_INTEGER };
+  const next = transitionLiving(state, "pet", "playful");
+  assert.equal(next.touches, Number.MAX_SAFE_INTEGER);
+  assert.equal(Number.isSafeInteger(next.touches), true);
+});
+
+test("mood messages reject missing names and unknown moods", () => {
+  assert.throws(() => moodMessage("unknown", "Miso"), TypeError);
+  assert.throws(() => moodMessage("happy", " "), TypeError);
+});
