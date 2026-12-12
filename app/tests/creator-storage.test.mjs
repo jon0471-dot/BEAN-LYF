@@ -201,6 +201,10 @@ test("browser creator version gate rejects duplicate history identity and enforc
   const next = { id: "character-1", currentVersion: 1, createdAt: "2026-12-08T00:00:00.000Z", updatedAt: "2026-12-08T00:00:00.000Z" };
   assert.throws(() => assertCreatorVersionTransition(null, { ...next, currentVersion: 2 }, []), /begin at version 1/);
   assert.throws(() => assertCreatorVersionTransition(null, next, [{ characterId: next.id, version: 1 }]), /orphaned creator version history/);
-  assert.throws(() => assertCreatorVersionTransition({ ...next }, { ...next }, [{ characterId: next.id, version: 1 }]), /already exists/);
+  assert.throws(() => assertCreatorVersionTransition(
+    { ...next },
+    { ...next, currentVersion: 2, updatedAt: "2026-12-08T01:00:00.000Z" },
+    [{ characterId: next.id, version: 2 }],
+  ), /already exists/);
   assert.doesNotThrow(() => assertCreatorVersionTransition({ ...next }, { ...next, currentVersion: 2, updatedAt: "2026-12-08T01:00:00.000Z" }, [{ characterId: next.id, version: 1 }]));
 });
