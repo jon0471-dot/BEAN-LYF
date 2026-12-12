@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { downloadJsonFile } from "./browser-download";
 import "./styles.css";
 import { analyzePersonality } from "./behavior";
 import { applyLocalFriendVisit, applyLocalHomeTheme, applyLocalPetAction, applyLocalRoutine, readBrowserJsonArray, readBrowserPetLifeSnapshot, saveBrowserPetLifeSnapshots, type PetLifeSnapshot } from "./pet-life";
@@ -991,12 +992,7 @@ function bindShellEvents(): void {
         } else {
           assertBrowserCompanionStoreHealthy();
           const json = JSON.stringify({ format: "bean-lyf-companions", version: 1, companions }, null, 2);
-          const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
-          const link = document.createElement("a");
-          link.href = url;
-          link.download = "bean-lyf-companions.json";
-          link.click();
-          URL.revokeObjectURL(url);
+          downloadJsonFile("bean-lyf-companions.json", json);
           toast("Companion backup downloaded.");
         }
       } catch (error) {
