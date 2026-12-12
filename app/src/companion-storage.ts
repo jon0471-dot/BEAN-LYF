@@ -76,3 +76,9 @@ export function updateBrowserCompanionRecord(
     { key: "bean-lyf-companions", value: JSON.stringify(records) },
   ]);
 }
+
+/** Increment a browser companion counter without ever producing an invalid unsafe integer. */
+export function incrementInteractionCount(value: unknown): number {
+  const current = Number.isSafeInteger(value) && Number(value) >= 0 ? Number(value) : 0;
+  return current >= Number.MAX_SAFE_INTEGER ? Number.MAX_SAFE_INTEGER : current + 1;
+}
