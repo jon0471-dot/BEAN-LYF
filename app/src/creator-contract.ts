@@ -141,9 +141,26 @@ function validText(value: unknown, max: number, allowEmpty = false): value is st
 }
 
 function validTimestamp(value: unknown): value is string {
-  return typeof value === "string"
-    && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value)
-    && Number.isFinite(Date.parse(value));
+  if (typeof value !== "string") return false;
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  const offset = match[7];
+  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const monthDays = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (month < 1 || month > 12 || day < 1 || day > monthDays[month - 1]
+    || hour > 23 || minute > 59 || second > 59) return false;
+  if (offset !== "Z") {
+    const offsetHour = Number(offset.slice(1, 3));
+    const offsetMinute = Number(offset.slice(4, 6));
+    if (offsetHour > 23 || offsetMinute > 59) return false;
+  }
+  return Number.isFinite(Date.parse(value));
 }
 
 function validStringArray(value: unknown, maxItems: number, maxLength: number): value is string[] {
@@ -208,7 +225,10 @@ export function isSafeRelativeAssetPath(value: unknown): value is string {
   if (value.startsWith("/") || value.startsWith("\\") || value.includes("\\")
     || value.includes(":") || /[\u0000-\u001f\u007f]/.test(value)) return false;
   const segments = value.split("/");
-  return segments.every((part) => part.length > 0 && part !== "." && part !== "..")
+  const windowsDeviceName = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
+  return segments.every((part) => part.length > 0 && part !== "." && part !== ".."
+    && !part.endsWith(".") && !part.endsWith(" ")
+    && !windowsDeviceName.test(part))
     && !/%2f|%5c/i.test(value);
 }
 
@@ -253,6 +273,10 @@ export function validateCharacterProfileV1(value: unknown): ContractValidation {
   }
   if (!validTimestamp(value.createdAt)) errors.push("profile.createdAt is invalid");
   if (!validTimestamp(value.updatedAt)) errors.push("profile.updatedAt is invalid");
+  if (validTimestamp(value.createdAt) && validTimestamp(value.updatedAt)
+    && Date.parse(value.updatedAt) < Date.parse(value.createdAt)) {
+    errors.push("profile.updatedAt cannot precede createdAt");
+  }
   return { valid: errors.length === 0, errors };
 }
 
@@ -270,6 +294,9 @@ export function validateCharacterVersionV1(value: unknown): ContractValidation {
   }
   if (isObject(value.profileSnapshot) && value.profileSnapshot.currentVersion !== value.version) {
     errors.push("version must match profileSnapshot.currentVersion");
+  }
+  if (isObject(value.profileSnapshot) && value.createdAt !== value.profileSnapshot.updatedAt) {
+    errors.push("version.createdAt must match profileSnapshot.updatedAt");
   }
   if (!validReviewState(value.reviewState)) errors.push("version.reviewState is invalid");
   if (!validTimestamp(value.createdAt)) errors.push("version.createdAt is invalid");
@@ -355,10 +382,17 @@ export function validateCreatorBriefV1(value: unknown): ContractValidation {
   errors.push(...validateAppearance(value.appearance));
   errors.push(...validateArtDirection(value.artDirection));
   if (!validUniqueIds(value.referenceAssetIds)) errors.push("brief.referenceAssetIds must be unique valid IDs");
+  if (value.characterId === undefined && Array.isArray(value.referenceAssetIds) && value.referenceAssetIds.length > 0) {
+    errors.push("unlinked creator briefs cannot reference character assets");
+  }
   if (value.state !== "draft" && value.state !== "ready_for_review") {
     errors.push("brief.state must be draft or ready_for_review");
   }
   if (!validTimestamp(value.createdAt)) errors.push("brief.createdAt is invalid");
   if (!validTimestamp(value.updatedAt)) errors.push("brief.updatedAt is invalid");
+  if (validTimestamp(value.createdAt) && validTimestamp(value.updatedAt)
+    && Date.parse(value.updatedAt) < Date.parse(value.createdAt)) {
+    errors.push("brief.updatedAt cannot precede createdAt");
+  }
   return { valid: errors.length === 0, errors };
 }

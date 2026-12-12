@@ -112,3 +112,22 @@ test("Pet Home furniture can be placed and removed", () => {
   assert.ok(withLamp.roomFurniture.includes("lamp"));
   assert.throws(() => petLife.applyLocalPetAction(withLamp, "decorate", "pool"));
 });
+
+test("personality analysis rejects non-text descriptions with a controlled error", () => {
+  assert.throws(() => behaviour.analyzePersonality(null), TypeError);
+  assert.throws(() => behaviour.analyzePersonality({ trait: "playful" }), TypeError);
+});
+
+test("seeded behaviour selection rejects non-finite, fractional and unsafe seeds", () => {
+  for (const seed of [Number.NaN, Number.POSITIVE_INFINITY, 1.5, Number.MAX_SAFE_INTEGER + 1, "1"]) {
+    assert.throws(() => behaviour.chooseBehaviour("playful", seed), TypeError);
+  }
+});
+
+test("negative safe integer seeds remain deterministic and produce a valid reaction", () => {
+  const first = behaviour.chooseBehaviour("playful", -2);
+  const second = behaviour.chooseBehaviour("playful", -2);
+  assert.deepEqual(first, second);
+  assert.ok(first.animation);
+  assert.ok(first.message);
+});
