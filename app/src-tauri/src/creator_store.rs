@@ -346,7 +346,10 @@ pub fn save_character(connection: &mut Connection, profile: &Value) -> Result<Va
             ).map_err(|error| error.to_string())?;
         }
         Some((current_version, original_created_at, previous_updated_at)) => {
-            if version != current_version + 1 {
+            let expected_version = current_version
+                .checked_add(1)
+                .ok_or("creator character version overflow")?;
+            if version != expected_version {
                 return Err(
                     "stale character edit: create the next version from the latest profile".into(),
                 );
@@ -764,4 +767,31 @@ mod tests {
         delete_brief(&db, "brief-001").unwrap();
         assert!(list_briefs(&db).unwrap().is_empty());
     }
+    #[test]
+    fn saving_character_at_maximum_version_returns_overflow_error_without_panicking() {
+        let mut db = database();
+        save_character(&mut db, &profile()).unwrap();
+        db.execute(
+            "UPDATE creator_characters SET current_version = ?1 WHERE id = ?2",
+            rusqlite::params![i64::MAX, "character-001"],
+        )
+        .unwrap();
+
+        let mut next = profile();
+        next["currentVersion"] = json!(i64::MAX);
+        next["updatedAt"] = json!("2026-12-09T00:00:00.000Z");
+        let error = save_character(&mut db, &next).unwrap_err();
+
+        assert!(error.contains("version overflow"));
+        let stored_version: i64 = db
+            .query_row(
+                "SELECT current_version FROM creator_characters WHERE id = ?1",
+                ["character-001"],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored_version, i64::MAX);
+        assert_eq!(list_versions(&db, "character-001").unwrap().len(), 1);
+    }
+
 }
