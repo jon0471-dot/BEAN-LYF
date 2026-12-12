@@ -205,3 +205,13 @@ test("recording an interaction at the maximum browser count remains persistable"
   const saved = JSON.parse(storage.getItem("bean-lyf-companions"));
   assert.equal(saved[0].interactionCount, Number.MAX_SAFE_INTEGER);
 });
+
+test("companion updates cannot replace the target record's immutable ID", () => {
+  const original = JSON.stringify([validCompanion("one"), validCompanion("two", "Pip")]);
+  const storage = memoryStorage(original);
+  assert.throws(
+    () => updateBrowserCompanionRecord(storage, "one", (record) => ({ ...record, id: "two" })),
+    /cannot change identity/,
+  );
+  assert.equal(storage.getItem("bean-lyf-companions"), original);
+});

@@ -71,6 +71,9 @@ export function updateBrowserCompanionRecord(
   if (!isBrowserCompanionRecord(next)) {
     throw new Error("Companion preview update failed identity validation; original data was preserved");
   }
+  if (next.id !== companionId) {
+    throw new Error("Companion preview update cannot change identity; original data was preserved");
+  }
   records[index] = next;
   saveBrowserPetLifeSnapshots(storage, [], [
     { key: "bean-lyf-companions", value: JSON.stringify(records) },
