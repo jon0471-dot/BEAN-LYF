@@ -135,3 +135,22 @@ test('creator briefs are reviewable and reject unsupported style or invalid refe
     ...brief, referenceAssetIds: ['bad id'],
   }).valid, false);
 });
+
+test("relative asset paths reject Windows device names in any segment", () => {
+  for (const path of [
+    "characters/CON/file.png", "characters/NUL.txt", "characters/AUX", "characters/PRN.png",
+    "characters/COM1", "characters/LPT9.data",
+  ]) {
+    assert.equal(api.isSafeRelativeAssetPath(path), false, path);
+  }
+});
+
+test("relative asset paths reject Windows trailing-dot and trailing-space aliases", () => {
+  for (const path of [
+    "characters/name./file.png", "characters/name /file.png",
+    "characters/file.png.", "characters/file.png ",
+  ]) {
+    assert.equal(api.isSafeRelativeAssetPath(path), false, path);
+  }
+  assert.equal(api.isSafeRelativeAssetPath("characters/character-01/assets/portrait.png"), true);
+});
