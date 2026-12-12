@@ -6,7 +6,10 @@ function validateTricks(tricks) {
       || typeof trick.id !== "string" || !trick.id.trim()
       || !Number.isSafeInteger(trick.attempts) || trick.attempts < 0
       || !Number.isSafeInteger(trick.successes) || trick.successes < 0
-      || trick.successes > trick.attempts || ids.has(trick.id)) {
+      || trick.successes > trick.attempts
+      || (Object.hasOwn(trick, "mastery")
+        && (!Number.isFinite(trick.mastery) || trick.mastery < 0 || trick.mastery > 100))
+      || ids.has(trick.id)) {
       throw new TypeError("invalid trick history");
     }
     ids.add(trick.id);
