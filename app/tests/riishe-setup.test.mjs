@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import ts from 'typescript';
+import { installLatestElementRequestGuard } from './support/latest-element-request-harness.mjs';
 
 const source = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8')
   .replace(/^import .*?;\s*$/gm, '');
@@ -27,7 +28,7 @@ test('missing locked RIISHE model displays local setup without HTML injection or
         runtime_file: 'C:\\BEAN\\llama-server.exe', runtime_configured: false } };
     throw Error(`unexpected IPC ${method}`);
   };
-  dom.window.eval(`const invoke = window.__invoke; const isTauri = () => true;\n${js}`);
+  dom.window.eval(`${installLatestElementRequestGuard(dom.window)}\nconst invoke = window.__invoke; const isTauri = () => true;\n${js}`);
   await tick();
   dom.window.document.querySelector('[data-page="riishe"]').click();
   await tick();
