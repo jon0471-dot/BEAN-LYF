@@ -6,7 +6,9 @@ function isRecord(value) {
 }
 
 function validateRates(rates) {
-  if (!isRecord(rates)) throw new TypeError("invalid need decay rates");
+  if (!isRecord(rates) || Object.keys(rates).some((field) => !NEED_FIELDS.includes(field))) {
+    throw new TypeError("invalid need decay rates");
+  }
   for (const field of NEED_FIELDS) {
     if (Object.hasOwn(rates, field)
       && (!Number.isFinite(rates[field]) || rates[field] < 0)) {
