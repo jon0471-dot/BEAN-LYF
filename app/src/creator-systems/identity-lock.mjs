@@ -1,0 +1,1 @@
+export function validateCharacterIdentityUpdate(before,after){if(!before||!after||typeof before.id!=="string"||!before.id)throw Error("existing identity invalid");if(after.id!==before.id)return{valid:false,reason:"character ID is immutable"};if(before.createdAt!==after.createdAt)return{valid:false,reason:"creation timestamp is immutable"};return{valid:true,characterId:before.id}}
