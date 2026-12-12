@@ -33,12 +33,30 @@ export function readBrowserRecords<T>(
   }
 
   const records: T[] = [];
+  const recordIds = new Set<string>();
+  const versionIds = new Set<string>();
   for (let index = 0; index < parsed.length; index += 1) {
     const record: unknown = parsed[index];
     if (!isValidRecord(record)) {
       throw new Error(
         `Creator Studio record '${key}' item ${index + 1} is invalid; original data was preserved`,
       );
+    }
+    if (record !== null && typeof record === "object" && !Array.isArray(record)) {
+      const value = record as Record<string, unknown>;
+      if (typeof value.id === "string") {
+        if (recordIds.has(value.id)) {
+          throw new Error(`Creator Studio record '${key}' contains duplicate identities; original data was preserved`);
+        }
+        recordIds.add(value.id);
+      }
+      if (typeof value.characterId === "string" && Number.isSafeInteger(value.version)) {
+        const versionId = JSON.stringify([value.characterId, value.version]);
+        if (versionIds.has(versionId)) {
+          throw new Error(`Creator Studio record '${key}' contains duplicate character version identities; original data was preserved`);
+        }
+        versionIds.add(versionId);
+      }
     }
     records.push(record as T);
   }
