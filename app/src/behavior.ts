@@ -84,6 +84,9 @@ const BEHAVIOURS: Record<PetTrait, PetBehaviour[]> = {
 };
 
 export function analyzePersonality(description: string): PersonalityProfile {
+  if (typeof description !== "string") {
+    throw new TypeError("personality description must be text");
+  }
   const normalized = description.toLocaleLowerCase();
   const matched = TRAIT_RULES
     .map(({ trait, words }) => ({
@@ -101,8 +104,11 @@ export function analyzePersonality(description: string): PersonalityProfile {
 
 /** A seeded selector makes behaviour tests repeatable while still allowing varied idle actions. */
 export function chooseBehaviour(description: string, seed = 0): PetBehaviour {
+  if (!Number.isSafeInteger(seed)) {
+    throw new TypeError("behaviour seed must be a safe integer");
+  }
   const profile = analyzePersonality(description);
-  const safeSeed = Math.abs(Math.trunc(seed));
+  const safeSeed = Math.abs(seed);
   const trait = profile.traits[safeSeed % profile.traits.length] ?? profile.primaryTrait;
   const choices = BEHAVIOURS[trait];
   const actionIndex = Math.floor(safeSeed / profile.traits.length) % choices.length;
