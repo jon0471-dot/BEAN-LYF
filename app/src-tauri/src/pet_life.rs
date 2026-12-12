@@ -666,6 +666,9 @@ pub fn interact(
                 friend.affinity = clamp(friend.affinity as i32 + 5);
                 friend.affinity
             } else {
+                if state.friends.len() >= 100 {
+                    return Err("Companion friend list is full".into());
+                }
                 state.friends.push(Friendship {
                     companion_id: friend_id.into(),
                     name: friend_name.clone(),
@@ -686,6 +689,9 @@ pub fn interact(
             {
                 link.affinity = clamp(link.affinity as i32 + 5);
             } else {
+                if other.friends.len() >= 100 {
+                    return Err("The other companion's friend list is full".into());
+                }
                 let owner_name: String = tx
                     .query_row("SELECT name FROM companions WHERE id=?1", [id], |row| {
                         row.get(0)
@@ -1263,4 +1269,53 @@ mod tests {
         assert_eq!(restored.experience, 0);
         assert_eq!(snapshot(&db, "one").unwrap().level, 50);
     }
+    #[test]
+    fn socialize_rejects_a_101st_primary_friend_without_persisting_the_visit() {
+        let db = db_with_two_pets();
+        let mut state = PetLifeSnapshot::default();
+        for index in 0..100 {
+            let friend_id = format!("friend-{index}");
+            db.execute(
+                "INSERT INTO companions(id,name) VALUES (?1,?2)",
+                params![friend_id, format!("Friend {index}")],
+            )
+            .unwrap();
+            state.friends.push(Friendship {
+                companion_id: friend_id,
+                name: format!("Friend {index}"),
+                affinity: 1,
+            });
+        }
+        store(&db, "one", &state).unwrap();
+
+        let error = interact(&db, "one", "socialize", None, Some("two")).unwrap_err();
+        assert!(error.contains("friend list is full"));
+        assert_eq!(snapshot(&db, "one").unwrap().friends.len(), 100);
+    }
+
+    #[test]
+    fn socialize_rolls_back_when_the_reciprocal_friend_list_is_full() {
+        let db = db_with_two_pets();
+        let mut state = PetLifeSnapshot::default();
+        for index in 0..100 {
+            let friend_id = format!("friend-{index}");
+            db.execute(
+                "INSERT INTO companions(id,name) VALUES (?1,?2)",
+                params![friend_id, format!("Friend {index}")],
+            )
+            .unwrap();
+            state.friends.push(Friendship {
+                companion_id: friend_id,
+                name: format!("Friend {index}"),
+                affinity: 1,
+            });
+        }
+        store(&db, "two", &state).unwrap();
+
+        let error = interact(&db, "one", "socialize", None, Some("two")).unwrap_err();
+        assert!(error.contains("friend list is full"));
+        assert!(snapshot(&db, "one").unwrap().friends.is_empty());
+        assert_eq!(snapshot(&db, "two").unwrap().friends.len(), 100);
+    }
+
 }
