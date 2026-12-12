@@ -2,7 +2,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import "./companion-behavior.css";
 import { initialLivingState, transitionLiving, moodMessage } from "./living-state";
 import { chooseBehaviour } from "./behavior";
-import { updateBrowserCompanionRecord } from "./companion-storage";
+import { incrementInteractionCount, updateBrowserCompanionRecord } from "./companion-storage";
 
 const app = document.querySelector<HTMLElement>("#app");
 if (!app) throw new Error("BEAN LYF companion root is missing");
@@ -84,12 +84,12 @@ function attachLivingBehaviour(): void {
       updateBrowserCompanion(companionId, (item) => ({
         ...item,
         resting: false,
-        interactionCount: (Number.isSafeInteger(item.interactionCount) && Number(item.interactionCount) >= 0 ? Number(item.interactionCount) : 0) + 1,
+        interactionCount: incrementInteractionCount(item.interactionCount),
         lastInteractedAt: new Date().toISOString(),
       }));
     }
     const count = Number(surface.dataset.interactionCount ?? "0");
-    surface.dataset.interactionCount = String(Number.isSafeInteger(count) && count >= 0 ? count + 1 : 1);
+    surface.dataset.interactionCount = String(incrementInteractionCount(count));
   };
 
   const react = async (): Promise<void> => {
