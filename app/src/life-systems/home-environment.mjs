@@ -1,13 +1,26 @@
 const THEMES = new Set(["cozy", "meadow", "moonlit", "sunny", "rainy"]);
 const FURNITURE = new Set(["bed", "rug", "window", "plant", "lamp", "shelf"]);
 
+function isRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function validateFurniture(items) {
+  if (!Array.isArray(items) || items.length > FURNITURE.size
+    || items.some((item) => typeof item !== "string" || !FURNITURE.has(item))
+    || new Set(items).size !== items.length) {
+    throw new TypeError("invalid home furniture list");
+  }
+}
+
 export function scoreHomeEnvironment(home, needs) {
-  if (!home || typeof home !== "object" || Array.isArray(home)
-    || !THEMES.has(home.theme) || !Array.isArray(home.furniture)
-    || home.furniture.some((item) => typeof item !== "string" || !FURNITURE.has(item))
-    || !needs || typeof needs !== "object" || Array.isArray(needs)
-    || (needs.energy !== undefined && (!Number.isFinite(needs.energy) || needs.energy < 0 || needs.energy > 100))) {
+  if (!isRecord(home) || !THEMES.has(home.theme) || !isRecord(needs)) {
     throw new TypeError("invalid home state");
+  }
+  validateFurniture(home.furniture);
+  if (Object.hasOwn(needs, "energy")
+    && (!Number.isFinite(needs.energy) || needs.energy < 0 || needs.energy > 100)) {
+    throw new TypeError("invalid energy meter");
   }
   const furniture = new Set(home.furniture);
   const comfort = Math.min(100, 40 + (furniture.has("bed") ? 15 : 0)
