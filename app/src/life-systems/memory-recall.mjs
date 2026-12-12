@@ -1,2 +1,33 @@
-export function rankMemories(memories,query,limit=5){if(!Array.isArray(memories)||typeof query!=="string"||!Number.isInteger(limit)||limit<1||limit>20)throw new TypeError("invalid memory search");const terms=[...new Set(query.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu)??[])];if(!terms.length)return [];return memories.filter(m=>m&&typeof m.text==="string"&&typeof m.createdAt==="number").map(m=>({memory:m,score:terms.reduce((n,t)=>n+(m.text.toLowerCase().includes(t)?1:0),0)})).filter(x=>x.score>0).sort((a,b)=>b.score-a.score||b.memory.createdAt-a.memory.createdAt).slice(0,limit).map(x=>x.memory);}
-export function pruneMemories(memories,max=100){if(!Array.isArray(memories)||!Number.isInteger(max)||max<0)throw new TypeError("invalid memory retention");return [...memories].sort((a,b)=>(b.createdAt??0)-(a.createdAt??0)).slice(0,max);}
+function validMemory(memory) {
+  return memory !== null && typeof memory === "object" && !Array.isArray(memory)
+    && typeof memory.text === "string" && Number.isSafeInteger(memory.createdAt)
+    && memory.createdAt >= 0 && Number.isFinite(new Date(memory.createdAt).getTime());
+}
+
+function validateMemories(memories) {
+  if (!Array.isArray(memories) || memories.some((memory) => !validMemory(memory))) {
+    throw new TypeError("memory list contains an invalid record");
+  }
+}
+
+export function rankMemories(memories, query, limit = 5) {
+  validateMemories(memories);
+  if (typeof query !== "string" || !Number.isInteger(limit) || limit < 1 || limit > 20) {
+    throw new TypeError("invalid memory search");
+  }
+  const terms = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [])];
+  if (!terms.length) return [];
+  return memories.map((memory) => ({
+    memory,
+    score: terms.reduce((total, term) => total + (memory.text.toLowerCase().includes(term) ? 1 : 0), 0),
+  })).filter((entry) => entry.score > 0)
+    .sort((left, right) => right.score - left.score || right.memory.createdAt - left.memory.createdAt)
+    .slice(0, limit)
+    .map((entry) => entry.memory);
+}
+
+export function pruneMemories(memories, max = 100) {
+  validateMemories(memories);
+  if (!Number.isInteger(max) || max < 0) throw new TypeError("invalid memory retention");
+  return [...memories].sort((left, right) => right.createdAt - left.createdAt).slice(0, max);
+}
