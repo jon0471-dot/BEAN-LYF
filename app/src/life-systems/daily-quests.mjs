@@ -5,6 +5,8 @@ const POOL = [
   ["train", "Practice a trick"],
   ["rest", "Take a quiet break"],
 ];
+const QUEST_ACTIONS = new Set(POOL.map(([action]) => action));
+const MAX_QUEST_REWARD_XP = 10;
 
 function validDay(day) {
   if (typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
@@ -24,7 +26,7 @@ export function buildDailyQuests(day, seed = 0) {
       action: item[0],
       title: item[1],
       completed: false,
-      rewardXp: 10,
+      rewardXp: MAX_QUEST_REWARD_XP,
     };
   });
 }
@@ -37,8 +39,11 @@ export function completeQuest(quests, id) {
   for (const quest of quests) {
     if (!quest || typeof quest !== "object" || Array.isArray(quest)
       || typeof quest.id !== "string" || !quest.id.trim() || ids.has(quest.id)
+      || !QUEST_ACTIONS.has(quest.action)
+      || typeof quest.title !== "string" || !quest.title.trim() || quest.title.length > 80
       || typeof quest.completed !== "boolean"
-      || !Number.isSafeInteger(quest.rewardXp) || quest.rewardXp < 0) {
+      || !Number.isSafeInteger(quest.rewardXp) || quest.rewardXp < 0
+      || quest.rewardXp > MAX_QUEST_REWARD_XP) {
       throw new TypeError("invalid quest list");
     }
     ids.add(quest.id);
@@ -49,5 +54,8 @@ export function completeQuest(quests, id) {
     found = true;
     return { ...quest, completed: true };
   });
-  return { quests: next, rewardXp: found ? next.find((quest) => quest.id === id).rewardXp : 0 };
+  return {
+    quests: next,
+    rewardXp: found ? next.find((quest) => quest.id === id).rewardXp : 0,
+  };
 }

@@ -1,5 +1,6 @@
 export function startTraining(state, skill, minutes = 5) {
-  if (!state || typeof skill !== "string" || !skill.trim()
+  if (!state || typeof state !== "object" || Array.isArray(state)
+    || typeof skill !== "string" || !skill.trim()
     || !Number.isInteger(minutes) || minutes < 1 || minutes > 30
     || !Number.isFinite(state.energy) || state.energy < 10 || state.energy > 100) {
     throw new TypeError("training cannot start");
@@ -14,8 +15,13 @@ export function startTraining(state, skill, minutes = 5) {
 }
 
 export function finishTraining(session, success) {
-  if (!session || session.status !== "active" || typeof success !== "boolean"
-    || !Number.isInteger(session.minutes) || session.minutes < 1 || session.minutes > 30) {
+  if (!session || typeof session !== "object" || Array.isArray(session)
+    || session.status !== "active" || typeof success !== "boolean"
+    || !Number.isInteger(session.minutes) || session.minutes < 1 || session.minutes > 30
+    || (Object.hasOwn(session, "skill")
+      && (typeof session.skill !== "string" || !session.skill.trim() || session.skill.length > 60))
+    || (Object.hasOwn(session, "startedAt")
+      && (!Number.isSafeInteger(session.startedAt) || session.startedAt < 0))) {
     throw new TypeError("invalid training completion");
   }
   const xp = success ? session.minutes * 2 : session.minutes;
