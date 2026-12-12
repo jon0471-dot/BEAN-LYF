@@ -472,7 +472,7 @@ export function applyLocalPetAction(
   current: PetLifeSnapshot, action: string, item?: string, friend?: { id: string; name: string },
 ): PetLifeSnapshot {
   const state = normalizePetLifeSnapshot(current);
-  state.totalInteractions += 1;
+  state.totalInteractions = Math.min(MAX_U32, state.totalInteractions + 1);
   let title = "A little moment", detail = "You spent time together.", memory = "Spent a little time with you";
   switch (action) {
     case "pet": case "greet":
@@ -504,7 +504,7 @@ export function applyLocalPetAction(
       state.needs.energy = clamp(state.needs.energy - effect.energy);
       state.needs.hunger = clamp(state.needs.hunger - 3);
       state.bond = clamp(state.bond + effect.bond);
-      state.toyPlayCount += 1;
+      state.toyPlayCount = Math.min(MAX_U32, state.toyPlayCount + 1);
       state.favoriteToy = item;
       state.lastToyPlayed = item;
       awardXp(state, 8);
@@ -565,8 +565,10 @@ export function applyLocalPetAction(
 export function applyLocalRoutine(
   current: PetLifeSnapshot, wakeHour: number, sleepHour: number, playMinutes: number,
 ): PetLifeSnapshot {
-  if (wakeHour < 0 || wakeHour > 23 || sleepHour < 0 || sleepHour > 23 ||
-      wakeHour === sleepHour || playMinutes < 5 || playMinutes > 90) {
+  if (!Number.isInteger(wakeHour) || wakeHour < 0 || wakeHour > 23
+      || !Number.isInteger(sleepHour) || sleepHour < 0 || sleepHour > 23
+      || wakeHour === sleepHour
+      || !Number.isInteger(playMinutes) || playMinutes < 5 || playMinutes > 90) {
     throw new Error("Choose valid routine times and a play duration between 5 and 90 minutes");
   }
   const state = normalizePetLifeSnapshot(current);
