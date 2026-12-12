@@ -1,6 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import "./styles.css";
 import { analyzePersonality } from "./behavior";
+import { normalizeBrowserCompanionRuntimeState } from "./browser-companion-state";
 import { applyLocalFriendVisit, applyLocalHomeTheme, applyLocalPetAction, applyLocalRoutine, readBrowserJsonArray, readBrowserPetLifeSnapshot, saveBrowserPetLifeSnapshots, type PetLifeSnapshot } from "./pet-life";
 import { bindCreatorStudio, bindMyCharacters, creatorStudioPageMarkup, myCharactersPageMarkup, prepareCreatorEdit } from "./creator-studio";
 
