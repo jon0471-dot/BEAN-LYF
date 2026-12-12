@@ -1,2 +1,39 @@
-export function recordTrickAttempt(tricks,id,success){if(!Array.isArray(tricks)||typeof id!=="string"||!id.trim()||typeof success!=="boolean")throw new TypeError("invalid trick attempt");const map=new Map(tricks.map(t=>[t.id,{...t}]));const t=map.get(id)??{id,attempts:0,successes:0,mastery:0};t.attempts++;if(success)t.successes++;t.mastery=Math.min(100,Math.round(t.successes/Math.max(1,t.attempts)*100));map.set(id,t);return [...map.values()];}
-export function trickLevel(mastery){if(!Number.isFinite(mastery))throw new TypeError("invalid mastery");return mastery>=90?"mastered":mastery>=60?"confident":mastery>=25?"learning":"new";}
+function validateTricks(tricks) {
+  if (!Array.isArray(tricks)) throw new TypeError("trick history must be an array");
+  const ids = new Set();
+  for (const trick of tricks) {
+    if (!trick || typeof trick !== "object" || Array.isArray(trick)
+      || typeof trick.id !== "string" || !trick.id.trim()
+      || !Number.isSafeInteger(trick.attempts) || trick.attempts < 0
+      || !Number.isSafeInteger(trick.successes) || trick.successes < 0
+      || trick.successes > trick.attempts || ids.has(trick.id)) {
+      throw new TypeError("invalid trick history");
+    }
+    ids.add(trick.id);
+  }
+}
+
+export function recordTrickAttempt(tricks, id, success) {
+  if (typeof id !== "string" || !id.trim() || typeof success !== "boolean") {
+    throw new TypeError("invalid trick attempt");
+  }
+  validateTricks(tricks);
+  const map = new Map(tricks.map((trick) => [trick.id, { ...trick }]));
+  const trick = map.get(id) ?? { id, attempts: 0, successes: 0, mastery: 0 };
+  if (trick.attempts === Number.MAX_SAFE_INTEGER
+    || (success && trick.successes === Number.MAX_SAFE_INTEGER)) {
+    throw new RangeError("trick history counter would overflow");
+  }
+  trick.attempts += 1;
+  if (success) trick.successes += 1;
+  trick.mastery = Math.min(100, Math.round(trick.successes / trick.attempts * 100));
+  map.set(id, trick);
+  return [...map.values()];
+}
+
+export function trickLevel(mastery) {
+  if (!Number.isFinite(mastery) || mastery < 0 || mastery > 100) {
+    throw new TypeError("invalid mastery");
+  }
+  return mastery >= 90 ? "mastered" : mastery >= 60 ? "confident" : mastery >= 25 ? "learning" : "new";
+}
