@@ -385,8 +385,8 @@ export function validateCreatorBriefV1(value: unknown): ContractValidation {
   if (value.characterId === undefined && Array.isArray(value.referenceAssetIds) && value.referenceAssetIds.length > 0) {
     errors.push("unlinked creator briefs cannot reference character assets");
   }
-  if (value.state !== "draft" && value.state !== "ready_for_review" && value.state !== "approved" && value.state !== "rejected") {
-    errors.push("brief.state is invalid");
+  if (value.state !== "draft" && value.state !== "ready_for_review") {
+    errors.push("brief.state must be draft or ready_for_review");
   }
   if (!validTimestamp(value.createdAt)) errors.push("brief.createdAt is invalid");
   if (!validTimestamp(value.updatedAt)) errors.push("brief.updatedAt is invalid");
