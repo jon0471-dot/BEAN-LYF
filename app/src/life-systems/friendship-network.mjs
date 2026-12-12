@@ -6,8 +6,7 @@ function isFriendRecord(friend) {
 
 export function updateFriendship(friends, peer, delta = 5) {
   if (!Array.isArray(friends) || friends.some((friend) => !isFriendRecord(friend))
-    || typeof peer?.id !== "string" || !peer.id.trim()
-    || !Number.isFinite(delta) || delta < -100 || delta > 100) {
+    || typeof peer?.id !== "string" || !peer.id.trim() || !Number.isFinite(delta)) {
     throw new TypeError("invalid friendship");
   }
   const map = new Map();
