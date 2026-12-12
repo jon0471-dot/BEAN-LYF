@@ -94,3 +94,33 @@ export function writeBrowserBatch(
     throw error;
   }
 }
+
+export interface CreatorBriefGateRecord {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  state: string;
+}
+
+/** Keep browser brief writes consistent with native review locks and immutable creation identity. */
+export function assertCreatorBriefUpdate(
+  previous: CreatorBriefGateRecord,
+  next: CreatorBriefGateRecord,
+): void {
+  if (next.id !== previous.id) throw new Error("creator brief identity is immutable");
+  if (next.createdAt !== previous.createdAt) throw new Error("brief createdAt is immutable");
+  if (previous.state !== "draft" && previous.state !== "ready_for_review") {
+    throw new Error("a reviewed creator brief cannot be overwritten");
+  }
+  const previousTime = Date.parse(previous.updatedAt);
+  const nextTime = Date.parse(next.updatedAt);
+  if (!Number.isFinite(previousTime) || !Number.isFinite(nextTime) || nextTime < previousTime) {
+    throw new Error("brief updatedAt cannot move backwards");
+  }
+}
+
+export function assertCreatorBriefDeletable(brief: CreatorBriefGateRecord): void {
+  if (brief.state !== "draft" && brief.state !== "ready_for_review") {
+    throw new Error("only an unreviewed creator brief can be deleted");
+  }
+}
