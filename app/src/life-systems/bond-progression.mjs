@@ -3,9 +3,14 @@ const GAINS = Object.freeze({
   greet: 1, pet: 2, feed: 2, play: 3, train: 2, comfort: 3, neglect: -1,
 });
 
+function validTimestamp(value) {
+  return Number.isSafeInteger(value) && value >= 0
+    && Number.isFinite(new Date(value).getTime());
+}
+
 export function applyBondEvent(bond, event, at = Date.now()) {
   if (!Object.hasOwn(GAINS, event) || !Number.isFinite(bond) || bond < 0 || bond > 100
-    || !Number.isSafeInteger(at) || at < 0) {
+    || !validTimestamp(at)) {
     throw new TypeError("invalid bond event");
   }
   const score = cap(bond + GAINS[event]);
