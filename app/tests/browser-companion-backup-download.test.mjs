@@ -6,8 +6,16 @@ import ts from "typescript";
 
 const source = readFileSync(new URL("../src/browser-download.ts", import.meta.url), "utf8");
 const javascript = ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText;
+
+function loadHelper(dom) {
+  const helper = { exports: {} };
+  new Function("module", "exports", "Blob", "URL", "document", "window", javascript)(
+    helper, helper.exports, dom.window.Blob, dom.window.URL, dom.window.document, dom.window,
+  );
+  return helper.exports;
+}
 
 test("browser backup keeps its object URL alive until after the anchor click", () => {
   const dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", runScripts: "outside-only" });
@@ -27,8 +35,8 @@ test("browser backup keeps its object URL alive until after the anchor click", (
   dom.window.HTMLAnchorElement.prototype.click = function () {
     clicked = this.isConnected && this.download === "bean-lyf-companions.json";
   };
-  dom.window.eval(javascript + "\nwindow.downloadJsonFile = downloadJsonFile;");
-  dom.window.downloadJsonFile("bean-lyf-companions.json", "{\"format\":\"bean-lyf-companions\"}");
+  const { downloadJsonFile } = loadHelper(dom);
+  downloadJsonFile("bean-lyf-companions.json", "{\"format\":\"bean-lyf-companions\"}");
 
   assert.equal(clicked, true);
   assert.equal(created.length, 1);
@@ -48,8 +56,8 @@ test("browser backup rejects invalid filenames before creating an object URL", (
   let created = 0;
   dom.window.URL.createObjectURL = () => { created += 1; return "blob:test"; };
   dom.window.URL.revokeObjectURL = () => {};
-  dom.window.eval(javascript + "\nwindow.downloadJsonFile = downloadJsonFile;");
-  assert.throws(() => dom.window.downloadJsonFile(" ", "{}"), /invalid local JSON download/);
+  const { downloadJsonFile } = loadHelper(dom);
+  assert.throws(() => downloadJsonFile(" ", "{}"), /invalid local JSON download/);
   assert.equal(created, 0);
   dom.window.close();
 });
