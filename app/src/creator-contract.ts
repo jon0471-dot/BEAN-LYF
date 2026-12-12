@@ -225,7 +225,10 @@ export function isSafeRelativeAssetPath(value: unknown): value is string {
   if (value.startsWith("/") || value.startsWith("\\") || value.includes("\\")
     || value.includes(":") || /[\u0000-\u001f\u007f]/.test(value)) return false;
   const segments = value.split("/");
-  return segments.every((part) => part.length > 0 && part !== "." && part !== "..")
+  const windowsDeviceName = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
+  return segments.every((part) => part.length > 0 && part !== "." && part !== ".."
+    && !part.endsWith(".") && !part.endsWith(" ")
+    && !windowsDeviceName.test(part))
     && !/%2f|%5c/i.test(value);
 }
 
