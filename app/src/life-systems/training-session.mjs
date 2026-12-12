@@ -15,7 +15,6 @@ export function startTraining(state, skill, minutes = 5) {
 
 export function finishTraining(session, success) {
   if (!session || session.status !== "active" || typeof success !== "boolean"
-    || typeof session.skill !== "string" || !session.skill.trim()
     || !Number.isInteger(session.minutes) || session.minutes < 1 || session.minutes > 30) {
     throw new TypeError("invalid training completion");
   }
