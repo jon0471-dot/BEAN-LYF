@@ -1,13 +1,18 @@
+const MAX_TOY_PREFERENCES = 100;
+
 function isRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function readPlays(value) {
   if (value === undefined) return Object.create(null);
-  if (!isRecord(value)) throw new TypeError("invalid toy preference profile");
+  if (!isRecord(value) || Object.keys(value).length > MAX_TOY_PREFERENCES) {
+    throw new TypeError("invalid toy preference profile");
+  }
   const plays = Object.create(null);
   for (const [id, count] of Object.entries(value)) {
-    if (!id.trim() || id.length > 128 || !Number.isSafeInteger(count) || count < 0) {
+    if (!id.trim() || id !== id.trim() || id.length > 128
+      || !Number.isSafeInteger(count) || count < 0) {
       throw new TypeError("invalid toy play count");
     }
     plays[id] = count;
@@ -16,10 +21,15 @@ function readPlays(value) {
 }
 
 export function recordToyPlay(profile, toyId, completed = true) {
-  if (!isRecord(profile) || typeof toyId !== "string" || !toyId.trim() || toyId.length > 128
-    || typeof completed !== "boolean") throw new TypeError("invalid toy play");
+  if (!isRecord(profile) || typeof toyId !== "string" || !toyId.trim()
+    || toyId !== toyId.trim() || toyId.length > 128 || typeof completed !== "boolean") {
+    throw new TypeError("invalid toy play");
+  }
   const plays = readPlays(profile.plays);
   if (completed) {
+    if (!Object.hasOwn(plays, toyId) && Object.keys(plays).length >= MAX_TOY_PREFERENCES) {
+      throw new Error("toy preference history is full");
+    }
     const next = (plays[toyId] ?? 0) + 1;
     if (!Number.isSafeInteger(next)) throw new RangeError("toy play count would overflow");
     plays[toyId] = next;
@@ -34,7 +44,8 @@ export function recordToyPlay(profile, toyId, completed = true) {
 }
 
 export function toyRecommendation(profile, available) {
-  if (!Array.isArray(available) || available.some((id) => typeof id !== "string" || !id.trim() || id.length > 128)) {
+  if (!Array.isArray(available) || available.length > MAX_TOY_PREFERENCES
+    || available.some((id) => typeof id !== "string" || !id.trim() || id !== id.trim() || id.length > 128)) {
     throw new TypeError("available toys required");
   }
   const plays = readPlays(profile?.plays);
