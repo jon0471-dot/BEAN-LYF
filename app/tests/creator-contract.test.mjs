@@ -135,3 +135,32 @@ test('creator briefs are reviewable and reject unsupported style or invalid refe
     ...brief, referenceAssetIds: ['bad id'],
   }).valid, false);
 });
+
+test("creator profile timestamps must be chronologically ordered", () => {
+  assert.equal(api.validateCharacterProfileV1({
+    ...profile, createdAt: "2026-12-09T00:00:00.000Z", updatedAt: "2026-12-08T00:00:00.000Z",
+  }).valid, false);
+});
+
+test("version createdAt must match the saved profile snapshot timestamp", () => {
+  const version = {
+    characterId: profile.id, version: profile.currentVersion,
+    profileSnapshot: profile, reviewState: "draft", createdAt: timestamp,
+  };
+  assert.equal(api.validateCharacterVersionV1(version).valid, true);
+  assert.equal(api.validateCharacterVersionV1({ ...version, createdAt: "2026-12-09T00:00:00.000Z" }).valid, false);
+});
+
+test("creator briefs enforce native unlinked-reference and timestamp rules", () => {
+  const brief = {
+    schemaVersion: 1, id: "brief-001", name: "Miso", subjectKind: "creature",
+    description: "A cloud fox.", appearance: profile.appearance,
+    artDirection: profile.artDirection, referenceAssetIds: [], state: "draft",
+    createdAt: timestamp, updatedAt: timestamp,
+  };
+  assert.equal(api.validateCreatorBriefV1(brief).valid, true);
+  assert.equal(api.validateCreatorBriefV1({ ...brief, referenceAssetIds: ["asset-1"] }).valid, false);
+  assert.equal(api.validateCreatorBriefV1({
+    ...brief, createdAt: "2026-12-09T00:00:00.000Z", updatedAt: timestamp,
+  }).valid, false);
+});
