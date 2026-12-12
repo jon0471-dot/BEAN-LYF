@@ -547,7 +547,7 @@ pub(crate) fn validate_required_columns(
     Ok(())
 }
 
-fn open_database(data_dir: &PathBuf) -> Result<Connection, Box<dyn std::error::Error>> {
+fn open_database(data_dir: &Path) -> Result<Connection, Box<dyn std::error::Error>> {
     fs::create_dir_all(data_dir)?;
     let database_path = data_dir.join("bean-lyf.sqlite3");
     let connection = Connection::open(database_path)?;
@@ -2686,26 +2686,39 @@ mod tests {
     fn native_companion_interaction_count_saturates_at_sqlite_integer_max() {
         let root = tempfile::tempdir().unwrap();
         let mut connection = super::open_database(root.path()).unwrap();
-        connection.execute(
-            "INSERT INTO companions
-             (id, name, appearance, personality, purpose, accent, is_active, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, 'created', 'updated')",
-            rusqlite::params!["counter-max", "Miso", "silver fox", "gentle", "company", "#c99b52"],
-        ).unwrap();
-        connection.execute(
-            "INSERT INTO companion_state
-             (companion_id, resting, interaction_count, last_interacted_at, updated_at)
-             VALUES (?1, 0, ?2, NULL, 'updated')",
-            rusqlite::params!["counter-max", i64::MAX],
-        ).unwrap();
+        connection
+            .execute(
+                "INSERT INTO companions
+                 (id, name, appearance, personality, purpose, accent, is_active, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, 'created', 'updated')",
+                rusqlite::params![
+                    "counter-max",
+                    "Miso",
+                    "silver fox",
+                    "gentle",
+                    "company",
+                    "#c99b52"
+                ],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO companion_state
+                 (companion_id, resting, interaction_count, last_interacted_at, updated_at)
+                 VALUES (?1, 0, ?2, NULL, 'updated')",
+                rusqlite::params!["counter-max", i64::MAX],
+            )
+            .unwrap();
 
         record_interaction_state(&mut connection, "counter-max").unwrap();
 
-        let count: i64 = connection.query_row(
-            "SELECT interaction_count FROM companion_state WHERE companion_id = ?1",
-            ["counter-max"],
-            |row| row.get(0),
-        ).unwrap();
+        let count: i64 = connection
+            .query_row(
+                "SELECT interaction_count FROM companion_state WHERE companion_id = ?1",
+                ["counter-max"],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(count, i64::MAX);
         let companion = super::read_companions(&connection).unwrap().remove(0);
         assert_eq!(companion.interaction_count, i64::MAX as u64);
