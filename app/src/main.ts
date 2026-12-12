@@ -1,6 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import "./styles.css";
 import { analyzePersonality } from "./behavior";
+import { normalizeBrowserCompanionRuntimeState } from "./browser-companion-state";
 import { applyLocalFriendVisit, applyLocalHomeTheme, applyLocalPetAction, applyLocalRoutine, readBrowserJsonArray, readBrowserPetLifeSnapshot, saveBrowserPetLifeSnapshots, type PetLifeSnapshot } from "./pet-life";
 import { bindCreatorStudio, bindMyCharacters, creatorStudioPageMarkup, myCharactersPageMarkup, prepareCreatorEdit } from "./creator-studio";
 
@@ -139,7 +140,8 @@ function isBrowserCompanionRecord(value: unknown): value is Companion {
     && typeof item.accent === "string" && /^#[0-9a-fA-F]{6}$/.test(item.accent)
     && typeof item.isActive === "boolean"
     && boundedString(item.createdAt, 80)
-    && boundedString(item.updatedAt, 80);
+    && boundedString(item.updatedAt, 80)
+    && normalizeBrowserCompanionRuntimeState(item) !== null;
 }
 
 function saveBrowserCompanions(next: Companion[]): void {
@@ -171,9 +173,7 @@ async function refreshData(): Promise<void> {
     }
     companions = saved.map((item) => ({
       ...item,
-      resting: item.resting === true,
-      interactionCount: Number.isSafeInteger(item.interactionCount) && item.interactionCount >= 0 ? item.interactionCount : 0,
-      lastInteractedAt: typeof item.lastInteractedAt === "string" ? item.lastInteractedAt : null,
+      ...normalizeBrowserCompanionRuntimeState(item)!,
     }));
     browserCompanionStoreHealthy = true;
   } catch (error) {
