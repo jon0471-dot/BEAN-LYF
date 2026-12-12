@@ -9,7 +9,7 @@ const javascript = ts.transpileModule(source, {
 }).outputText;
 const module = { exports: {} };
 new Function("module", "exports", javascript)(module, module.exports);
-const { defaultPetLife, applyLocalPetAction, applyLocalRoutine } = module.exports;
+const { defaultPetLife, applyLocalPetAction, applyLocalRoutine, applyLocalFriendVisit } = module.exports;
 const U32_MAX = 0xffff_ffff;
 
 test("routine editor rejects NaN, fractional and non-finite values", () => {
@@ -48,4 +48,25 @@ test("browser toy count saturates at the native u32 maximum", () => {
   assert.equal(applyLocalPetAction(state, "play_toy", "ball").toyPlayCount, U32_MAX);
   state.toyPlayCount = U32_MAX - 1;
   assert.equal(applyLocalPetAction(state, "play_toy", "ball").toyPlayCount, U32_MAX);
+});
+
+test("browser socialization rejects an additional friend when the 100-entry list is full", () => {
+  const state = defaultPetLife();
+  state.friends = Array.from({ length: 100 }, (_, index) => ({
+    companionId: `friend-${index}`, name: `Friend ${index}`, affinity: 1,
+  }));
+  assert.throws(
+    () => applyLocalPetAction(state, "socialize", undefined, { id: "new-friend", name: "New friend" }),
+    /friend list is full/,
+  );
+});
+
+test("reciprocal browser friend visit rejects malformed identities and a full friend list", () => {
+  const state = defaultPetLife();
+  assert.throws(() => applyLocalFriendVisit(state, { id: "   ", name: "Miso" }), /valid companion identity/);
+  assert.throws(() => applyLocalFriendVisit(state, { id: "owner", name: " " }), /valid companion identity/);
+  state.friends = Array.from({ length: 100 }, (_, index) => ({
+    companionId: `friend-${index}`, name: `Friend ${index}`, affinity: 1,
+  }));
+  assert.throws(() => applyLocalFriendVisit(state, { id: "owner", name: "Miso" }), /friend list is full/);
 });
