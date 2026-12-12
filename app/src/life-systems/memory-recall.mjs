@@ -18,7 +18,7 @@ export function rankMemories(memories, query, limit = 5) {
   if (memories.some((memory) => !validMemory(memory))) {
     throw new TypeError("memory list contains an invalid record");
   }
-  const terms = [...new Set(query.toLowerCase().match(/[\\p{L}\\p{N}]{2,}/gu) ?? [])];
+  const terms = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [])];
   if (!terms.length) return [];
   return memories.map((memory) => ({
     memory,
