@@ -184,3 +184,14 @@ test("missing companion list is not silently initialized by a behavior update", 
   assert.throws(() => updateBrowserCompanionRecord(storage, "one", (item) => item), /not found/);
   assert.equal(storage.getItem("bean-lyf-companions"), null);
 });
+
+test("companion updates cannot replace the target record's immutable ID", () => {
+  const original = JSON.stringify([validCompanion("one"), validCompanion("two", "Pip")]);
+  const storage = memoryStorage(original);
+  assert.throws(
+    () => updateBrowserCompanionRecord(storage, "one", (record) => ({ ...record, id: "two" })),
+    /cannot change identity/,
+  );
+  assert.equal(storage.getItem("bean-lyf-companions"), original);
+});
+
