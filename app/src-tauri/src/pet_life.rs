@@ -1269,6 +1269,7 @@ mod tests {
         assert_eq!(restored.experience, 0);
         assert_eq!(snapshot(&db, "one").unwrap().level, 50);
     }
+
     #[test]
     fn socialize_rejects_a_101st_primary_friend_without_persisting_the_visit() {
         let db = db_with_two_pets();
