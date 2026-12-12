@@ -10,11 +10,19 @@ function validateRates(rates) {
     throw new TypeError("invalid need decay rates");
   }
   for (const field of NEED_FIELDS) {
-    if (Object.hasOwn(rates, field)
-      && (!Number.isFinite(rates[field]) || rates[field] < 0)) {
+    if (Object.hasOwn(rates, field) && (!Number.isFinite(rates[field]) || rates[field] < 0)) {
       throw new TypeError(`invalid ${field} decay rate`);
     }
   }
+}
+
+function readNeed(needs, field) {
+  if (!Object.hasOwn(needs, field)) return 50;
+  const value = needs[field];
+  if (!Number.isFinite(value) || value < 0 || value > 100) {
+    throw new TypeError(`invalid ${field} meter`);
+  }
+  return value;
 }
 
 export function simulateNeeds(needs, elapsedMinutes, rates = {}) {
@@ -22,13 +30,12 @@ export function simulateNeeds(needs, elapsedMinutes, rates = {}) {
     throw new TypeError("invalid needs interval");
   }
   validateRates(rates);
-  const bounded = (value) => Number.isFinite(value) ? clamp(value) : 50;
   const minutes = Math.min(elapsedMinutes, 60 * 24 * 30);
   return Object.freeze({
-    hunger: clamp(bounded(needs.hunger) - (rates.hunger ?? 0.22) * minutes),
-    energy: clamp(bounded(needs.energy) - (rates.energy ?? 0.12) * minutes),
-    fun: clamp(bounded(needs.fun) - (rates.fun ?? 0.16) * minutes),
-    cleanliness: clamp(bounded(needs.cleanliness) - (rates.cleanliness ?? 0.08) * minutes),
+    hunger: clamp(readNeed(needs, "hunger") - (rates.hunger ?? 0.22) * minutes),
+    energy: clamp(readNeed(needs, "energy") - (rates.energy ?? 0.12) * minutes),
+    fun: clamp(readNeed(needs, "fun") - (rates.fun ?? 0.16) * minutes),
+    cleanliness: clamp(readNeed(needs, "cleanliness") - (rates.cleanliness ?? 0.08) * minutes),
   });
 }
 
@@ -37,6 +44,8 @@ export function satisfyNeed(needs, need, amount) {
     || !Number.isFinite(amount) || amount < 0) {
     throw new TypeError("invalid need action");
   }
-  const current = Number.isFinite(needs[need]) ? needs[need] : 0;
-  return Object.freeze({ ...needs, [need]: clamp(current + Math.min(amount, 100)) });
+  return Object.freeze({
+    ...needs,
+    [need]: clamp(readNeed(needs, need) + Math.min(amount, 100)),
+  });
 }
