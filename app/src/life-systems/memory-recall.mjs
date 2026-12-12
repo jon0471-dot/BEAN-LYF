@@ -1,18 +1,13 @@
-function validMemory(memory) {
+function validMemoryTimestamp(memory) {
   return memory !== null && typeof memory === "object" && !Array.isArray(memory)
-    && typeof memory.text === "string" && Number.isSafeInteger(memory.createdAt)
-    && memory.createdAt >= 0 && Number.isFinite(new Date(memory.createdAt).getTime());
-}
-
-function validateMemories(memories) {
-  if (!Array.isArray(memories) || memories.some((memory) => !validMemory(memory))) {
-    throw new TypeError("memory list contains an invalid record");
-  }
+    && Number.isSafeInteger(memory.createdAt) && memory.createdAt >= 0
+    && Number.isFinite(new Date(memory.createdAt).getTime());
 }
 
 export function rankMemories(memories, query, limit = 5) {
-  validateMemories(memories);
-  if (typeof query !== "string" || !Number.isInteger(limit) || limit < 1 || limit > 20) {
+  if (!Array.isArray(memories) || memories.some((memory) =>
+    !validMemoryTimestamp(memory) || typeof memory.text !== "string")
+    || typeof query !== "string" || !Number.isInteger(limit) || limit < 1 || limit > 20) {
     throw new TypeError("invalid memory search");
   }
   const terms = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [])];
@@ -27,7 +22,9 @@ export function rankMemories(memories, query, limit = 5) {
 }
 
 export function pruneMemories(memories, max = 100) {
-  validateMemories(memories);
-  if (!Number.isInteger(max) || max < 0) throw new TypeError("invalid memory retention");
+  if (!Array.isArray(memories) || memories.some((memory) => !validMemoryTimestamp(memory))
+    || !Number.isInteger(max) || max < 0) {
+    throw new TypeError("invalid memory retention");
+  }
   return [...memories].sort((left, right) => right.createdAt - left.createdAt).slice(0, max);
 }
