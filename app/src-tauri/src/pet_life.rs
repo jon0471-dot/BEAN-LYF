@@ -1278,7 +1278,8 @@ mod tests {
             db.execute(
                 "INSERT INTO companions(id,name) VALUES (?1,?2)",
                 params![friend_id, format!("Friend {index}")],
-            ).unwrap();
+            )
+            .unwrap();
             state.friends.push(Friendship {
                 companion_id: friend_id,
                 name: format!("Friend {index}"),
@@ -1301,7 +1302,8 @@ mod tests {
             db.execute(
                 "INSERT INTO companions(id,name) VALUES (?1,?2)",
                 params![friend_id, format!("Friend {index}")],
-            ).unwrap();
+            )
+            .unwrap();
             state.friends.push(Friendship {
                 companion_id: friend_id,
                 name: format!("Friend {index}"),
