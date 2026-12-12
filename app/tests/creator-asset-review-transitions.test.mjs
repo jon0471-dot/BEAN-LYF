@@ -1,0 +1,4 @@
+import test from "node:test";import assert from "node:assert/strict";import {transitionAssetReview,canDeleteReviewedAsset} from "../src/creator-systems/asset-review-transitions.mjs";
+test("approval requires verified bytes and consent",()=>{assert.throws(()=>transitionAssetReview("pending_review","approved"),/verified/);assert.throws(()=>transitionAssetReview("pending_review","approved",{hasVerifiedBytes:true,hasConsent:false}),/consent/);assert.deepEqual(transitionAssetReview("pending_review","approved",{hasVerifiedBytes:true}),{from:"pending_review",to:"approved"});});
+test("invalid state jumps are rejected",()=>assert.throws(()=>transitionAssetReview("draft","approved",{hasVerifiedBytes:true}),/not allowed/));
+test("approved assets are protected from ordinary deletion",()=>{assert.equal(canDeleteReviewedAsset("approved"),false);assert.equal(canDeleteReviewedAsset("draft"),true);});
