@@ -1,0 +1,118 @@
+name: Keep open PR branches current
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: sync-open-pr-branches
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Merge main into open PR branches
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Update same-repository PR branches and dispatch acceptance
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const baseSha = context.sha;
+            const updated = [];
+            const blocked = [];
+            const skipped = [];
+            let page = 1;
+
+            while (true) {
+              const { data: prs } = await github.rest.pulls.list({
+                owner,
+                repo,
+                state: "open",
+                base: "main",
+                per_page: 100,
+                page,
+              });
+
+              for (const pr of prs) {
+                if (pr.head.repo?.full_name !== `${owner}/${repo}` || pr.head.ref === "main") {
+                  skipped.push(pr.number);
+                  continue;
+                }
+                if (pr.base.sha === baseSha) {
+                  skipped.push(pr.number);
+                  continue;
+                }
+
+                try {
+                  await github.rest.pulls.updateBranch({
+                    owner,
+                    repo,
+                    pull_number: pr.number,
+                    expected_head_sha: pr.head.sha,
+                  });
+
+                  let refreshed = null;
+                  for (let attempt = 0; attempt < 20; attempt += 1) {
+                    await new Promise((resolve) => setTimeout(resolve, 1500));
+                    const response = await github.rest.pulls.get({
+                      owner,
+                      repo,
+                      pull_number: pr.number,
+                    });
+                    refreshed = response.data;
+                    if (refreshed.base.sha === baseSha && refreshed.head.sha !== pr.head.sha) {
+                      break;
+                    }
+                  }
+
+                  if (!refreshed || refreshed.base.sha !== baseSha || refreshed.head.sha === pr.head.sha) {
+                    core.warning(`PR #${pr.number}: update was accepted but the new branch head was not confirmed; acceptance dispatch skipped.`);
+                    blocked.push(pr.number);
+                    continue;
+                  }
+
+                  await github.rest.actions.createWorkflowDispatch({
+                    owner,
+                    repo,
+                    workflow_id: "windows-desktop.yml",
+                    ref: refreshed.head.ref,
+                  });
+                  await github.rest.actions.createWorkflowDispatch({
+                    owner,
+                    repo,
+                    workflow_id: "android-mobile-acceptance.yml",
+                    ref: refreshed.head.ref,
+                  });
+
+                  updated.push(pr.number);
+                  core.info(`PR #${pr.number}: merged latest main into ${refreshed.head.ref} and dispatched Windows/Android acceptance.`);
+                } catch (error) {
+                  if (error.status === 409 || error.status === 422) {
+                    core.warning(`PR #${pr.number}: branch could not be updated automatically (conflict, concurrent head change, or GitHub validation). Manual resolution is required. ${error.message}`);
+                    blocked.push(pr.number);
+                    continue;
+                  }
+                  throw error;
+                }
+              }
+
+              if (prs.length < 100) break;
+              page += 1;
+            }
+
+            core.summary
+              .addHeading("Open PR branch sync")
+              .addTable([
+                [{ data: "Result", header: true }, { data: "PRs", header: true }],
+                ["Updated and tested", updated.length ? updated.map((n) => `#${n}`).join(", ") : "None"],
+                ["Needs manual conflict resolution", blocked.length ? blocked.map((n) => `#${n}`).join(", ") : "None"],
+                ["Already current or external branch", skipped.length ? skipped.map((n) => `#${n}`).join(", ") : "None"],
+              ])
+              .write();
