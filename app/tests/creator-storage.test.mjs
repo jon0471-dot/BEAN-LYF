@@ -227,3 +227,31 @@ test("reviewed creator briefs cannot be deleted from browser preview", () => {
   assert.throws(() => assertCreatorBriefDeletable({ id: "approved", state: "approved" }), /only an unreviewed/);
   assert.throws(() => assertCreatorBriefDeletable({ id: "rejected", state: "rejected" }), /only an unreviewed/);
 });
+
+
+test("duplicate Creator record IDs reject the entire collection without rewriting bytes", () => {
+  const original = JSON.stringify([{ id: "character-1" }, { id: "character-1" }]);
+  const storage = memoryStorage([["characters", original]]);
+  assert.throws(() => readBrowserRecords(storage, "characters", () => true), /duplicate identities/);
+  assert.equal(storage.getItem("characters"), original);
+});
+
+test("duplicate character/version composite identities reject the entire history", () => {
+  const original = JSON.stringify([
+    { characterId: "character-1", version: 2 },
+    { characterId: "character-1", version: 2 },
+  ]);
+  const storage = memoryStorage([["versions", original]]);
+  assert.throws(() => readBrowserRecords(storage, "versions", () => true), /duplicate character version identities/);
+  assert.equal(storage.getItem("versions"), original);
+});
+
+test("same version number remains valid for different character identities", () => {
+  const original = JSON.stringify([
+    { characterId: "character-1", version: 1 },
+    { characterId: "character-2", version: 1 },
+  ]);
+  const storage = memoryStorage([["versions", original]]);
+  assert.equal(readBrowserRecords(storage, "versions", () => true).length, 2);
+  assert.equal(storage.getItem("versions"), original);
+});
