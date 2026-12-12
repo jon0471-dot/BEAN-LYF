@@ -185,3 +185,21 @@ test("incomplete rollback is reported explicitly", () => {
     {key:"versions",value:"new"},
   ]), /rollback was incomplete/);
 });
+
+test("brief updates preserve immutable creation identity and reject reviewed state", () => {
+  const { assertCreatorBriefUpdate } = module.exports;
+  const current = { id: "brief-1", createdAt: "2026-12-08T00:00:00.000Z", updatedAt: "2026-12-09T00:00:00.000Z", state: "draft" };
+  assert.doesNotThrow(() => assertCreatorBriefUpdate(current, { ...current, updatedAt: "2026-12-10T00:00:00.000Z", state: "ready_for_review" }));
+  assert.throws(() => assertCreatorBriefUpdate(current, { ...current, id: "other" }), /identity is immutable/);
+  assert.throws(() => assertCreatorBriefUpdate(current, { ...current, createdAt: "2026-12-09T00:00:00.000Z" }), /createdAt is immutable/);
+  assert.throws(() => assertCreatorBriefUpdate(current, { ...current, updatedAt: "2026-12-08T23:59:00.000Z" }), /cannot move backwards/);
+  assert.throws(() => assertCreatorBriefUpdate({ ...current, state: "approved" }, { ...current, state: "draft" }), /cannot be overwritten/);
+});
+
+test("reviewed creator briefs cannot be deleted from browser preview", () => {
+  const { assertCreatorBriefDeletable } = module.exports;
+  assert.doesNotThrow(() => assertCreatorBriefDeletable({ id: "draft", state: "draft" }));
+  assert.doesNotThrow(() => assertCreatorBriefDeletable({ id: "pending", state: "ready_for_review" }));
+  assert.throws(() => assertCreatorBriefDeletable({ id: "approved", state: "approved" }), /only an unreviewed/);
+  assert.throws(() => assertCreatorBriefDeletable({ id: "rejected", state: "rejected" }), /only an unreviewed/);
+});
