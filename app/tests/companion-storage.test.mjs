@@ -184,3 +184,24 @@ test("missing companion list is not silently initialized by a behavior update", 
   assert.throws(() => updateBrowserCompanionRecord(storage, "one", (item) => item), /not found/);
   assert.equal(storage.getItem("bean-lyf-companions"), null);
 });
+
+test("browser interaction counters saturate at the largest safe integer", () => {
+  const { incrementInteractionCount } = helperModule.exports;
+  assert.equal(incrementInteractionCount(undefined), 1);
+  assert.equal(incrementInteractionCount(-1), 1);
+  assert.equal(incrementInteractionCount(4), 5);
+  assert.equal(incrementInteractionCount(Number.MAX_SAFE_INTEGER - 1), Number.MAX_SAFE_INTEGER);
+  assert.equal(incrementInteractionCount(Number.MAX_SAFE_INTEGER), Number.MAX_SAFE_INTEGER);
+  assert.equal(incrementInteractionCount(Number.MAX_SAFE_INTEGER + 1), 1);
+});
+
+test("recording an interaction at the maximum browser count remains persistable", () => {
+  const original = JSON.stringify([validCompanion("max", "Max")]);
+  const storage = memoryStorage(original);
+  updateBrowserCompanionRecord(storage, "max", (record) => ({
+    ...record,
+    interactionCount: helperModule.exports.incrementInteractionCount(Number.MAX_SAFE_INTEGER),
+  }));
+  const saved = JSON.parse(storage.getItem("bean-lyf-companions"));
+  assert.equal(saved[0].interactionCount, Number.MAX_SAFE_INTEGER);
+});
