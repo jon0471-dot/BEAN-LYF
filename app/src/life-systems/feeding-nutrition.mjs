@@ -11,16 +11,21 @@ function validNeed(value) {
 
 export function applyMeal(needs, meal, lastMealAt, now = Date.now()) {
   if (!Object.hasOwn(MEALS, meal) || !needs || typeof needs !== "object" || Array.isArray(needs)
+    || !Object.hasOwn(needs, "hunger") || !Object.hasOwn(needs, "fun")
     || !validNeed(needs.hunger) || !validNeed(needs.fun)
     || !Number.isSafeInteger(now) || now < 0) {
     throw new TypeError("invalid meal");
   }
+
   if (lastMealAt !== null && lastMealAt !== undefined) {
     if (!Number.isSafeInteger(lastMealAt) || lastMealAt < 0) {
       throw new TypeError("invalid previous meal timestamp");
     }
-    if (now - lastMealAt < MEAL_COOLDOWN_MS) throw new Error("meal cooldown active");
+    if (now - lastMealAt < MEAL_COOLDOWN_MS) {
+      throw new Error("meal cooldown active");
+    }
   }
+
   const values = MEALS[meal];
   return Object.freeze({
     needs: {
@@ -34,6 +39,8 @@ export function applyMeal(needs, meal, lastMealAt, now = Date.now()) {
 }
 
 export function mealSuggestion(hunger) {
-  if (!validNeed(hunger)) throw new TypeError("hunger must be between 0 and 100");
+  if (!validNeed(hunger)) {
+    throw new TypeError("hunger must be between 0 and 100");
+  }
   return hunger < 20 ? "meal" : hunger < 55 ? "snack" : "no-meal-needed";
 }
