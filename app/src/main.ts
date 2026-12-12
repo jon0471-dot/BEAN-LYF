@@ -2,6 +2,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { downloadJsonFile } from "./browser-download";
 import "./styles.css";
 import { analyzePersonality } from "./behavior";
+import { createLatestElementRequestGuard } from "./latest-element-request";
 import { normalizeBrowserCompanionRuntimeState } from "./browser-companion-state";
 import { applyLocalFriendVisit, applyLocalHomeTheme, applyLocalPetAction, applyLocalRoutine, readBrowserJsonArray, readBrowserPetLifeSnapshot, saveBrowserPetLifeSnapshots, type PetLifeSnapshot } from "./pet-life";
 import { bindCreatorStudio, bindMyCharacters, creatorStudioPageMarkup, myCharactersPageMarkup, prepareCreatorEdit } from "./creator-studio";
@@ -1034,13 +1035,17 @@ function bindArtworkReview(): void {
   if (currentPage === "companions") void showArtworkReview();
 }
 
+const approvedPortraitRequests = createLatestElementRequestGuard<HTMLElement>();
+
 async function renderApprovedPortraits(): Promise<void> {
   if (!isDesktop) return;
   appRoot?.querySelectorAll<HTMLElement>("[data-portrait]").forEach((host) => {
     const companionId = host.dataset.portrait;
     if (!companionId) return;
+    const requestToken = approvedPortraitRequests.begin(host);
     void invoke<ArtworkPreview | null>("portrait_preview", {companionId}).then((portrait) => {
-      if (!portrait || !host.isConnected || host.dataset.portrait !== companionId) return;
+      if (!approvedPortraitRequests.isCurrent(host, requestToken)
+        || !portrait || !host.isConnected || host.dataset.portrait !== companionId) return;
       const img = document.createElement("img");
       img.className = "approved-portrait";
       img.alt = `Approved portrait of ${companions.find((c) => c.id === companionId)?.name ?? "companion"}`;
