@@ -205,14 +205,22 @@ export function applyLocalFriendVisit(
   current: PetLifeSnapshot,
   owner: { id: string; name: string },
 ): PetLifeSnapshot {
-  if (!owner.id || !owner.name.trim()) throw new Error("A companion identity is required");
+  if (!owner || typeof owner.id !== "string" || owner.id !== owner.id.trim()
+    || !owner.id || owner.id.length > 128
+    || typeof owner.name !== "string" || !owner.name.trim() || owner.name.length > 80) {
+    throw new Error("A valid companion identity is required");
+  }
+  const ownerName = owner.name.trim();
   const state = normalizePetLifeSnapshot(current);
   const existing = state.friends.find((entry) => entry.companionId === owner.id);
   if (existing) existing.affinity = clamp(existing.affinity + 5);
-  else state.friends.push({ companionId: owner.id, name: owner.name.slice(0, 80), affinity: 5 });
+  else {
+    if (state.friends.length >= 100) throw new Error("Your companion's friend list is full");
+    state.friends.push({ companionId: owner.id, name: ownerName, affinity: 5 });
+  }
   state.needs.fun = clamp(state.needs.fun + 10);
   state.currentActivity = "visiting a friend";
-  record(state, "A friend visited", "A companion friend stopped by for a visit.", `Spent time with ${owner.name}`);
+  record(state, "A friend visited", "A companion friend stopped by for a visit.", `Spent time with ${ownerName}`);
   refreshMood(state);
   return state;
 }
@@ -545,16 +553,25 @@ export function applyLocalPetAction(
       if (!item) throw new Error("Choose an accessory first");
       state.equippedItems = state.equippedItems.filter((value) => value !== item);
       title = "A comfy change"; detail = "You updated your companion's outfit."; memory = `Removed ${item}`; break;
-    case "socialize":
-      if (!friend) throw new Error("Choose another companion first");
-      if (friend.id === "") throw new Error("Choose another companion first");
+    case "socialize": {
+      if (!friend || typeof friend.id !== "string" || friend.id !== friend.id.trim()
+        || !friend.id || friend.id.length > 128
+        || typeof friend.name !== "string" || !friend.name.trim()
+        || friend.name.length > 80) {
+        throw new Error("Choose a valid companion friend first");
+      }
+      const friendName = friend.name.trim();
       const known = state.friends.find((entry) => entry.companionId === friend.id);
       if (known) known.affinity = clamp(known.affinity + 5);
-      else state.friends.push({ companionId: friend.id, name: friend.name, affinity: 5 });
+      else {
+        if (state.friends.length >= 100) throw new Error("Your companion's friend list is full");
+        state.friends.push({ companionId: friend.id, name: friendName, affinity: 5 });
+      }
       state.needs.fun = clamp(state.needs.fun + 14); state.bond = clamp(state.bond + 1);
-      state.currentActivity = `visiting ${friend.name}`;
-      awardXp(state, 8); title = "A friend visit"; detail = `Your companion spent time with ${friend.name}.`;
-      memory = `Visited ${friend.name}`; break;
+      state.currentActivity = `visiting ${friendName}`;
+      awardXp(state, 8); title = "A friend visit"; detail = `Your companion spent time with ${friendName}.`;
+      memory = `Visited ${friendName}`; break;
+    }
     default: throw new Error("Unsupported pet activity");
   }
   record(state, title, detail, memory);
