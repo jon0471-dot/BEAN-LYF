@@ -1,0 +1,829 @@
+{
+  "schema_version": 1,
+  "created_at": "2026-12-13",
+  "purpose": "Discovery registry of candidate source collections for BEAN LYF's six specialists. This is a source map, not downloaded content or blanket permission to ingest.",
+  "ingestion_rule": "Every dataset/document/asset requires exact version, canonical origin, per-item or per-release license review where applicable, retrieval timestamp, SHA-256, and a recorded ingestion outcome before it can become verified and retrievable.",
+  "source_count": 51,
+  "sources": [
+    {
+      "source_id": "wikidata-structured",
+      "title": "Wikidata structured data",
+      "publisher": "Wikimedia Foundation",
+      "domains": [
+        "shared",
+        "riishe"
+      ],
+      "canonical_url": "https://www.wikidata.org/wiki/Wikidata:Data_access",
+      "license_policy": "CC0-1.0",
+      "review_gate": "verified-source-license",
+      "access_method": "bulk-dump-or-documented-api",
+      "priority": "P0",
+      "notes": "Structured data is CC0. Respect documented access methods and query limits; do not crawl UI pages.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "wikipedia-dumps",
+      "title": "Wikipedia article dumps",
+      "publisher": "Wikimedia Foundation",
+      "domains": [
+        "shared",
+        "riishe"
+      ],
+      "canonical_url": "https://dumps.wikimedia.org/",
+      "license_policy": "CC-BY-SA-4.0",
+      "review_gate": "per-page-attribution-and-share-alike",
+      "access_method": "official-dumps",
+      "priority": "P1",
+      "notes": "Preserve attribution and share-alike obligations; store revision/page lineage.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "common-crawl",
+      "title": "Common Crawl web archive",
+      "publisher": "Common Crawl",
+      "domains": [
+        "shared",
+        "riishe",
+        "giftz"
+      ],
+      "canonical_url": "https://commoncrawl.org/",
+      "license_policy": "varies-by-origin",
+      "review_gate": "per-origin-rights-review",
+      "access_method": "index-and-warc",
+      "priority": "P1",
+      "notes": "Crawl availability is not a license. Review each origin, robots policy and reuse basis.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "crossref-metadata",
+      "title": "Crossref REST metadata",
+      "publisher": "Crossref",
+      "domains": [
+        "shared",
+        "riishe"
+      ],
+      "canonical_url": "https://www.crossref.org/documentation/retrieve-metadata/rest-api/",
+      "license_policy": "metadata-terms-review",
+      "review_gate": "review-provider-terms",
+      "access_method": "documented-api",
+      "priority": "P1",
+      "notes": "Use bibliographic metadata and link to publisher copy; do not assume article full-text rights.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "openalex-metadata",
+      "title": "OpenAlex scholarly metadata",
+      "publisher": "OurResearch",
+      "domains": [
+        "shared",
+        "riishe"
+      ],
+      "canonical_url": "https://docs.openalex.org/",
+      "license_policy": "metadata-terms-review",
+      "review_gate": "review-provider-terms",
+      "access_method": "documented-api-or-snapshot",
+      "priority": "P1",
+      "notes": "Metadata discovery and works graph; check current API/snapshot terms before mirroring.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "arxiv-api",
+      "title": "arXiv API and papers",
+      "publisher": "Cornell University / arXiv",
+      "domains": [
+        "shared",
+        "riishe",
+        "giftz"
+      ],
+      "canonical_url": "https://info.arxiv.org/help/api/index.html",
+      "license_policy": "per-paper-license-check",
+      "review_gate": "review-each-paper",
+      "access_method": "documented-api-and-source-license",
+      "priority": "P1",
+      "notes": "Metadata API is not a blanket full-text reuse license; preserve each paper's license and version.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "pmc-open-access",
+      "title": "PubMed Central Open Access subset",
+      "publisher": "NCBI / NLM",
+      "domains": [
+        "shared",
+        "riishe"
+      ],
+      "canonical_url": "https://pmc.ncbi.nlm.nih.gov/tools/textmining/",
+      "license_policy": "per-article-license",
+      "review_gate": "review-each-article",
+      "access_method": "approved-pmc-cloud-oai-or-eutilities",
+      "priority": "P1",
+      "notes": "Use only PMC-approved automated retrieval interfaces. License terms vary by article; include only eligible items.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "pubmed-eutils",
+      "title": "PubMed E-utilities",
+      "publisher": "NCBI / NLM",
+      "domains": [
+        "shared",
+        "riishe"
+      ],
+      "canonical_url": "https://www.ncbi.nlm.nih.gov/books/NBK25501/",
+      "license_policy": "metadata-and-api-terms",
+      "review_gate": "review-provider-terms",
+      "access_method": "documented-api",
+      "priority": "P1",
+      "notes": "Use for metadata and discovery; verify the license of any linked full text separately.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "nist-publications",
+      "title": "NIST publications",
+      "publisher": "NIST",
+      "domains": [
+        "shared",
+        "giftz",
+        "niiki"
+      ],
+      "canonical_url": "https://www.nist.gov/publications",
+      "license_policy": "government-publication-with-third-party-check",
+      "review_gate": "review-per-document",
+      "access_method": "official-catalog",
+      "priority": "P1",
+      "notes": "Check notices and embedded third-party material before reuse.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "w3c-standards",
+      "title": "W3C standards and notes",
+      "publisher": "W3C",
+      "domains": [
+        "shared",
+        "giftz",
+        "jazmii"
+      ],
+      "canonical_url": "https://www.w3.org/standards/",
+      "license_policy": "w3c-document-license",
+      "review_gate": "review-current-document-notice",
+      "access_method": "official-specifications",
+      "priority": "P1",
+      "notes": "Preserve version and status; distinguish Recommendation, draft and obsolete documents.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "mdn-web-docs",
+      "title": "MDN Web Docs",
+      "publisher": "MDN / Mozilla",
+      "domains": [
+        "giftz",
+        "shared"
+      ],
+      "canonical_url": "https://developer.mozilla.org/",
+      "license_policy": "cc-by-sa-content-code-sample-license-differs",
+      "review_gate": "review-content-and-code-separately",
+      "access_method": "official-documentation",
+      "priority": "P1",
+      "notes": "Do not assume prose and code examples have identical licensing.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "python-docs",
+      "title": "Python documentation",
+      "publisher": "Python Software Foundation",
+      "domains": [
+        "giftz",
+        "shared"
+      ],
+      "canonical_url": "https://docs.python.org/3/",
+      "license_policy": "psf-documentation-license",
+      "review_gate": "review-current-license",
+      "access_method": "official-documentation",
+      "priority": "P0",
+      "notes": "Pin documentation version to the supported Python runtime.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "rust-book",
+      "title": "The Rust Programming Language book",
+      "publisher": "Rust Project",
+      "domains": [
+        "giftz"
+      ],
+      "canonical_url": "https://doc.rust-lang.org/book/",
+      "license_policy": "mit-or-apache-2.0",
+      "review_gate": "verify-repository-license",
+      "access_method": "official-documentation",
+      "priority": "P2",
+      "notes": "Version documentation and examples with the relevant compiler release.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "owasp-cheatsheets",
+      "title": "OWASP Cheat Sheet Series",
+      "publisher": "OWASP Foundation",
+      "domains": [
+        "giftz",
+        "shared"
+      ],
+      "canonical_url": "https://cheatsheetseries.owasp.org/",
+      "license_policy": "cc-by-sa-4.0",
+      "review_gate": "verify-current-repository-license",
+      "access_method": "official-documentation",
+      "priority": "P0",
+      "notes": "Security guidance is time-sensitive; preserve page version and review date.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "mitre-cwe",
+      "title": "Common Weakness Enumeration",
+      "publisher": "MITRE",
+      "domains": [
+        "giftz"
+      ],
+      "canonical_url": "https://cwe.mitre.org/",
+      "license_policy": "terms-review",
+      "review_gate": "review-current-terms",
+      "access_method": "official-catalog",
+      "priority": "P0",
+      "notes": "Use IDs and definitions with version metadata; do not infer that all related materials share terms.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "nvd-cve",
+      "title": "National Vulnerability Database",
+      "publisher": "NIST",
+      "domains": [
+        "giftz"
+      ],
+      "canonical_url": "https://nvd.nist.gov/developers",
+      "license_policy": "government-data-with-third-party-check",
+      "review_gate": "review-record-notices",
+      "access_method": "documented-api",
+      "priority": "P0",
+      "notes": "Prefer CVE identifiers and official API fields; record modification dates and CPE applicability.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "cisa-kev",
+      "title": "Known Exploited Vulnerabilities catalog",
+      "publisher": "CISA",
+      "domains": [
+        "giftz"
+      ],
+      "canonical_url": "https://www.cisa.gov/known-exploited-vulnerabilities-catalog",
+      "license_policy": "government-data-with-third-party-check",
+      "review_gate": "review-feed-notices",
+      "access_method": "official-json-catalog",
+      "priority": "P0",
+      "notes": "Keep due dates and catalog update times; never infer that absence means safety.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "kubernetes-docs",
+      "title": "Kubernetes documentation",
+      "publisher": "Cloud Native Computing Foundation",
+      "domains": [
+        "giftz"
+      ],
+      "canonical_url": "https://kubernetes.io/docs/",
+      "license_policy": "cc-by-4.0",
+      "review_gate": "verify-current-repository-license",
+      "access_method": "official-documentation",
+      "priority": "P2",
+      "notes": "Keep Kubernetes version explicit; commands must be validated against the target cluster.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "github-docs",
+      "title": "GitHub Docs",
+      "publisher": "GitHub",
+      "domains": [
+        "giftz",
+        "riishe"
+      ],
+      "canonical_url": "https://docs.github.com/",
+      "license_policy": "content-license-review",
+      "review_gate": "review-terms-and-code-samples",
+      "access_method": "official-documentation",
+      "priority": "P1",
+      "notes": "Separate API behaviour from user-contributed repository content; pin API version.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "github-api",
+      "title": "GitHub REST and GraphQL APIs",
+      "publisher": "GitHub",
+      "domains": [
+        "giftz"
+      ],
+      "canonical_url": "https://docs.github.com/en/rest",
+      "license_policy": "api-terms",
+      "review_gate": "review-provider-terms",
+      "access_method": "official-api-reference",
+      "priority": "P1",
+      "notes": "Use rate limits, conditional requests and explicit scopes; never store tokens in records.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "codesearchnet",
+      "title": "CodeSearchNet dataset",
+      "publisher": "Microsoft Research",
+      "domains": [
+        "giftz"
+      ],
+      "canonical_url": "https://github.com/github/CodeSearchNet",
+      "license_policy": "per-repository-license",
+      "review_gate": "filter-to-approved-repository-licenses",
+      "access_method": "research-dataset",
+      "priority": "P2",
+      "notes": "Do not treat an aggregate dataset as one license; preserve repository and file attribution.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "the-stack",
+      "title": "The Stack code dataset",
+      "publisher": "BigCode",
+      "domains": [
+        "giftz"
+      ],
+      "canonical_url": "https://huggingface.co/datasets/bigcode/the-stack",
+      "license_policy": "per-repository-license-and-dataset-terms",
+      "review_gate": "use-license-filtered-subsets-only",
+      "access_method": "dataset-hub",
+      "priority": "P2",
+      "notes": "Only approved license-filtered subsets; honor opt-out, attribution and redistribution rules.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "stackoverflow-data",
+      "title": "Stack Exchange public data",
+      "publisher": "Stack Exchange",
+      "domains": [
+        "giftz",
+        "riishe"
+      ],
+      "canonical_url": "https://stackoverflow.com/legal/terms-of-service",
+      "license_policy": "cc-by-sa-and-platform-terms",
+      "review_gate": "review-post-level-attribution-and-current-terms",
+      "access_method": "official-data-dump-or-api",
+      "priority": "P2",
+      "notes": "Preserve author attribution and share-alike requirements; never scrape private or deleted material.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "open-images",
+      "title": "Open Images dataset",
+      "publisher": "Google",
+      "domains": [
+        "laxii",
+        "niiki"
+      ],
+      "canonical_url": "https://storage.googleapis.com/openimages/web/index.html",
+      "license_policy": "per-image-license-and-attribution",
+      "review_gate": "review-image-level-metadata",
+      "access_method": "official-dataset",
+      "priority": "P1",
+      "notes": "Keep image IDs, URLs, creator attribution and each image's license; do not flatten rights to one corpus license.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "wikimedia-commons",
+      "title": "Wikimedia Commons media",
+      "publisher": "Wikimedia Foundation and contributors",
+      "domains": [
+        "laxii",
+        "jazmii",
+        "niiki",
+        "gangzii"
+      ],
+      "canonical_url": "https://commons.wikimedia.org/wiki/Commons:Reusing_content_outside_Wikimedia",
+      "license_policy": "per-file-license",
+      "review_gate": "review-each-file",
+      "access_method": "official-api-or-dump",
+      "priority": "P1",
+      "notes": "Per-file public-domain/Creative Commons conditions, attribution and share-alike must be retained.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "openverse",
+      "title": "Openverse media search",
+      "publisher": "WordPress / Openverse",
+      "domains": [
+        "laxii",
+        "jazmii",
+        "niiki"
+      ],
+      "canonical_url": "https://api.openverse.org/",
+      "license_policy": "per-asset-license",
+      "review_gate": "review-each-asset-and-origin",
+      "access_method": "documented-api",
+      "priority": "P1",
+      "notes": "Discovery index only; verify origin, license, creator and attribution on every asset.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "coco-dataset",
+      "title": "COCO image dataset",
+      "publisher": "COCO Consortium",
+      "domains": [
+        "laxii",
+        "niiki"
+      ],
+      "canonical_url": "https://cocodataset.org/",
+      "license_policy": "source-image-rights-review",
+      "review_gate": "review-underlying-image-terms",
+      "access_method": "official-dataset",
+      "priority": "P2",
+      "notes": "Annotation availability does not automatically grant rights to underlying images.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "polyhaven-assets",
+      "title": "Poly Haven assets",
+      "publisher": "Poly Haven",
+      "domains": [
+        "laxii",
+        "niiki",
+        "jazmii"
+      ],
+      "canonical_url": "https://polyhaven.com/license",
+      "license_policy": "CC0-1.0",
+      "review_gate": "verified-source-license",
+      "access_method": "official-downloads",
+      "priority": "P1",
+      "notes": "Maintain asset IDs and original hashes; record version and asset lineage.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "blender-studio-assets",
+      "title": "Blender Studio open projects and assets",
+      "publisher": "Blender Foundation",
+      "domains": [
+        "laxii",
+        "jazmii",
+        "niiki"
+      ],
+      "canonical_url": "https://studio.blender.org/",
+      "license_policy": "per-project-license",
+      "review_gate": "review-project-level-license",
+      "access_method": "official-project-download",
+      "priority": "P1",
+      "notes": "License can differ across project assets; retain exact project/asset notices.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "hf-datasets",
+      "title": "Hugging Face Datasets Hub",
+      "publisher": "Hugging Face",
+      "domains": [
+        "shared",
+        "riishe",
+        "giftz",
+        "laxii",
+        "jazmii",
+        "niiki",
+        "gangzii"
+      ],
+      "canonical_url": "https://huggingface.co/datasets",
+      "license_policy": "per-dataset-license",
+      "review_gate": "review-dataset-card-and-upstream-origin",
+      "access_method": "dataset-hub",
+      "priority": "P1",
+      "notes": "Hub hosting is not a license grant; require dataset card, provenance, version and upstream terms.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "blender-manual",
+      "title": "Blender manual and API",
+      "publisher": "Blender Foundation",
+      "domains": [
+        "laxii",
+        "jazmii",
+        "niiki"
+      ],
+      "canonical_url": "https://docs.blender.org/manual/en/latest/",
+      "license_policy": "documentation-license-review",
+      "review_gate": "verify-current-docs-license",
+      "access_method": "official-documentation",
+      "priority": "P0",
+      "notes": "Version with Blender release; API changes can break scripts and workflows.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "ffmpeg-docs",
+      "title": "FFmpeg documentation",
+      "publisher": "FFmpeg project",
+      "domains": [
+        "jazmii",
+        "gangzii",
+        "giftz"
+      ],
+      "canonical_url": "https://ffmpeg.org/documentation.html",
+      "license_policy": "documentation-and-code-license-review",
+      "review_gate": "verify-separate-docs-code-licenses",
+      "access_method": "official-documentation",
+      "priority": "P0",
+      "notes": "Record exact FFmpeg version and compile configuration; do not copy code without checking license.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "opentimelineio",
+      "title": "OpenTimelineIO",
+      "publisher": "Academy Software Foundation",
+      "domains": [
+        "jazmii",
+        "giftz"
+      ],
+      "canonical_url": "https://opentimeline.io/",
+      "license_policy": "apache-2.0-project-license",
+      "review_gate": "verify-repository-license",
+      "access_method": "official-docs-and-repository",
+      "priority": "P1",
+      "notes": "Useful for editorial interchange; test schema and adapter versions.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "kdenlive-manual",
+      "title": "Kdenlive manual",
+      "publisher": "KDE",
+      "domains": [
+        "jazmii"
+      ],
+      "canonical_url": "https://docs.kdenlive.org/",
+      "license_policy": "cc-by-sa-documentation",
+      "review_gate": "verify-current-license",
+      "access_method": "official-documentation",
+      "priority": "P2",
+      "notes": "Pin version and distinguish user workflow guidance from current UI labels.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "shotcut-docs",
+      "title": "Shotcut documentation",
+      "publisher": "Meltytech",
+      "domains": [
+        "jazmii"
+      ],
+      "canonical_url": "https://www.shotcut.org/howtos/",
+      "license_policy": "terms-review",
+      "review_gate": "review-site-and-code-license",
+      "access_method": "official-documentation",
+      "priority": "P2",
+      "notes": "Use as linked reference until reuse terms are confirmed.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "mlt-framework",
+      "title": "MLT multimedia framework",
+      "publisher": "MLT project",
+      "domains": [
+        "jazmii",
+        "giftz"
+      ],
+      "canonical_url": "https://www.mltframework.org/",
+      "license_policy": "lgpl-project-license",
+      "review_gate": "verify-docs-and-code-license",
+      "access_method": "official-documentation",
+      "priority": "P2",
+      "notes": "Match behaviour to runtime version and enabled filters.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "smpte-standards",
+      "title": "SMPTE standards",
+      "publisher": "SMPTE",
+      "domains": [
+        "jazmii",
+        "niiki",
+        "gangzii"
+      ],
+      "canonical_url": "https://www.smpte.org/standards",
+      "license_policy": "paid-or-restricted-standard-text",
+      "review_gate": "metadata-and-public-abstracts-only-unless-licensed",
+      "access_method": "official-standards-catalog",
+      "priority": "P2",
+      "notes": "Do not ingest or redistribute paywalled standards without permission.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "openusd",
+      "title": "OpenUSD documentation",
+      "publisher": "Alliance for OpenUSD / Pixar",
+      "domains": [
+        "niiki",
+        "giftz"
+      ],
+      "canonical_url": "https://openusd.org/release/",
+      "license_policy": "apache-2.0-project-license",
+      "review_gate": "verify-repository-license",
+      "access_method": "official-documentation",
+      "priority": "P1",
+      "notes": "Pin USD release and schema versions; verify plugin compatibility.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "khronos",
+      "title": "Khronos specifications",
+      "publisher": "Khronos Group",
+      "domains": [
+        "niiki",
+        "giftz"
+      ],
+      "canonical_url": "https://www.khronos.org/registry/",
+      "license_policy": "specification-terms",
+      "review_gate": "review-each-specification-license",
+      "access_method": "official-specifications",
+      "priority": "P1",
+      "notes": "Use official current specs; distinguish normative text from tutorials.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "opencolorio",
+      "title": "OpenColorIO",
+      "publisher": "Academy Software Foundation",
+      "domains": [
+        "niiki",
+        "jazmii"
+      ],
+      "canonical_url": "https://opencolorio.org/",
+      "license_policy": "bsd-project-license",
+      "review_gate": "verify-repository-license",
+      "access_method": "official-documentation",
+      "priority": "P1",
+      "notes": "Keep config version and colour-space names attached to examples.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "openimageio",
+      "title": "OpenImageIO",
+      "publisher": "Academy Software Foundation",
+      "domains": [
+        "niiki",
+        "laxii"
+      ],
+      "canonical_url": "https://openimageio.readthedocs.io/",
+      "license_policy": "bsd-project-license",
+      "review_gate": "verify-repository-license",
+      "access_method": "official-documentation",
+      "priority": "P2",
+      "notes": "Keep API version and plugin dependencies explicit.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "openexr",
+      "title": "OpenEXR",
+      "publisher": "Academy Software Foundation",
+      "domains": [
+        "niiki",
+        "jazmii"
+      ],
+      "canonical_url": "https://openexr.com/",
+      "license_policy": "bsd-project-license",
+      "review_gate": "verify-repository-license",
+      "access_method": "official-documentation",
+      "priority": "P2",
+      "notes": "Track format version, channels, compression and multipart/multiview behaviour.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "materialx",
+      "title": "MaterialX",
+      "publisher": "Academy Software Foundation",
+      "domains": [
+        "niiki",
+        "laxii"
+      ],
+      "canonical_url": "https://materialx.org/",
+      "license_policy": "apache-2.0-project-license",
+      "review_gate": "verify-repository-license",
+      "access_method": "official-documentation",
+      "priority": "P2",
+      "notes": "Use versioned shader definitions and validate target renderer support.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "openvdb",
+      "title": "OpenVDB",
+      "publisher": "Academy Software Foundation",
+      "domains": [
+        "niiki"
+      ],
+      "canonical_url": "https://www.openvdb.org/",
+      "license_policy": "mozilla-public-license-2.0-project-license",
+      "review_gate": "verify-repository-license",
+      "access_method": "official-documentation",
+      "priority": "P2",
+      "notes": "Distinguish sparse volume representations and major-version changes.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "common-voice",
+      "title": "Mozilla Common Voice speech corpora",
+      "publisher": "Mozilla",
+      "domains": [
+        "gangzii",
+        "riishe"
+      ],
+      "canonical_url": "https://commonvoice.mozilla.org/en/datasets",
+      "license_policy": "CC0-1.0-per-dataset-release",
+      "review_gate": "verify-selected-release-license",
+      "access_method": "official-dataset-download",
+      "priority": "P0",
+      "notes": "Do not attempt to identify speakers. Dataset availability and releases vary by locale; record exact locale/version.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "librispeech",
+      "title": "LibriSpeech ASR benchmark",
+      "publisher": "OpenSLR / corpus maintainers",
+      "domains": [
+        "gangzii"
+      ],
+      "canonical_url": "https://www.openslr.org/12/",
+      "license_policy": "CC-BY-4.0",
+      "review_gate": "verify-current-download-notice",
+      "access_method": "official-dataset-host",
+      "priority": "P1",
+      "notes": "Preserve speaker-independent splits and audiobook source attribution.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "freesound",
+      "title": "Freesound sound library",
+      "publisher": "Freesound",
+      "domains": [
+        "gangzii",
+        "jazmii"
+      ],
+      "canonical_url": "https://freesound.org/help/faq/",
+      "license_policy": "per-sound-license",
+      "review_gate": "review-each-sound-license",
+      "access_method": "official-api-or-download",
+      "priority": "P1",
+      "notes": "CC0, CC-BY and restrictive variants may coexist; never assume one license for the platform.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "librivox",
+      "title": "LibriVox public-domain recordings",
+      "publisher": "LibriVox volunteers",
+      "domains": [
+        "gangzii",
+        "riishe"
+      ],
+      "canonical_url": "https://librivox.org/",
+      "license_policy": "public-domain-check-by-jurisdiction-and-source-work",
+      "review_gate": "review-recording-and-underlying-work",
+      "access_method": "official-catalog",
+      "priority": "P2",
+      "notes": "Public-domain status may vary by jurisdiction; retain narrator and recording metadata.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "fsd50k",
+      "title": "FSD50K sound event dataset",
+      "publisher": "Freesound / dataset authors",
+      "domains": [
+        "gangzii"
+      ],
+      "canonical_url": "https://zenodo.org/records/4060432",
+      "license_policy": "dataset-and-source-asset-review",
+      "review_gate": "verify-official-dataset-card-and-per-file-terms",
+      "access_method": "research-dataset",
+      "priority": "P2",
+      "notes": "Discovery lead only. Verify exact dataset release and underlying source asset licenses before acquisition.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "openslr",
+      "title": "OpenSLR speech datasets",
+      "publisher": "OpenSLR maintainers",
+      "domains": [
+        "gangzii",
+        "riishe"
+      ],
+      "canonical_url": "https://www.openslr.org/",
+      "license_policy": "per-dataset-license",
+      "review_gate": "review-each-dataset-page",
+      "access_method": "dataset-catalog",
+      "priority": "P1",
+      "notes": "Every corpus has its own license, language, speakers and intended-use restrictions.",
+      "status": "discovery_only"
+    },
+    {
+      "source_id": "ebu-tech",
+      "title": "EBU audio loudness resources",
+      "publisher": "European Broadcasting Union",
+      "domains": [
+        "gangzii",
+        "jazmii"
+      ],
+      "canonical_url": "https://tech.ebu.ch/",
+      "license_policy": "standard-and-publication-terms",
+      "review_gate": "licensed-standards-only",
+      "access_method": "official-standards-catalog",
+      "priority": "P2",
+      "notes": "Do not reproduce restricted standards; use public technical notes and references where permitted.",
+      "status": "discovery_only"
+    }
+  ]
+}
