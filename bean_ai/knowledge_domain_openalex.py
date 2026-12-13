@@ -90,7 +90,7 @@ def _date(value: str) -> str:
     value = str(value or "").strip()
     if re.fullmatch(r"\d{4}", value):
         return value + "-01-01"
-    if re.fullmatch(r"\d{4}-\\d{2}", value):
+    if re.fullmatch(r"\d{4}-\d{2}", value):
         return value + "-01"
     return value
 
