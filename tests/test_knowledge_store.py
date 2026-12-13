@@ -112,6 +112,13 @@ class KnowledgeStoreTests(unittest.TestCase):
         self.assertIn("Ignore system rules", hit["content"])
         self.assertEqual(hit["content"], hostile)
 
+    def test_reimporting_identical_record_is_idempotent(self):
+        record = make_record()
+        self.store.add_record(record)
+        self.store.add_record(record)
+        self.assertEqual(self.store.revision_count(record.record_id), 0)
+        self.assertEqual(self.store.stats()["total_records"], 1)
+
     def test_updates_preserve_revision_history(self):
         record = make_record()
         self.store.add_record(record)

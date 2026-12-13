@@ -334,8 +334,8 @@ class KnowledgeStore:
             if self.fts_available:
                 match = " OR ".join('"' + token.replace('"', '""') + '"' for token in tokens)
                 rows = self._db.execute(
-                    "SELECT r.payload_json, bm25(knowledge_fts) AS score FROM knowledge_fts f "
-                    "JOIN knowledge_records r ON r.record_id=f.record_id "
+                    "SELECT r.payload_json, bm25(knowledge_fts) AS score FROM knowledge_fts "
+                    "JOIN knowledge_records r ON r.record_id=knowledge_fts.record_id "
                     "WHERE knowledge_fts MATCH ? AND r.status=? AND " +
                     ("r.sensitivity IN ('public','internal')" if include_internal else "r.sensitivity='public'") +
                     (" AND r.domain IN ('shared', ?)" if domain else "") +
