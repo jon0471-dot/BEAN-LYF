@@ -793,5 +793,4 @@ mod tests {
         assert_eq!(stored_version, i64::MAX);
         assert_eq!(list_versions(&db, "character-001").unwrap().len(), 1);
     }
-
 }

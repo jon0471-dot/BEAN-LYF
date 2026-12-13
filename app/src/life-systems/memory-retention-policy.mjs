@@ -15,5 +15,6 @@ export function applyMemoryRetention(memories,{nowMs=Date.now(),maxEntries=100,m
   const fresh=memories.filter(item=>pinned.has(item.id)||item.createdAt>=cutoff)
     .sort((a,b)=>b.createdAt-a.createdAt||a.id.localeCompare(b.id));
   const keep=[...pinnedRecords,...fresh.filter(item=>!pinned.has(item.id)).slice(0,maxEntries-pinnedRecords.length)];
-  return keep.sort((a,b)=>b.createdAt-a.createdAt||a.id.localeCompare(b.id));
+  // Pinned records have priority and remain grouped before the newest eligible records.
+  return keep;
 }

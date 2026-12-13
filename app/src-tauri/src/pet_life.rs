@@ -1318,5 +1318,4 @@ mod tests {
         assert!(snapshot(&db, "one").unwrap().friends.is_empty());
         assert_eq!(snapshot(&db, "two").unwrap().friends.len(), 100);
     }
-
 }
