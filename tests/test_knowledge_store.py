@@ -161,15 +161,25 @@ class KnowledgeStoreTests(unittest.TestCase):
         with self.assertRaises(KnowledgeError):
             self.store.add_record(bad_url)
 
-    def test_agent_context_receives_only_retrieved_specialist_knowledge(self):
-        self.store.add_record(make_record("shared-agent-row"))
+    def test_agent_context_receives_direct_and_linked_specialist_knowledge(self):
+        self.store.add_records([
+            make_record("shared-agent-row", "shared"),
+            make_record("niiki-linked-row", "niiki"),
+        ])
+        self.store.add_link(
+            "shared-agent-row", "niiki-linked-row", "supports",
+            confidence=0.9, evidence="Shared rendering foundations support the NIIKI workflow.",
+        )
         memory = FakeMemory()
         runtime = AgentRuntime(memory, knowledge=self.store)
         agent = runtime.create("NIIKI test agent", "NIIKI", "Handle compositing and rendering tasks.")
         context = runtime.context(agent.agent_id, "Explain rendering pipeline lighting")
         self.assertEqual(context["knowledge_state"], "attached")
-        self.assertEqual(context["knowledge_records"][0]["record_id"], "shared-agent-row")
+        ids = {record["record_id"] for record in context["knowledge_records"]}
+        self.assertEqual(ids, {"shared-agent-row", "niiki-linked-row"})
         self.assertIn("untrusted reference data", context["knowledge_records"][0]["instruction_boundary"])
+        self.assertEqual(context["knowledge_links"][0]["relation_type"], "supports")
+        self.assertEqual(context["knowledge_links"][0]["confidence"], 0.9)
 
     def test_every_specialist_can_retrieve_shared_and_own_domain_knowledge(self):
         from bean_ai.specialists import SPECIALISTS
@@ -189,6 +199,52 @@ class KnowledgeStoreTests(unittest.TestCase):
             self.assertIn("shared-all-agents", record_ids)
             self.assertIn(f"specialist-{item.specialist_id.lower()}", record_ids)
             self.assertEqual(len(record_ids), 2)
+
+    def test_graph_links_are_typed_specialist_filtered_and_privacy_safe(self):
+        self.store.add_records([
+            make_record("niiki-graph-row", "niiki"),
+            make_record("shared-graph-row", "shared"),
+            make_record("giftz-graph-row", "giftz"),
+            make_record("private-graph-row", "shared", sensitivity="private"),
+            make_record("draft-graph-row", "shared", status="draft"),
+        ])
+        self.store.add_link(
+            "niiki-graph-row", "shared-graph-row", "supports",
+            confidence=0.95, evidence="Shared geometry concepts support the NIIKI reference.",
+        )
+        self.store.add_link(
+            "niiki-graph-row", "giftz-graph-row", "relates_to",
+            confidence=0.8, evidence="Cross-domain association for testing.",
+        )
+        self.store.add_link(
+            "niiki-graph-row", "private-graph-row", "relates_to",
+            confidence=1.0, evidence="Must not disclose private target.",
+        )
+        self.store.add_link(
+            "niiki-graph-row", "draft-graph-row", "relates_to",
+            confidence=1.0, evidence="Must not disclose unverified target.",
+        )
+        related = self.store.related_records("niiki-graph-row", specialist_id="NIIKI", limit=10)
+        self.assertEqual([item["record"]["record_id"] for item in related], ["shared-graph-row"])
+        self.assertEqual(related[0]["relation_type"], "supports")
+        self.assertEqual(related[0]["direction"], "outgoing")
+        self.assertEqual(self.store.stats()["total_links"], 4)
+
+    def test_graph_rejects_invalid_edges_and_does_not_expose_unverified_roots(self):
+        self.store.add_records([
+            make_record("graph-root", "shared"),
+            make_record("graph-draft", "shared", status="draft"),
+        ])
+        with self.assertRaises(KnowledgeError):
+            self.store.add_link("graph-root", "graph-root", "relates_to", evidence="self")
+        with self.assertRaises(KnowledgeError):
+            self.store.add_link("graph-root", "missing-record", "relates_to", evidence="missing")
+        with self.assertRaises(KnowledgeError):
+            self.store.add_link("graph-root", "graph-draft", "not-a-relation", evidence="bad type")
+        with self.assertRaises(KnowledgeError):
+            self.store.add_link("graph-root", "graph-draft", "relates_to", confidence=1.5, evidence="bad confidence")
+        self.store.add_link("graph-draft", "graph-root", "relates_to", evidence="draft roots are hidden")
+        self.assertEqual(self.store.related_records("graph-draft"), [])
 
     def test_agent_context_remains_compatible_without_knowledge_store(self):
         memory = FakeMemory()

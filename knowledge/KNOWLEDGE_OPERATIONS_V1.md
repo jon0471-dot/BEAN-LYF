@@ -38,6 +38,10 @@ Promote records only after verifying source accuracy, rights and safety, using K
 
 A specialist may retrieve records in shared plus its own specialist domain. allowed_specialists narrows that further. Private records are never returned by this shared retrieval method. Do not put private user memory or secrets into the shared corpus.
 
+## Linked knowledge graph
+
+Records can be connected with typed, evidence-bearing edges: relates_to, supports, contradicts, depends_on, supersedes, derived_from, part_of, example_of, requires and contains. Each edge stores confidence and a short evidence note. Retrieval expands at most two neighbours per direct result, deduplicates the context, and enforces the same verified/public and specialist-domain boundaries for connected records. This is a bounded one-hop graph expansion, not an unlimited recursive traversal.
+
 ## Million-record architecture
 
 A million records is a scale target, not a claim that this repository already contains a million items. Do not commit large media or model weights to Git. Keep source assets in a user-controlled data directory and keep manifests, hashes and attribution in the repository.

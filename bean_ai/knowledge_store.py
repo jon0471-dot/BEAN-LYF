@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import sqlite3
 import threading
@@ -20,6 +21,7 @@ DOMAINS = frozenset({"shared", "riishe", "giftz", "laxii", "jazmii", "niiki", "g
 SPECIALISTS = frozenset({"RIISHE", "GIFTZ", "LAXII", "JAZMII", "NIIKI", "GANGZII"})
 SOURCE_CLASSES = frozenset({"official", "research", "dataset", "community", "internal", "synthetic"})
 STATUSES = frozenset({"draft", "reviewed", "verified", "disputed", "stale", "rejected"})
+RELATION_TYPES = frozenset({"relates_to", "supports", "contradicts", "depends_on", "supersedes", "derived_from", "part_of", "example_of", "requires", "contains"})
 SENSITIVITIES = frozenset({"public", "internal", "private"})
 KINDS = frozenset({"reference", "how_to", "concept", "dataset_card", "case_study", "evaluation", "decision", "glossary"})
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
@@ -199,6 +201,18 @@ class KnowledgeStore:
                 stored_at TEXT NOT NULL,
                 payload_json TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS knowledge_links (
+                source_record_id TEXT NOT NULL REFERENCES knowledge_records(record_id) ON DELETE CASCADE,
+                target_record_id TEXT NOT NULL REFERENCES knowledge_records(record_id) ON DELETE CASCADE,
+                relation_type TEXT NOT NULL,
+                confidence REAL NOT NULL CHECK(confidence >= 0.0 AND confidence <= 1.0),
+                evidence TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY(source_record_id, target_record_id, relation_type),
+                CHECK(source_record_id <> target_record_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_knowledge_links_target
+                ON knowledge_links(target_record_id, relation_type, confidence);
         """)
         self.fts_available = True
         try:
@@ -361,6 +375,98 @@ class KnowledgeStore:
                 break
         return results
 
+    def add_link(self, source_record_id: str, target_record_id: str, relation_type: str,
+                 *, confidence: float = 1.0, evidence: str) -> None:
+        """Add a typed, evidence-bearing edge between two existing knowledge records."""
+        if (not isinstance(source_record_id, str) or not _ID.fullmatch(source_record_id)
+                or not isinstance(target_record_id, str) or not _ID.fullmatch(target_record_id)):
+            raise KnowledgeError("link endpoints must be valid record IDs")
+        if source_record_id == target_record_id:
+            raise KnowledgeError("a knowledge record cannot link to itself")
+        if not isinstance(relation_type, str) or relation_type not in RELATION_TYPES:
+            raise KnowledgeError("unsupported knowledge relation type")
+        if type(confidence) not in {int, float} or not math.isfinite(confidence) or not 0.0 <= confidence <= 1.0:
+            raise KnowledgeError("link confidence must be a finite number from 0 to 1")
+        if not isinstance(evidence, str) or not evidence.strip() or len(evidence) > 1000:
+            raise KnowledgeError("link evidence must contain 1-1000 characters")
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                for record_id in (source_record_id, target_record_id):
+                    exists = self._db.execute(
+                        "SELECT 1 FROM knowledge_records WHERE record_id=?", (record_id,)
+                    ).fetchone()
+                    if not exists:
+                        raise KnowledgeError(f"unknown link endpoint: {record_id}")
+                self._db.execute(
+                    "INSERT INTO knowledge_links(source_record_id,target_record_id,relation_type,confidence,evidence,created_at) "
+                    "VALUES(?,?,?,?,?,?) ON CONFLICT(source_record_id,target_record_id,relation_type) "
+                    "DO UPDATE SET confidence=excluded.confidence,evidence=excluded.evidence,created_at=excluded.created_at",
+                    (source_record_id, target_record_id, relation_type, float(confidence), evidence, _utc_now()),
+                )
+                self._db.execute("COMMIT")
+            except Exception:
+                self._db.execute("ROLLBACK")
+                raise
+
+    def related_records(self, record_id: str, *, specialist_id: str | None = None,
+                        limit: int = 5) -> list[dict[str, Any]]:
+        """Return public verified neighbours without leaking restricted records or edges."""
+        if not isinstance(record_id, str) or not _ID.fullmatch(record_id):
+            raise KnowledgeError("record_id must be a valid knowledge identifier")
+        if type(limit) is not int or not 1 <= limit <= 20:
+            raise KnowledgeError("related-record limit must be an integer from 1 to 20")
+        domain = None
+        if specialist_id is not None:
+            if specialist_id not in SPECIALISTS:
+                raise KnowledgeError("unknown specialist_id")
+            domain = specialist_id.lower()
+        with self._lock:
+            source_row = self._db.execute(
+                "SELECT payload_json FROM knowledge_records WHERE record_id=?", (record_id,)
+            ).fetchone()
+            if source_row is None:
+                return []
+            source = json.loads(source_row["payload_json"])
+            if source["status"] != "verified" or source["sensitivity"] != "public":
+                return []
+            if domain and source["domain"] not in {"shared", domain}:
+                return []
+            source_allowed = source.get("allowed_specialists", [])
+            if domain and source_allowed and specialist_id not in source_allowed:
+                return []
+            rows = self._db.execute(
+                "SELECT l.source_record_id,l.target_record_id,l.relation_type,l.confidence,l.evidence,r.payload_json "
+                "FROM knowledge_links l JOIN knowledge_records r "
+                "ON r.record_id=CASE WHEN l.source_record_id=? THEN l.target_record_id ELSE l.source_record_id END "
+                "WHERE (l.source_record_id=? OR l.target_record_id=?) "
+                "AND r.status='verified' AND r.sensitivity='public' "
+                "ORDER BY l.confidence DESC LIMIT ?",
+                (record_id, record_id, record_id, min(limit * 8, 160)),
+            ).fetchall()
+        results: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for row in rows:
+            related = json.loads(row["payload_json"])
+            if related["record_id"] == record_id or related["record_id"] in seen:
+                continue
+            if domain and related["domain"] not in {"shared", domain}:
+                continue
+            allowed = related.get("allowed_specialists", [])
+            if domain and allowed and specialist_id not in allowed:
+                continue
+            seen.add(related["record_id"])
+            results.append({
+                "direction": "outgoing" if row["source_record_id"] == record_id else "incoming",
+                "relation_type": row["relation_type"],
+                "confidence": float(row["confidence"]),
+                "evidence": row["evidence"],
+                "record": related,
+            })
+            if len(results) >= limit:
+                break
+        return results
+
     def stats(self) -> dict[str, Any]:
         with self._lock:
             rows = self._db.execute(
@@ -368,8 +474,10 @@ class KnowledgeStore:
                 "FROM knowledge_records GROUP BY domain, status, sensitivity"
             ).fetchall()
             total = self._db.execute("SELECT COUNT(*) FROM knowledge_records").fetchone()[0]
+            total_links = self._db.execute("SELECT COUNT(*) FROM knowledge_links").fetchone()[0]
         return {
             "total_records": total,
+            "total_links": total_links,
             "fts5_enabled": self.fts_available,
             "groups": [dict(row) for row in rows],
         }
