@@ -181,6 +181,16 @@ class KnowledgeStoreTests(unittest.TestCase):
         with self.assertRaises(KnowledgeError):
             self.store.add_record(bad_url)
 
+    def test_every_packaged_seed_row_passes_record_validation(self):
+        from importlib import resources
+
+        seed_path = resources.files("bean_ai").joinpath("data/knowledge_seed_v1.jsonl")
+        lines = seed_path.read_text(encoding="utf-8").splitlines()
+        records = [KnowledgeRecord.from_dict(json.loads(line)) for line in lines if line.strip()]
+        record_ids = [record.record_id for record in records]
+        self.assertEqual(len(records), 42)
+        self.assertEqual(len(record_ids), len(set(record_ids)))
+
     def test_packaged_seed_loads_and_reloads_idempotently(self):
         from bean_ai.knowledge_seed import load_builtin_knowledge
 
