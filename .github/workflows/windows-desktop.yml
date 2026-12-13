@@ -167,11 +167,11 @@ jobs:
       - name: Install locked frontend dependencies
         run: npm ci --prefix app
 
-      - name: Test frontend UI
-        run: npm run test:ui --prefix app
-
       - name: Run complete Python regression suite
         run: python -m unittest discover -s tests -v
+
+      - name: Test frontend UI
+        run: npm run test:ui --prefix app
 
       - name: Verify original BEAN LYF branding masters
         run: python tools/verify_bean_lyf_branding.py
