@@ -161,6 +161,19 @@ class KnowledgeStoreTests(unittest.TestCase):
         with self.assertRaises(KnowledgeError):
             self.store.add_record(bad_url)
 
+    def test_packaged_seed_loads_and_reloads_idempotently(self):
+        from bean_ai.knowledge_seed import load_builtin_knowledge
+
+        first = load_builtin_knowledge(self.store)
+        second = load_builtin_knowledge(self.store)
+        self.assertEqual(first["seed_records_seen"], 42)
+        self.assertEqual(first["seed_links_loaded"], 21)
+        self.assertEqual(second["seed_records_loaded"], 42)
+        self.assertEqual(self.store.stats()["total_records"], 42)
+        self.assertEqual(self.store.stats()["total_links"], 21)
+        self.assertEqual(self.store.revision_count(), 0)
+        self.assertTrue(self.store.search("debugging root cause", specialist_id="GIFTZ"))
+
     def test_agent_context_receives_direct_and_linked_specialist_knowledge(self):
         self.store.add_records([
             make_record("shared-agent-row", "shared"),

@@ -6,6 +6,8 @@ This package adds the backend foundation for one shared knowledge brain with spe
 
 ## What this change implements
 
+The first-run local bootstrap imports 42 owner-authored foundational records (six shared plus six per specialist) and 21 evidence-bearing cross-specialist links from the packaged `bean_ai/data/knowledge_seed_v1.jsonl` file. Re-import is idempotent. These authored notes are an initial seed only, not external research corpora.
+
 1. Typed record contract: stable IDs, domain, title/content, source class, canonical HTTPS URL, publisher, dates, license, content hash, sensitivity, review state and specialist access.
 2. Local persistence: SQLite with WAL, indexes, revision history and FTS5 search where the host SQLite build supports it. A bounded LIKE fallback is available when FTS5 is missing.
 3. Bulk JSONL import: streaming, batch transactions, per-record byte limits, validation, dry-run, error accounting and a maximum of 1,000,000 records per import invocation.
