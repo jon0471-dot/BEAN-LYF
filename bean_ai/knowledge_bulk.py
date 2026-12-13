@@ -99,6 +99,8 @@ def download_wikidata_dump(
     target = Path(destination)
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.is_file() and target.stat().st_size > 0:
+        if target.stat().st_size > max_bytes:
+            raise BulkHarvestError("existing dump exceeds the configured download ceiling")
         return DownloadReport(
             str(target), target.stat().st_size, _sha256_file(target), False,
             WIKIDATA_DUMP_URL,
@@ -246,6 +248,9 @@ def iter_json_array(
                     raise BulkHarvestError("unexpected content after Wikidata JSON array")
                 finished = True
                 break
+
+            if not expect_value:
+                raise BulkHarvestError("missing comma between Wikidata JSON array items")
 
             try:
                 value, end = decoder.raw_decode(buffer)
