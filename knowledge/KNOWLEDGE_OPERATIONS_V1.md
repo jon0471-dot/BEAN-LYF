@@ -66,6 +66,9 @@ For PubMed Central, use the publisher/NCBI-approved automated retrieval interfac
 
 ## Current information and refresh
 
+The initial opt-in source adapters are CISA KEV, Crossref and Wikidata. They use allow-listed HTTPS hosts, JSON content-type checks, response-size limits, ETag/Last-Modified conditional requests, persisted provider cooldowns, query-specific cache keys, and no automatic retry storm. Crossref abstracts are not copied; only bibliographic metadata is stored. Wikidata search is capped at 50 entities per request, and large extraction should use official dumps rather than search calls. CISA and Crossref records are still draft pending rights/source review; Wikidata records are also draft until checked. Use `bean-knowledge-refresh` to request a manual update. Do not run multiple clients to bypass a provider's limits.
+
+
 The backend in this change is a local import/index/retrieval foundation. It is not a web crawler, feed scheduler or minute-by-minute updater. No background job or remote inference service was added. A future connector must use approved endpoints, record ETag/Last-Modified and source hashes, respect provider terms and rate limits, parse all external content as untrusted data, re-review changes and mark superseded records stale. Current facts such as model releases, APIs, prices, laws, security advisories and platform changes still require live verification at answer time. A URL in the source catalog is not proof that its content has been refreshed.
 
 ## Evaluation and release gates

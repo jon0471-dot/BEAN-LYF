@@ -13,6 +13,7 @@ dependencies = []
 bean-ai = "bean_ai.__main__:main"
 bean-laxii-preflight = "bean_ai.laxii_preflight:main"
 bean-knowledge-ingest = "bean_ai.knowledge_ingest:main"
+bean-knowledge-refresh = "bean_ai.knowledge_sources:main"
 
 [tool.setuptools.packages.find]
 include = ["bean_ai*"]

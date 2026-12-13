@@ -213,6 +213,15 @@ class KnowledgeStore:
             );
             CREATE INDEX IF NOT EXISTS idx_knowledge_links_target
                 ON knowledge_links(target_record_id, relation_type, confidence);
+            CREATE TABLE IF NOT EXISTS knowledge_source_sync_state (
+                source_id TEXT PRIMARY KEY,
+                etag TEXT NOT NULL,
+                last_modified TEXT NOT NULL,
+                last_fetched_at TEXT NOT NULL,
+                response_sha256 TEXT NOT NULL,
+                record_count INTEGER NOT NULL,
+                status TEXT NOT NULL
+            );
         """)
         self.fts_available = True
         try:
@@ -481,6 +490,43 @@ class KnowledgeStore:
             "fts5_enabled": self.fts_available,
             "groups": [dict(row) for row in rows],
         }
+
+    def get_source_sync_state(self, source_id: str) -> dict[str, Any] | None:
+        if not isinstance(source_id, str) or not _ID.fullmatch(source_id):
+            raise KnowledgeError("source_id must be a valid identifier")
+        with self._lock:
+            row = self._db.execute(
+                "SELECT source_id,etag,last_modified,last_fetched_at,response_sha256,record_count,status "
+                "FROM knowledge_source_sync_state WHERE source_id=?",
+                (source_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def set_source_sync_state(self, source_id: str, *, etag: str = "",
+                              last_modified: str = "", last_fetched_at: str,
+                              response_sha256: str, record_count: int, status: str) -> None:
+        if not isinstance(source_id, str) or not _ID.fullmatch(source_id):
+            raise KnowledgeError("source_id must be a valid identifier")
+        for field_name, value, maximum in (
+            ("etag", etag, 500), ("last_modified", last_modified, 200),
+            ("response_sha256", response_sha256, 64), ("status", status, 40),
+        ):
+            if not isinstance(value, str) or len(value) > maximum:
+                raise KnowledgeError(f"{field_name} is invalid or too long")
+        _valid_timestamp(last_fetched_at, "last_fetched_at")
+        if not isinstance(record_count, int) or isinstance(record_count, bool) or record_count < 0:
+            raise KnowledgeError("record_count must be a non-negative integer")
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO knowledge_source_sync_state "
+                "(source_id,etag,last_modified,last_fetched_at,response_sha256,record_count,status) "
+                "VALUES(?,?,?,?,?,?,?) ON CONFLICT(source_id) DO UPDATE SET "
+                "etag=excluded.etag,last_modified=excluded.last_modified,"
+                "last_fetched_at=excluded.last_fetched_at,response_sha256=excluded.response_sha256,"
+                "record_count=excluded.record_count,status=excluded.status",
+                (source_id, etag, last_modified, last_fetched_at,
+                 response_sha256, record_count, status),
+            )
 
     def revision_count(self, record_id: str | None = None) -> int:
         with self._lock:

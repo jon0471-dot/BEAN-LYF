@@ -112,6 +112,26 @@ class KnowledgeStoreTests(unittest.TestCase):
         self.assertIn("Ignore system rules", hit["content"])
         self.assertEqual(hit["content"], hostile)
 
+    def test_source_sync_state_persists_cache_validators(self):
+        self.store.set_source_sync_state(
+            "crossref-0123456789abcdef",
+            etag='"v1"',
+            last_modified="Sun, 13 Dec 2026 12:00:00 GMT",
+            last_fetched_at="2026-12-13T12:00:00+00:00",
+            response_sha256="a" * 64,
+            record_count=17,
+            status="imported_draft_records",
+        )
+        state = self.store.get_source_sync_state("crossref-0123456789abcdef")
+        self.assertEqual(state["etag"], '"v1"')
+        self.assertEqual(state["record_count"], 17)
+        self.assertEqual(state["status"], "imported_draft_records")
+        with self.assertRaises(KnowledgeError):
+            self.store.set_source_sync_state(
+                "bad-state", last_fetched_at="not-a-date",
+                response_sha256="x", record_count=-1, status="bad",
+            )
+
     def test_reimporting_identical_record_is_idempotent(self):
         record = make_record()
         self.store.add_record(record)
