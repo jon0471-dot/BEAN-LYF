@@ -6,13 +6,15 @@ import { createLatestElementRequestGuard } from "./latest-element-request";
 import { normalizeBrowserCompanionRuntimeState } from "./browser-companion-state";
 import { applyLocalFriendVisit, applyLocalHomeTheme, applyLocalPetAction, applyLocalRoutine, readBrowserJsonArray, readBrowserPetLifeSnapshot, saveBrowserPetLifeSnapshots, type PetLifeSnapshot } from "./pet-life";
 import { bindCreatorStudio, bindMyCharacters, creatorStudioPageMarkup, myCharactersPageMarkup, prepareCreatorEdit } from "./creator-studio";
+import { bindCreatorGallery, creatorGalleryPageMarkup } from "./creator-gallery";
+import { mountWorkflowPanels } from "./workflow-panels";
 
 // Public assets are served unchanged by Vite and remain compatible with the classic-script UI harness.
 const beanLyfDarkLogo = "/branding/bean-lyf-logo-dark.png";
 const beanLyfLightLogo = "/branding/bean-lyf-logo-light.png";
 const beanLyfAppIcon = "/branding/bean-lyf-app-icon.png";
 
-type Page = "home" | "riishe" | "create" | "creator-studio" | "my-characters" | "companions" | "pet-life" | "pet-home" | "collection" | "ai-team" | "library" | "settings";
+type Page = "home" | "riishe" | "create" | "creator-studio" | "my-characters" | "gallery" | "companions" | "pet-life" | "pet-home" | "collection" | "ai-team" | "library" | "settings";
 
 interface Companion {
   id: string;
@@ -66,6 +68,7 @@ const navItems: Array<{ id: Page; label: string; icon: string }> = [
   { id: "create", label: "Create a companion", icon: "✳" },
   { id: "creator-studio", label: "Create Studio", icon: "✧" },
   { id: "my-characters", label: "My Characters", icon: "◈" },
+  { id: "gallery", label: "Gallery", icon: "▧" },
   { id: "riishe", label: "Pet Creation", icon: "✧" },
   { id: "companions", label: "My companions", icon: "◉" },
   { id: "pet-life", label: "Pet Life", icon: "♡" },
@@ -248,6 +251,7 @@ function pageMarkup(active: Companion | undefined): string {
     case "create": return createPageMarkup();
     case "creator-studio": return creatorStudioPageMarkup();
     case "my-characters": return myCharactersPageMarkup();
+    case "gallery": return creatorGalleryPageMarkup();
     case "riishe": return chatPageMarkup();
     case "companions": return companionsPageMarkup();
     case "pet-life": return petLifePageMarkup();
@@ -1360,6 +1364,14 @@ function renderShell(): void {
       prepareCreatorEdit(null);
       navigate("creator-studio");
     });
+  }
+  if (currentPage === "gallery") {
+    const page = appRoot.querySelector<HTMLElement>("#page-content");
+    if (page) void bindCreatorGallery(page, companions, isDesktop, invoke, toast);
+  }
+  const workflowRoot = appRoot.querySelector<HTMLElement>("#page-content");
+  if (workflowRoot && ["creator-studio", "my-characters", "gallery", "pet-home"].includes(currentPage)) {
+    mountWorkflowPanels(workflowRoot, currentPage, toast);
   }
 }
 
