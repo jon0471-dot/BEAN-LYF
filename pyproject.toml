@@ -15,6 +15,7 @@ bean-laxii-preflight = "bean_ai.laxii_preflight:main"
 bean-knowledge-ingest = "bean_ai.knowledge_ingest:main"
 bean-knowledge-refresh = "bean_ai.knowledge_sources:main"
 bean-knowledge-harvest = "bean_ai.knowledge_bulk:main"
+bean-knowledge-batches = "bean_ai.knowledge_batch_import:main"
 
 [tool.setuptools.packages.find]
 include = ["bean_ai*"]
