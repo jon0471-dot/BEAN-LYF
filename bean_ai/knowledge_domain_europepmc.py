@@ -86,6 +86,15 @@ def _clean(value, maximum: int = 2000) -> str:
     return value[:maximum]
 
 
+def _date(value: str) -> str:
+    value = str(value or "").strip()
+    if re.fullmatch(r"\\d{4}", value):
+        return value + "-01-01"
+    if re.fullmatch(r"\\d{4}-\\d{2}", value):
+        return value + "-01"
+    return value
+
+
 def _record(
     external_id: str,
     title: str,
@@ -99,7 +108,7 @@ def _record(
     language: str = "en",
 ) -> KnowledgeRecord:
     stable = hashlib.sha256(f"{SOURCE_ID}:{external_id}".encode("utf-8")).hexdigest()[:32]
-    return KnowledgeRecord(
+    record = KnowledgeRecord(
         record_id=f"{SOURCE_ID}-{stable}",
         title=_clean(title, 300) or f"{SOURCE_TITLE} record {external_id}",
         domain=DOMAIN,
@@ -109,7 +118,7 @@ def _record(
         publisher=PUBLISHER,
         license_id=_clean(license_id, 120) or "source-terms-review-required",
         canonical_url=canonical_url,
-        published_at=_clean(published_at, 40),
+        published_at=_date(published_at),
         retrieved_at=retrieved_at,
         language=_clean(language, 24) or "und",
         kind="reference",
@@ -118,6 +127,8 @@ def _record(
         sensitivity="public",
         license_reviewed=False,
     )
+    record.validate()
+    return record
 
 
 def _import_records(db_path: str, records, limit: int) -> int:
