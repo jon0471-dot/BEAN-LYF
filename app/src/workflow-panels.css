@@ -1,0 +1,40 @@
+.creator-gallery { display:grid; gap:18px; }
+.creator-gallery-toolbar { display:flex; justify-content:space-between; gap:12px; color:var(--muted,#8d8a83); font-size:12px; letter-spacing:.08em; text-transform:uppercase; }
+.creator-gallery-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr)); gap:18px; align-items:start; }
+.creator-gallery-card { min-width:0; padding:20px; border:1px solid var(--line,rgba(255,255,255,.12)); border-radius:20px; background:var(--panel,rgba(255,255,255,.035)); }
+.creator-gallery-card-heading { display:flex; justify-content:space-between; gap:14px; align-items:flex-start; margin-bottom:16px; }
+.creator-gallery-card-heading h2 { margin:6px 0; font-size:21px; }
+.creator-gallery-card-heading p { color:var(--muted,#8d8a83); font-size:13px; margin:0; }
+.creator-gallery-count { white-space:nowrap; font-size:11px; border-radius:999px; padding:7px 10px; background:rgba(201,155,82,.12); color:var(--accent,#c99b52); }
+.creator-gallery-current { display:grid; gap:8px; }
+.creator-gallery-image { display:block; width:100%; max-height:320px; object-fit:contain; border-radius:14px; background:rgba(0,0,0,.14); }
+.creator-gallery-placeholder { min-height:150px; display:grid; place-items:center; align-content:center; gap:8px; border-radius:14px; border:1px dashed var(--line,rgba(255,255,255,.16)); color:var(--muted,#8d8a83); }
+.creator-gallery-placeholder span { font-size:12px; }
+.creator-gallery-caption { display:flex; justify-content:space-between; gap:12px; color:var(--muted,#8d8a83); font-size:12px; }
+.creator-gallery-caption strong { color:var(--foreground,#f4f0e8); }
+.creator-gallery-review { display:grid; gap:12px; margin-top:18px; }
+.creator-gallery-review-heading { display:flex; justify-content:space-between; align-items:center; border-top:1px solid var(--line,rgba(255,255,255,.1)); padding-top:16px; }
+.creator-gallery-review-heading h3 { margin:0; font-size:15px; }
+.creator-gallery-review-heading span { color:var(--accent,#c99b52); font-size:12px; }
+.creator-gallery-proposal { display:grid; gap:10px; padding:12px; border-radius:14px; background:rgba(201,155,82,.055); }
+.creator-gallery-proposal .creator-gallery-image { max-height:240px; }
+.creator-gallery-prompt,.creator-gallery-footnote,.creator-gallery-error { color:var(--muted,#8d8a83); font-size:12px; line-height:1.55; overflow-wrap:anywhere; }
+.creator-gallery-error { color:#dc927e; }
+.creator-gallery-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.creator-gallery-actions button { flex:1; min-width:120px; }
+.creator-gallery-empty,.creator-gallery-status { padding:28px; text-align:center; color:var(--muted,#8d8a83); border:1px dashed var(--line,rgba(255,255,255,.14)); border-radius:18px; }
+.creator-gallery-empty h2 { color:var(--foreground,#f4f0e8); }
+.workflow-panel-stack { display:grid; gap:12px; margin-top:22px; }
+.workflow-panel-slot { min-width:0; }
+.workflow-panel { border:1px solid var(--line,rgba(255,255,255,.12)); border-radius:16px; background:var(--panel,rgba(255,255,255,.025)); overflow:hidden; }
+.workflow-panel > summary { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:15px 18px; cursor:pointer; list-style:none; }
+.workflow-panel > summary::-webkit-details-marker { display:none; }
+.workflow-panel > summary strong { font-size:14px; }
+.workflow-panel > summary span { color:var(--muted,#8d8a83); font-size:12px; }
+.workflow-panel-body { padding:0 18px 18px; display:grid; gap:12px; }
+.workflow-panel-field { display:grid; gap:6px; font-size:12px; color:var(--muted,#8d8a83); }
+.workflow-panel-field input,.workflow-panel-field textarea,.workflow-panel-field select { width:100%; min-width:0; padding:10px 12px; border:1px solid var(--line,rgba(255,255,255,.14)); border-radius:10px; color:inherit; background:rgba(0,0,0,.12); font:inherit; }
+.workflow-panel-actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.workflow-panel-actions button { border:1px solid var(--line,rgba(255,255,255,.16)); border-radius:999px; padding:8px 13px; color:inherit; background:transparent; cursor:pointer; }
+.workflow-panel-status { color:var(--muted,#8d8a83); font-size:12px; }
+@media (max-width:720px) { .creator-gallery-card { padding:14px; } .creator-gallery-card-heading { flex-direction:column; } }
