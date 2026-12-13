@@ -650,7 +650,7 @@ mod tests {
             .unwrap();
         assert_eq!(old_name, "Miso");
         drop(db);
-        let mut reopened = crate::open_database(&root.path().to_path_buf()).unwrap();
+        let mut reopened = crate::open_database(root.path()).unwrap();
         assert_eq!(
             state(&mut reopened, root.path(), &companion)
                 .unwrap()
@@ -699,7 +699,7 @@ mod tests {
             .join(format!("{first}.png"))
             .exists());
         drop(db);
-        let mut reopened = crate::open_database(&root.path().to_path_buf()).unwrap();
+        let mut reopened = crate::open_database(root.path()).unwrap();
         assert_eq!(
             rollback(&mut reopened, root.path(), &companion, 2, "restore")
                 .unwrap()
@@ -720,7 +720,7 @@ mod tests {
             mock_builder()
                 .manage(crate::AppState {
                     connection: Mutex::new(
-                        crate::open_database(&root.path().to_path_buf()).unwrap(),
+                        crate::open_database(root.path()).unwrap(),
                     ),
                     data_dir: root.path().to_path_buf(),
                 })
@@ -953,5 +953,4 @@ mod tests {
         assert!(next_revision(i64::MAX).unwrap_err().contains("overflow"));
         assert!(next_revision(-1).unwrap_err().contains("invalid"));
     }
-
 }
