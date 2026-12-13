@@ -16,3 +16,6 @@ bean-knowledge-ingest = "bean_ai.knowledge_ingest:main"
 
 [tool.setuptools.packages.find]
 include = ["bean_ai*"]
+
+[tool.setuptools.package-data]
+bean_ai = ["data/*.jsonl"]

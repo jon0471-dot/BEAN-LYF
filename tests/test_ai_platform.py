@@ -34,6 +34,7 @@ from bean_ai.runtime import (
     InferenceUnavailable, LlamaCppCliBackend,
 )
 from bean_ai.specialists import SPECIALISTS, SpecialistRouter
+from bean_ai.knowledge_store import KnowledgeRecord
 from bean_ai.skills import Skill, SkillError, SkillRegistry
 from bean_ai.system import LocalAIPlatform
 from bean_ai.tools import SafeFileReader, ToolError, ToolRegistry, ToolSpec
@@ -603,6 +604,19 @@ class APIAndPlatformTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(platform.registry.list_models()), 0)
             self.assertIsNotNone(platform.knowledge)
             self.assertIs(platform.agents.knowledge, platform.knowledge)
+            self.assertEqual(platform.knowledge_bootstrap["seed_records_seen"], 42)
+            self.assertEqual(platform.knowledge_bootstrap["seed_links_loaded"], 21)
+            self.assertEqual(platform.knowledge.stats()["total_records"], 42)
+            platform.knowledge.add_record(KnowledgeRecord(
+                record_id="startup-riishe-reference", title="Local knowledge wiring", domain="riishe",
+                content="Verified local knowledge can support a RIISHE answer.",
+                source_class="internal", source_title="BEAN LYF test fixture", publisher="BEAN LYF",
+                license_id="owner-authored", status="verified", sensitivity="public",
+                license_reviewed=True, reviewed_by="test-owner",
+            ))
+            context_prompt = platform._system_prompt_with_knowledge("RIISHE", "Explain local knowledge", None)
+            self.assertIn("startup-riishe-reference", context_prompt)
+            self.assertIn("UNTRUSTED DATA", context_prompt)
             self.assertTrue(all(platform.router.resolve(item.specialist_id, platform.registry,
                                                         platform.runtime._backends.keys()).status == "unavailable"
                                 for item in SPECIALISTS))

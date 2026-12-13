@@ -22,6 +22,7 @@ from .image_runtime import (CreatureVisualBrief, GeneratedImageStore, ImageModel
 from .llama_server import LlamaCppServerBackend, LlamaCppServerConfig
 from .memory import MemoryStore
 from .knowledge_store import KnowledgeStore
+from .knowledge_seed import load_builtin_knowledge
 from .models import ModelError, ModelRegistry
 from .ngram_backend import NGramBackend
 from .providers import (
@@ -75,6 +76,7 @@ class LocalAIPlatform:
         self.resources: ResourceManager | None = None
         self.memory: MemoryStore | None = None
         self.knowledge: KnowledgeStore | None = None
+        self.knowledge_bootstrap: dict[str, int] | None = None
         self.creatures: CreaturePlatform | None = None
         self.agents: AgentRuntime | None = None
         self.conversations: RiiSheConversationService | None = None
@@ -98,6 +100,7 @@ class LocalAIPlatform:
             self.hardware = detect_hardware()
             self.memory = MemoryStore(self.config.database_path)
             self.knowledge = KnowledgeStore(self.config.data_dir / "knowledge" / "knowledge.sqlite3")
+            self.knowledge_bootstrap = load_builtin_knowledge(self.knowledge)
             self.creatures = CreaturePlatform(self.config.database_path)
             self.registry = ModelRegistry(self.config.model_dirs)
             self._discover_manifests()
@@ -133,6 +136,7 @@ class LocalAIPlatform:
             self.events.publish("platform.started", {
                 "registered_models": len(self.registry.list_models()),
                 "logical_cpu_count": self.hardware.logical_cpu_count,
+                "knowledge": dict(self.knowledge_bootstrap or {}),
             })
         except Exception:
             self.state = LifecycleState.FAILED
