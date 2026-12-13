@@ -21,6 +21,7 @@ from .image_runtime import (CreatureVisualBrief, GeneratedImageStore, ImageModel
                             ImageResult, LocalImageRuntime, StableDiffusionCliBackend, verify_model)
 from .llama_server import LlamaCppServerBackend, LlamaCppServerConfig
 from .memory import MemoryStore
+from .knowledge_store import KnowledgeStore
 from .models import ModelError, ModelRegistry
 from .ngram_backend import NGramBackend
 from .providers import (
@@ -73,6 +74,7 @@ class LocalAIPlatform:
         self.registry: ModelRegistry | None = None
         self.resources: ResourceManager | None = None
         self.memory: MemoryStore | None = None
+        self.knowledge: KnowledgeStore | None = None
         self.creatures: CreaturePlatform | None = None
         self.agents: AgentRuntime | None = None
         self.conversations: RiiSheConversationService | None = None
@@ -95,6 +97,7 @@ class LocalAIPlatform:
                 root.mkdir(parents=True, exist_ok=True)
             self.hardware = detect_hardware()
             self.memory = MemoryStore(self.config.database_path)
+            self.knowledge = KnowledgeStore(self.config.data_dir / "knowledge" / "knowledge.sqlite3")
             self.creatures = CreaturePlatform(self.config.database_path)
             self.registry = ModelRegistry(self.config.model_dirs)
             self._discover_manifests()
@@ -111,7 +114,7 @@ class LocalAIPlatform:
                     StableDiffusionCliBackend(self.image_cli, self.image_cli_sha256, mode=self.image_mode),
                     self.image_locks, GeneratedImageStore(self.config.data_dir / "assets"), self.hardware,
                 )
-            self.agents = AgentRuntime(self.memory)
+            self.agents = AgentRuntime(self.memory, knowledge=self.knowledge)
             self.tools = ToolRegistry(self.memory, self.config.max_request_bytes, self.config.max_request_bytes)
             self.router = SpecialistRouter(self.memory)
             self.runtime = InferenceRuntime(self.registry, self.resources)
@@ -150,6 +153,8 @@ class LocalAIPlatform:
                     pass
             if self.creatures:
                 self.creatures.close()
+            if self.knowledge:
+                self.knowledge.close()
             if self.memory:
                 self.memory.close()
             raise
@@ -814,6 +819,13 @@ class LocalAIPlatform:
         ):
             yield event
 
+    def retrieve_knowledge(self, specialist_id: str, query: str, limit: int = 5) -> list[dict[str, Any]]:
+        """Retrieve verified public references for any registered BEAN LYF specialist."""
+        self._require_running()
+        if self.knowledge is None:
+            raise RuntimeError("Knowledge store is not configured")
+        return self.knowledge.search(query, specialist_id=specialist_id, limit=limit)
+
     def _require_running(self) -> None:
         if self.state is not LifecycleState.RUNNING:
             raise RuntimeError(f"platform is not running (state={self.state.value})")
@@ -866,6 +878,11 @@ class LocalAIPlatform:
                     errors.append(f"Resource manager shutdown: {exc}")
             if self.creatures:
                 self.creatures.close()
+            if self.knowledge:
+                try:
+                    self.knowledge.close()
+                except Exception as exc:
+                    errors.append(f"Knowledge store shutdown: {exc}")
             if self.memory:
                 self.memory.close()
         finally:

@@ -601,6 +601,8 @@ class APIAndPlatformTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(platform.state, LifecycleState.RUNNING)
             self.assertIsNotNone(platform.hardware)
             self.assertEqual(len(platform.registry.list_models()), 0)
+            self.assertIsNotNone(platform.knowledge)
+            self.assertIs(platform.agents.knowledge, platform.knowledge)
             self.assertTrue(all(platform.router.resolve(item.specialist_id, platform.registry,
                                                         platform.runtime._backends.keys()).status == "unavailable"
                                 for item in SPECIALISTS))
@@ -610,6 +612,7 @@ class APIAndPlatformTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(platform.state, LifecycleState.STOPPED)
             self.assertEqual(lifecycle_events, ["platform.started", "platform.stopped"])
             self.assertTrue(config.database_path.is_file())
+            self.assertTrue((config.data_dir / "knowledge" / "knowledge.sqlite3").is_file())
             with self.assertRaises(RuntimeError):
                 await platform.start()
 

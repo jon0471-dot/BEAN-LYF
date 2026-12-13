@@ -3,6 +3,7 @@
 from .core import AIPlatform, AppConfig, Event, EventBus, LifecycleState
 from .models import ModelManifest, ModelRegistry
 from .specialists import SPECIALISTS, SpecialistRouter
+from .knowledge_store import KnowledgeError, KnowledgeRecord, KnowledgeStore
 
 __all__ = [
     "AIPlatform",
@@ -14,5 +15,8 @@ __all__ = [
     "ModelRegistry",
     "SPECIALISTS",
     "SpecialistRouter",
+    "KnowledgeError",
+    "KnowledgeRecord",
+    "KnowledgeStore",
 ]
 __version__ = "0.1.0"

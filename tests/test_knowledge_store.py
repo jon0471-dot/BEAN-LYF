@@ -164,6 +164,25 @@ class KnowledgeStoreTests(unittest.TestCase):
         self.assertEqual(context["knowledge_records"][0]["record_id"], "shared-agent-row")
         self.assertIn("untrusted reference data", context["knowledge_records"][0]["instruction_boundary"])
 
+    def test_every_specialist_can_retrieve_shared_and_own_domain_knowledge(self):
+        from bean_ai.specialists import SPECIALISTS
+
+        records = [make_record("shared-all-agents", "shared")]
+        records.extend(
+            make_record(f"specialist-{item.specialist_id.lower()}", item.specialist_id.lower())
+            for item in SPECIALISTS
+        )
+        self.store.add_records(records)
+        memory = FakeMemory()
+        runtime = AgentRuntime(memory, knowledge=self.store)
+        for item in SPECIALISTS:
+            agent = runtime.create(item.specialist_id, item.specialist_id, "Test specialist.")
+            context = runtime.context(agent.agent_id, "Explain rendering pipeline")
+            record_ids = {record["record_id"] for record in context["knowledge_records"]}
+            self.assertIn("shared-all-agents", record_ids)
+            self.assertIn(f"specialist-{item.specialist_id.lower()}", record_ids)
+            self.assertEqual(len(record_ids), 2)
+
     def test_agent_context_remains_compatible_without_knowledge_store(self):
         memory = FakeMemory()
         runtime = AgentRuntime(memory)
