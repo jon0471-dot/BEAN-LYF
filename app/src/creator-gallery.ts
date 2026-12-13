@@ -20,9 +20,10 @@ export function isSafeArtworkDataUri(value: unknown): value is string {
     && /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(value);
 }
 export function escapeGalleryText(value: string): string {
-  return value.replace(/[&<>"']/g, (character) => ({
+  const entities: Record<string, string> = {
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-  })[character] ?? character);
+  };
+  return value.replace(/[&<>"']/g, (character) => entities[character] ?? character);
 }
 export function creatorGalleryPageMarkup(): string {
   return '<div class="page-intro"><div class="eyebrow">YOUR CREATIVE OUTPUT</div>'
