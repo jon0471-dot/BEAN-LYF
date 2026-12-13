@@ -17,7 +17,8 @@ def main() -> int:
 
     target = ROOT / "app" / "src-tauri"
     command = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile",
-               "--name", "riishe-worker", "--paths", str(ROOT), "--distpath", str(target / "resources"),
+               "--name", "riishe-worker", "--paths", str(ROOT),
+               "--collect-data", "bean_ai", "--distpath", str(target / "resources"),
                "--workpath", str(target / "target" / "pyinstaller" / "work"),
                "--specpath", str(target / "target" / "pyinstaller" / "spec"),
                str(ROOT / "tools" / "riishe_worker_entry.py")]
