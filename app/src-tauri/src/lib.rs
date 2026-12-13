@@ -2609,7 +2609,7 @@ mod tests {
             }
             drop(legacy);
 
-            let error = match super::open_database(&root.path().to_path_buf()) {
+            let error = match super::open_database(root.path()) {
                 Ok(_) => panic!("incompatible {table} table must not be accepted"),
                 Err(error) => error.to_string(),
             };
@@ -2658,7 +2658,7 @@ mod tests {
             .unwrap();
         drop(future);
 
-        let error = match super::open_database(&root.path().to_path_buf()) {
+        let error = match super::open_database(root.path()) {
             Ok(_) => panic!("future schema must be rejected"),
             Err(error) => error.to_string(),
         };
@@ -2723,5 +2723,4 @@ mod tests {
         let companion = super::read_companions(&connection).unwrap().remove(0);
         assert_eq!(companion.interaction_count, i64::MAX as u64);
     }
-
 }
