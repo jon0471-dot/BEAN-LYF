@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import "./workflow-panels.css";
 export type WorkflowPanelContext = { page: string; notify: (message: string) => void; };
 export type WorkflowPanel = {
