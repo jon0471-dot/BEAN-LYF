@@ -719,9 +719,7 @@ mod tests {
         let make_app = || {
             mock_builder()
                 .manage(crate::AppState {
-                    connection: Mutex::new(
-                        crate::open_database(root.path()).unwrap(),
-                    ),
+                    connection: Mutex::new(crate::open_database(root.path()).unwrap()),
                     data_dir: root.path().to_path_buf(),
                 })
                 .invoke_handler(tauri::generate_handler![
