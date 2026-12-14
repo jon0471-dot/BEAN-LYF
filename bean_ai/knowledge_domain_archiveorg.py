@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse,hashlib,json,re,time
 from datetime import datetime,timezone
 from urllib.error import HTTPError,URLError
-from urllib.parse import urlencode,urlsplit
+from urllib.parse import quote,urlencode,urlsplit
 from urllib.request import Request,urlopen
 from .knowledge_store import KnowledgeRecord,KnowledgeStore
 SOURCE_ID="internetarchive";SOURCE_HOST="archive.org";SOURCE_TITLE="Internet Archive public catalog metadata";PUBLISHER="Internet Archive";DOMAIN="shared";SOURCE_CLASS="dataset";DEFAULT_LICENSE="per-item-rights-and-license-review-required";DEFAULT_QUERY="science"
