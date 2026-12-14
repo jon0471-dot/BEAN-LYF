@@ -72,7 +72,7 @@ def parse_item(item,stamp=None):
  subjects=item.get("subject") or []
  rights=item.get("rights") or item.get("rights_advisory") or item.get("rights_statement") or ""
  content="\n".join([f"Library of Congress item: {ext}",f"Title: {title}",f"Creators/contributors: {_clean(contributors,1000)}",f"Date: {_clean(dates,100)}",f"Subjects: {_clean(subjects,1000)}",f"Rights statement: {_clean(rights,1500)}",f"Format: {_clean(item.get('format'),300)}"])
- return _record(ext,title,content,ext,stamp,license_id="per-item-rights-statement-review-required",published_at=_clean(dates,40),tags=("archive","library-catalog"))
+ return _record(ext,title,content,ext,stamp,license_id="per-item-rights-statement-review-required",published=_clean(dates,40),tags=("archive","library-catalog"))
 def iter_records(query,limit):
  n=0;page=1;stamp=_now()
  while n<limit and page<=1000:
