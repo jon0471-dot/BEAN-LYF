@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse,hashlib,json,re,time
 from datetime import datetime,timezone
 from urllib.error import HTTPError,URLError
-from urllib.parse import urlencode,urlsplit
+from urllib.parse import quote,urlencode,urlsplit
 from urllib.request import Request,urlopen
 from .knowledge_store import KnowledgeRecord,KnowledgeStore
 SOURCE_ID="commons";SOURCE_HOST="commons.wikimedia.org";SOURCE_TITLE="Wikimedia Commons media metadata";PUBLISHER="Wikimedia Commons contributors";DOMAIN="laxii";SOURCE_CLASS="dataset";DEFAULT_LICENSE="per-file-license-metadata-review-required";DEFAULT_QUERY="cat"
