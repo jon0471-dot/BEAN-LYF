@@ -75,7 +75,7 @@ def parse_item(item,stamp=None):
  lic=license_obj.get("id") if isinstance(license_obj,dict) else str(license_obj or "")
  content="\n".join([f"Zenodo record ID: {ext}",f"Title: {title}",f"Creators: {', '.join(creators)}",f"Publication date: {_clean(meta.get('publication_date'),40)}",f"Resource type: {_clean((meta.get('resource_type') or {}).get('type'),100)}",f"DOI: {_clean(meta.get('doi'),200)}",f"License: {_clean(lic or 'not supplied',120)}"])
  url=(item.get("links") or {}).get("html") or (("https://doi.org/"+meta["doi"]) if meta.get("doi") else f"https://zenodo.org/records/{ext}")
- return _record(ext,title,content,url,stamp,license_id=lic or "per-record-license-review-required",published_at=_clean(meta.get("publication_date"),40),tags=("research-output","dataset-metadata"))
+ return _record(ext,title,content,url,stamp,license_id=lic or "per-record-license-review-required",published=_clean(meta.get("publication_date"),40),tags=("research-output","dataset-metadata"))
 def iter_records(query,limit):
  n=0;page=1;stamp=_now()
  while n<limit:
