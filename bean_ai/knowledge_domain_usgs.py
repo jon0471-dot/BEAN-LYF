@@ -70,7 +70,7 @@ def parse_item(feature,stamp=None):
  when=props.get("time")
  published=datetime.fromtimestamp(when/1000,timezone.utc).date().isoformat() if isinstance(when,(int,float)) else ""
  content="\n".join([f"USGS event ID: {eid}",f"Event: {title}",f"Magnitude: {props.get('mag')}",f"Event time UTC: {published}",f"Place: {_clean(props.get('place'),300)}",f"Depth kilometres: {(feature.get('geometry') or {}).get('coordinates',[None,None,None])[2]}",f"Event type: {_clean(props.get('type'),80)}",f"Status: {_clean(props.get('status'),60)}",f"Tsunami flag: {props.get('tsunami',0)}"])
- return _record(eid,title,content,_clean(props.get("url"),1000),stamp,published_at=published,tags=("geoscience","earthquake"))
+ return _record(eid,title,content,_clean(props.get("url"),1000),stamp,published=published,tags=("geoscience","earthquake"))
 def iter_records(query,limit):
  try:mag=float(query)
  except ValueError:mag=4.5
