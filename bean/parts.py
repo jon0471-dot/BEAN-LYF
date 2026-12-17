@@ -71,3 +71,86 @@ def additions(text, stop):
             p.update(parent="Head", shape="torus",position=[0,1.12,0],
                      size=[1.1,0.08,1.1],rotation=[0,0,0],mirror=False)
     return parts
+
+
+OBJECT_BRIEF = """You build low-poly 3D objects by combining simple solids. Return a JSON array of 1 to 7 parts.
+Every part has name, shape (box, cylinder, sphere, cone, capsule, torus or fin), position [x,y,z], size
+[width,height,depth], rotation [x,y,z] in degrees, color as a #rrggbb hex string, and mirror as a boolean.
+Dimensions are full lengths in centimeters (3 to 200). Coordinates are centers in centimeters (-140 to 140).
+Y points up. Z points toward the viewer. A cylinder and cone point up by default. A torus lies flat.
+Arrange parts into one connected object at the origin, with a clear silhouette. Use distinct colors.
+For a pair, place one part to the right and set mirror=true. No people, faces, ground or scenery.
+Example for a stool: [{"name":"seat","shape":"cylinder","position":[0,35,0],"size":[95,12,95],"rotation":[0,0,0],"color":"#bd7234","mirror":false},
+{"name":"column","shape":"cylinder","position":[0,-10,0],"size":[14,80,14],"rotation":[0,0,0],"color":"#374554","mirror":false},
+{"name":"foot","shape":"cylinder","position":[0,-50,0],"size":[78,8,78],"rotation":[0,0,0],"color":"#374554","mirror":false}]
+Make the object requested below. Output only the array."""
+OBJECT_FIELDS = {k:v for k,v in FIELDS.items() if k!="parent"}
+OBJECT_SCHEMA = {"type":"array","minItems":1,"maxItems":7,
+                 "items":{"type":"object","properties":OBJECT_FIELDS,"required":list(OBJECT_FIELDS),
+                          "additionalProperties":False}}
+
+
+def object_spec(text, stop):
+    """Plan a standalone solid assembly, with a completely separate scene from the companion."""
+    raw = json.loads(complete(OBJECT_BRIEF,text[:2000],stop,limit=1150,schema=OBJECT_SCHEMA))
+    if not isinstance(raw,list) or not 1<=len(raw)<=7:
+        raise ValueError("NIIKI returned no usable object geometry.")
+    solids = []
+    for item in raw:
+        if not isinstance(item,dict):
+            raise ValueError("NIIKI returned an invalid solid.")
+        clean = sanitize([{**item,"parent":"Spine"}])[0]
+        if clean["color"] in PALETTE:
+            clean["color"] = ("#227865","#e7ad42","#f1ede4","#183b48")[len(solids)%4]
+        solids.append(clean)
+    return fit_object(solids)
+
+
+def fit_object(solids):
+    """Repair collapsed centers and implausible proportions before meshing.
+
+    Keep plausible placements from the model. If it returned a stack of
+    overlapping volumes, distribute named supports, bodies and caps in Y.
+    """
+    if not solids:
+        raise ValueError("An object must contain geometry.")
+    fixes = []
+    roles = []
+    for part in solids:
+        label = part["name"].lower().replace("_"," ")
+        rank = 2
+        if re.search(r"\b(base|foot|pedestal|ground|foundation|bottom)\b",label):
+            rank = 0
+        elif re.search(r"\b(column|tower|pillar|stem|pole|post|trunk|support)\b",label):
+            rank = 1
+            w,h,d = part["size"]
+            if h < max(w,d) * 1.2:
+                part["size"] = [min(0.88,max(0.20,w)),1.65,min(0.88,max(0.20,d))]
+                fixes.append("Corrected the height of " + label)
+        elif re.search(r"\b(lamp|light|bulb|lantern|beacon)\b",label):
+            rank = 3
+            if max(part["size"])<=0.2:
+                part["size"] = [0.52,0.42,0.52]
+        elif re.search(r"\b(top|roof|cap|lid|tip|spire)\b",label):
+            rank = 4
+            if "roof" in label:
+                part.update(shape="cone",size=[1.05,0.42,1.05])
+        roles.append((rank,part))
+    def collapsed(piece):
+        return sum(abs(i) for i in piece["position"]) < 0.03
+    if len(solids)>1 and sum(collapsed(s) for s in solids)>=max(2,len(solids)-1):
+        if any(rank==1 for rank,_ in roles) and not any(rank==0 for rank,_ in roles):
+            for i,(rank,part) in enumerate(roles):
+                if rank==2 and part["size"][1] < 0.2:
+                    roles[i]=(0,part)
+                    break
+        height = sum(s["size"][1] for s in solids)
+        scale = min(1,2.75/height)
+        floor = -height*scale/2
+        for rank,part in sorted(roles,key=lambda row:row[0]):
+            part["size"] = [round(max(0.03,n*scale),4) for n in part["size"]]
+            step = part["size"][1]
+            part.update(position=[0,round(floor+step/2,4),0],mirror=False)
+            floor += step
+        fixes.append("Separated coincident centers and aligned the vertical supports.")
+    return {"object_only":True,"parts":solids,"repairs":fixes}

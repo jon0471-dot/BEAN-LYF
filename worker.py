@@ -31,6 +31,7 @@ class Worker:
         self.lock = Lock()
         self.cancel = Event()
         self.desktop = None
+        self.disallowed = set()
         if mode=="agent":
             from bean.desktop import DesktopSession
             self.desktop = DesktopSession(lambda why:send("permission", apps=[], message=why),lease_seconds=8)
@@ -39,10 +40,18 @@ class Worker:
 
     def state(self):
         m = self.library.get()
+        problem = ""
         if m:
-            self.library.verify(m)
+            try:
+                self.library.verify(m)
+                self.disallowed.discard(m["id"])
+            except (ValueError, OSError) as exc:
+                # Keep other revisions accessible, even when an active asset was lost.
+                self.disallowed.add(m["id"])
+                m = None
+                problem = str(exc)
         return dict(active=present(m), library=self.library.catalog(),
-                    history=self.library.recent(m["owner"]) if m else [])
+                    history=self.library.recent(m["owner"]) if m else [], warning=problem)
 
     def stop(self):
         with self.lock:
@@ -83,7 +92,10 @@ class Worker:
 
     def work(self):
         while True:
-            r, stop, epoch = self.q.get()
+            job = self.q.get()
+            if job is None:
+                return
+            r, stop, epoch = job
             op = r["op"]
             def progress(who, message):
                 engines.checkpoint(stop)
@@ -110,6 +122,8 @@ class Worker:
                     result = self.state()
                 elif op in ("ask","conversation"):
                     from bean.agent import respond
+                    if r.get("id") in self.disallowed:
+                        raise ValueError("This revision failed its integrity check. Choose a working version.")
                     result = respond(self.library,self.desktop,epoch,r,stop,progress)
                 elif op=="export":
                     from bean.export import export_bundle
@@ -163,6 +177,10 @@ def main(mode):
                 send("error",op="request",message=str(exc)[:350])
     finally:
         w.stop()
+        # Give the worker a chance to terminate inference and remove temporary
+        # render files when the parent closes or the private pipe disconnects.
+        w.q.put_nowait(None)
+        w.thread.join(timeout=6)
 
 
 if __name__=="__main__":

@@ -191,6 +191,14 @@ class PipelineIntegration(unittest.TestCase):
             self.assertEqual(restarted.request("state")["history"], state["history"])
             self.assertEqual(restarted.request("forget", id=key, confirm=True)["history"], [])
         self.assertEqual(Library(self.home).get()["id"], key)
+        with (path/"portrait.png").open("ab") as handle:
+            handle.write(b"corrupt")
+        with worker("agent", self.home) as recovered:
+            state = recovered.request("state")
+            self.assertIsNone(state["active"])
+            self.assertIn("portrait.png",state["warning"])
+            self.assertEqual(len(state["library"]),2)
+            recovered.request("ask",id=key,text="Show happiness",expected="error")
 
     def test_redirect_mid_render_then_encode_real_movie(self):
         original = self.create(name="Elu", prompt="A teal robotic glider with four arms, two legs and round ears.")

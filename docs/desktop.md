@@ -14,7 +14,9 @@ Window actions include open, inspect, focus, minimize, maximize, restore and clo
 
 The native layer uses Windows UI Automation, selected Win32 edit messages and ordinary window-management APIs. Calculator movement uses a UI Automation clickable point and verifies that the point belongs to the target. The supported keys are digits, arithmetic operators, equals, decimal point, clear and backspace. There is no arbitrary screen click, shortcut injection, file operation, script execution, posting, purchase or privilege elevation. General visual reasoning, project editing inside Adobe apps and whole-desktop capture are outside this adapter.
 
-Examples of direct requests include “Open Notepad”, “Type in Notepad: Hello”, “Scroll down in Notepad”, “Inspect Calculator”, “Press 7 in Calculator” and “Maximize Adobe Premiere Pro”. Open and close have a limited set of English, Tamil, Hindi, Malayalam, Telugu and Kannada phrases. The parser accepts one explicit command at a time.
+Examples of direct requests include “Open Notepad”, “Type in Notepad: Hello”, “Scroll down in Notepad”, “Inspect Calculator”, “Press 7 in Calculator” and “Maximize Adobe Premiere Pro”. Open and close have a limited set of English, Tamil, Hindi, Malayalam, Telugu and Kannada phrases.
+
+The agent accepts up to eight explicit commands separated by “then” or “and then”. For example, “Open Calculator, then press 7 in Calculator and then inspect Calculator” requests three steps. Every step must name its app, and the session must cover every app before the sequence starts. Typing and closing are allowed only as the final action. A standalone typing request treats everything after the Notepad prefix as literal text. It cannot introduce a second action. Permission changes, interruption or a failed verification stop the sequence. Earlier successful steps remain in effect.
 
 ## Integrating the session
 
@@ -32,6 +34,8 @@ Closing requests a normal OS close. A dirty title, a modified Notepad editor, mu
 
 Use `python -m unittest tests.test_desktop -v` on x64 Windows with .NET Framework 4.x, its C# compiler and the Windows UI Automation assemblies. The fixed helper source is compiled into a temporary directory once per Python process. No generated code enters this compiler.
 
-The tests inspect a private, invisible native edit control through UI Automation. They append Tamil text to an existing selection without replacing prior content, detect a dirty document and verify undo. Other checks cover permission scope, stale commands, rejected inputs and lease expiry. No owner's app is launched, inspected or changed by this suite.
+The native tests create two never-shown Windows Forms windows with real edit and button controls on private message threads. UI Automation locates and invokes each test button. The same close routine used for Notepad checks tabs and the editor's modified flag. In the unsaved test, the window receives zero close messages and the appended text remains intact. A fresh, clean window receives exactly one normal close message, and the test checks that Windows destroyed both the window and editor handles. A separate native editor verifies Tamil text append and undo.
+
+These private tests bind only to handles created and owned by the test process. They do not grant access, enumerate the user's windows or interact with an installed app. Live window discovery, focus, app-specific save prompts and physical input interruption still require separate verification. The policy tests check scope, lease expiry, stale commands and multi-step parsing.
 
 For a live acceptance run, use a disposable Windows session with disposable files. Grant Notepad and Calculator alone. Check the visible indicator, open each app, append text, inspect Calculator and invoke a digit. Check close behavior with unsaved work, then interrupt a command with Escape and verify that subsequent requests are refused. Repeat with a missing heartbeat and a revoked per-app permission. This live sequence is separate from the private-control tests.

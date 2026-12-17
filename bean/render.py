@@ -37,6 +37,12 @@ def _worker(job: Path, mode: str, stop: Event, timeout=120):
 
 def _job(work: Path, spec: dict, **options) -> Path:
     spec = dict(spec)
+    if "object_only" in spec and type(spec["object_only"]) is not bool:
+        raise ValueError("object_only must be a boolean.")
+    if spec.get("object_only"):
+        parts = spec.get("parts")
+        if not isinstance(parts, list) or not 1 <= len(parts) <= 12:
+            raise ValueError("Supply 1–12 geometric parts for a standalone object.")
     if spec.get("texture_path"):
         texture = Path(spec["texture_path"])
         if str(texture).startswith("\\\\") or not texture.resolve().is_relative_to(work.parent):
@@ -75,14 +81,37 @@ def _validate_glb(path: Path, spec: dict) -> dict:
         if "mesh" in node:
             active.add(node["mesh"])
         stack.extend(node.get("children", []))
-    joints = {"Spine", "Head"}
-    for part, count in (("Shoulder", spec.get("arms", 2)), ("Wrist", spec.get("arms", 2)),
-                        ("Leg", spec.get("legs", 2)), ("Wing", 2 if spec.get("wings") else 0)):
-        joints.update(f"{part}{i}" for i in range(int(count)))
-    if spec.get("tail", True):
-        joints.add("Tail")
-    if not joints | {"Skull", "Mouth", "Coat"} <= names or len(active) < 5:
-        raise ValueError("The exported scene is missing a required joint or mesh.")
+    object_only = spec.get("object_only") is True
+    if object_only:
+        joints = set()
+        # Object exports have one root and only the requested visible mesh instances.
+        root_ids = doc["scenes"][doc["scene"]]["nodes"]
+        children = [n for n in nodes if "mesh" in n]
+        if (not active or len(root_ids) != 1 or nodes[root_ids[0]].get("name") != "BEAN_Object"
+                or len(seen) != len(nodes) or len(children) + 1 != len(nodes)
+                or len(active) != len(meshes) or doc.get("skins") or doc.get("animations")
+                or any("KHR_node_visibility" in n.get("extensions", {}) for n in nodes)):
+            raise ValueError("Unexpected object geometry or character data.")
+        expected = 0
+        for i, item in enumerate(spec["parts"]):
+            instances = [n for n in children if n["name"].startswith(f"Part{i:02}_")]
+            ang = item.get("rotation", [0, 0, 0])
+            mirrored = item.get("mirror") is True and (
+                abs(item["position"][0]) > 0.00001 or ang[1] != 0 or ang[2] != 0)
+            expected += 1 + int(mirrored)
+            if len(instances) != 1 + int(mirrored):
+                raise ValueError("Requested object parts did not survive export.")
+        if len(children) != expected:
+            raise ValueError("Unexpected object mesh.")
+    else:
+        joints = {"Spine", "Head"}
+        for part, count in (("Shoulder", spec.get("arms", 2)), ("Wrist", spec.get("arms", 2)),
+                            ("Leg", spec.get("legs", 2)), ("Wing", 2 if spec.get("wings") else 0)):
+            joints.update(f"{part}{i}" for i in range(int(count)))
+        if spec.get("tail", True):
+            joints.add("Tail")
+        if not joints | {"Skull", "Mouth", "Coat"} <= names or len(active) < 5:
+            raise ValueError("The exported scene is missing a required joint or mesh.")
     morphs = set()
     vertices = 0
     for index in active:
@@ -93,18 +122,20 @@ def _validate_glb(path: Path, spec: dict) -> dict:
             if accessor["count"] < 3 or "NORMAL" not in primitive["attributes"]:
                 raise ValueError("Invalid mesh attributes.")
             vertices += accessor["count"]
-    if not {"Open", "Frown"} <= morphs:
+    if object_only and (morphs or vertices == 0):
+        raise ValueError("Unexpected object morphs or missing geometry.")
+    if not object_only and not {"Open", "Frown"} <= morphs:
         raise ValueError("Missing mouth blend shapes.")
     clips = {clip["name"]: clip for clip in doc.get("animations", [])}
     animated = {nodes[c["target"]["node"]]["name"] for c in clips.get("Idle", {}).get("channels", [])}
-    if not {"Spine", "Head"} <= animated:
+    if not object_only and not {"Spine", "Head"} <= animated:
         raise ValueError("The idle motion did not reach the exported joints.")
     return dict(meshes=len(active), vertices=vertices, joints=len(joints),
                 morphs=sorted(morphs), materials=len(doc["materials"]), views=list(VIEWS),
                 animations=list(clips))
 
 
-def _validate_portrait(path: Path):
+def _validate_portrait(path: Path, *, object_only=False):
     with Image.open(path) as image:
         if image.size != (1024, 1024) or image.mode != "RGBA":
             raise ValueError("Portrait must have a 1024 pixel transparent canvas.")
@@ -112,7 +143,11 @@ def _validate_portrait(path: Path):
         box = alpha.getbbox()
         if alpha.getextrema() != (0, 255) or not box or min(box) <= 0 or max(box) >= 1024:
             raise ValueError(f"Off-canvas or empty rendering in {path.name}.")
-        if box[3] - box[1] < 250 or max(ImageStat.Stat(image.convert("RGB"), mask=alpha).stddev) < 2:
+        if object_only:
+            # A planar object can appear edge-on and a black surface can be uniform.
+            if alpha.histogram()[255] < 64:
+                raise ValueError("The object occupies too few pixels for inspection.")
+        elif box[3] - box[1] < 250 or max(ImageStat.Stat(image.convert("RGB"), mask=alpha).stddev) < 2:
             raise ValueError("The character did not render correctly.")
 
 
@@ -127,7 +162,7 @@ def assemble(spec: dict, folder: Path, stop: Event) -> dict:
         result = _validate_glb(work / "character.glb", spec)
         _worker(job, "portrait", stop)
         for view in VIEWS:
-            _validate_portrait(work / view)
+            _validate_portrait(work / view, object_only=spec.get("object_only") is True)
         checkpoint(stop)
         for name in ("character.glb", *VIEWS):
             (work / name).replace(folder / name)

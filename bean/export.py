@@ -18,7 +18,7 @@ from .storage import Library, new_id, valid_id
 
 _REQUIRED = {"character.glb", "portrait.png", "motion.json", "voice.wav"}
 _IDENTITY = _REQUIRED | {"side.png", "back.png", "concept.png"}
-_PROJECT = {"character.glb", "portrait.png", "side.png", "back.png", "image.png", "sound.wav",
+_PROJECT = {"character.glb","object.glb", "portrait.png", "side.png", "back.png", "image.png", "sound.wav",
             "narration.wav", "introduction.mp4", "function.py", "unverified.py.txt", "index.html"}
 _TEXT_ONLY = {"function.py", "index.html"}
 _PROJECT_OUTPUTS = {name + ".txt" if name in _TEXT_ONLY else name for name in _PROJECT}

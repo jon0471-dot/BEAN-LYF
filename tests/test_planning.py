@@ -51,3 +51,17 @@ class Planning(unittest.TestCase):
                          {"model","voice","sound","video"})
         self.assertEqual(agent.plan("படம் உருவாக்கு"),["image"])
         self.assertEqual(agent.plan("चित्र बनाओ"),["image"])
+
+    def test_standalone_object_branch_and_geometry_repair(self):
+        self.assertEqual(agent.model_kind("Create a 3D lighthouse."),"object")
+        self.assertEqual(agent.model_kind("Can you create a 3D dragon?"),"character")
+        self.assertEqual(agent.model_kind("Export a 3D model of yourself."),"self")
+        solids = [{"name":label,"shape":"cylinder","size":[0.7,0.1,0.7],
+                   "position":[0,0,0],"mirror":False} for label in ("roof","base","tower")]
+        result = parts.fit_object(solids)
+        self.assertTrue(result["object_only"])
+        self.assertGreater(solids[2]["position"][1],solids[1]["position"][1])
+        self.assertGreater(solids[0]["position"][1],solids[2]["position"][1])
+        self.assertGreater(solids[2]["size"][1],solids[2]["size"][0])
+        self.assertEqual(solids[0]["shape"],"cone")
+        self.assertTrue(result["repairs"])

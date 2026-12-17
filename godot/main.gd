@@ -36,7 +36,6 @@ var busy := ""
 var continuous := false
 var loop_button: Button
 var desktop_on := false
-var last_dir := ""
 var message := ""
 var envelope := []
 var speech_fps := 30.0
@@ -63,7 +62,6 @@ var status_bg: PanelContainer
 var stage_holder: Control
 var library_button: Button
 var last_chat := ""
-var chat_entries := []
 var active_op := ""
 var load_state := false
 
@@ -647,6 +645,9 @@ func _listen() -> void:
 	if busy or continuous:
 		_stop()
 		return
+	if not input.text.strip_edges().is_empty():
+		_notice("Send or clear your draft before recording. The transcript will go in the message box.")
+		return
 	_record_turn()
 
 
@@ -960,7 +961,7 @@ func _incoming(worker:String, data:Dictionary) -> void:
 			_notice(data.message,true)
 			stage.react("failure")
 			floating.react("failure")
-			if mode=="chat" and op in ["ask","listen"]:
+			if mode=="chat" and op in ["ask","conversation","listen"]:
 				_bubble(data.message,false,true)
 		"result":
 			if op==active_op:
@@ -975,7 +976,9 @@ func _incoming(worker:String, data:Dictionary) -> void:
 					elif not load_state and mode=="create":
 						_create_page()
 					load_state = true
-					if busy.is_empty():
+					if data.get("warning",""):
+						_notice(data.warning+" Choose another version from Library.",true)
+					elif busy.is_empty() and mode!="review":
 						_notice("Ready on this device   •   Drag the 3D preview to rotate")
 				"create","preview":
 					draft = data.draft

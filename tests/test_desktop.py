@@ -40,6 +40,23 @@ class DesktopPolicy(unittest.TestCase):
                      "Press Send in Calculator", "Run powershell", "Open notepad.exe /A", "Delete all files"):
             self.assertIsNone(parse_desktop(text), text)
 
+    def test_explicit_multistep_boundaries(self):
+        from bean.agent import desktop_steps
+        self.assertEqual(
+            desktop_steps("Open Calculator, then press 7 in Calculator and then inspect Calculator"),
+            [("calculator", "open", ""), ("calculator", "click", "7"), ("calculator", "inspect", "")],
+        )
+        self.assertEqual(
+            desktop_steps("Type in Notepad: Hello then open Paint"),
+            [("notepad", "type", "Hello then open Paint")],
+        )
+        self.assertEqual(len(desktop_steps(" then ".join(["Inspect Calculator"] * 8))), 8)
+        for text in ("Close Calculator then open Paint", "Open Paint then publish the file",
+                     "Open Notepad then type in Notepad: Hello then close Paint",
+                     " then ".join(["Inspect Calculator"] * 9)):
+            with self.subTest(command=text), self.assertRaises(DesktopError):
+                desktop_steps(text)
+
     def test_closed_by_default(self):
         session = DesktopSession()
         self.assertFalse(session.active)
@@ -79,11 +96,13 @@ class DesktopPolicy(unittest.TestCase):
         self.assertFalse(session.active)
 
     @unittest.skipUnless(os.name == "nt", "Requires Windows and .NET Framework")
-    def test_private_uia_edit_control_and_undo(self):
+    def test_private_uia_edit_undo_and_safe_close(self):
         result = native_selftest()
         self.assertTrue(result["ok"], result)
-        for key in ("observed", "appended", "dirty", "undone", "valid_paths"):
-            self.assertTrue(result[key], result)
+        for key in ("observed", "appended", "dirty", "undone", "valid_paths",
+                    "private_button_invoked", "dirty_close_refused", "clean_close_verified"):
+            with self.subTest(native_check=key):
+                self.assertTrue(result[key], result)
 
 
 if __name__ == "__main__":

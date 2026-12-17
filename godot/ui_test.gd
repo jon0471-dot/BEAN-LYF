@@ -69,6 +69,19 @@ func _run() -> void:
 		return
 	app._tools()
 	app._dismiss()
+	app._voice_chat()
+	app._dismiss()
+	app._float_companion()
+	app.floating.position = Vector2i(-30000,-30000)
+	await create_timer(0.35).timeout
+	if not await _until(func(): return app.floating.visible and root.mode==Window.MODE_MINIMIZED,
+			"Floating companion while minimized",4):
+		return
+	app.floating.stop_requested.emit()
+	app.floating.return_requested.emit()
+	if not await _until(func(): return not app.floating.visible and root.mode!=Window.MODE_MINIMIZED,
+			"Return from floating mode",4):
+		return
 	app._library()
 	app._dismiss()
 	app._hint("Create a happy sound effect")

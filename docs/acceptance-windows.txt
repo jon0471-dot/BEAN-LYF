@@ -1,0 +1,62 @@
+test_execute_real_examples (test_codecheck.CheckGeneratedPython.test_execute_real_examples) ... ok
+test_failure_retains_evidence (test_codecheck.CheckGeneratedPython.test_failure_retains_evidence) ... ok
+test_invalid_and_vacuous_examples (test_codecheck.CheckGeneratedPython.test_invalid_and_vacuous_examples) ... ok
+test_resource_and_runtime_limits (test_codecheck.CheckGeneratedPython.test_resource_and_runtime_limits) ... ok
+test_short_circuit_and_conditionals (test_codecheck.CheckGeneratedPython.test_short_circuit_and_conditionals) ... ok
+test_unsupported_code_never_runs (test_codecheck.CheckGeneratedPython.test_unsupported_code_never_runs) ... ok
+test_closed_by_default (test_desktop.DesktopPolicy.test_closed_by_default) ... ok
+test_explicit_multistep_boundaries (test_desktop.DesktopPolicy.test_explicit_multistep_boundaries) ... ok
+test_explicit_whole_intents (test_desktop.DesktopPolicy.test_explicit_whole_intents) ... ok
+test_missing_heartbeat_revokes_permissions (test_desktop.DesktopPolicy.test_missing_heartbeat_revokes_permissions) ... ok
+test_private_uia_edit_undo_and_safe_close (test_desktop.DesktopPolicy.test_private_uia_edit_undo_and_safe_close) ... ok
+test_revocation_app_scope_and_stale_queue (test_desktop.DesktopPolicy.test_revocation_app_scope_and_stale_queue) ... ok
+test_six_supported_languages_and_mixed_utterances (test_desktop.DesktopPolicy.test_six_supported_languages_and_mixed_utterances) ... ok
+test_all_desktop_intents_need_review (test_dialogue.ConversationGate.test_all_desktop_intents_need_review) ... ok
+test_conversation_worker_isolated_even_if_a_command_slips_through (test_dialogue.ConversationGate.test_conversation_worker_isolated_even_if_a_command_slips_through) ... ok
+test_flite_to_whisper_to_gate (test_dialogue.ConversationGate.test_flite_to_whisper_to_gate) ... ok
+test_safe_phrases_never_route_to_tools (test_dialogue.ConversationGate.test_safe_phrases_never_route_to_tools) ... ok
+test_six_languages_and_switching (test_dialogue.ConversationGate.test_six_languages_and_switching) ... ok
+test_unsafe_ambiguous_and_combined_requests (test_dialogue.ConversationGate.test_unsafe_ambiguous_and_combined_requests) ... ok
+test_bad_project_reports_and_corruption_leave_no_output (test_export.ExportIntegration.test_bad_project_reports_and_corruption_leave_no_output) ... ok
+test_explicit_private_material (test_export.ExportIntegration.test_explicit_private_material) ... ok
+test_generated_html_is_exported_only_as_plain_text (test_export.ExportIntegration.test_generated_html_is_exported_only_as_plain_text) ... ok
+test_generated_parts_keep_rig_units (test_export.ExportIntegration.test_generated_parts_keep_rig_units) ... ok
+test_generated_python_is_exported_only_as_plain_text (test_export.ExportIntegration.test_generated_python_is_exported_only_as_plain_text) ... ok
+test_hardlinked_asset_is_denied (test_export.ExportIntegration.test_hardlinked_asset_is_denied) ... ok
+test_linked_destination_is_denied (test_export.ExportIntegration.test_linked_destination_is_denied) ... ok
+test_unapproved_nonlocal_unsafe_and_interrupted_exports (test_export.ExportIntegration.test_unapproved_nonlocal_unsafe_and_interrupted_exports) ... ok
+test_worker_bundle_privacy_hashes_and_no_overwrite (test_export.ExportIntegration.test_worker_bundle_privacy_hashes_and_no_overwrite) ... ok
+test_empty_and_unsupported_objects_do_not_fall_back_to_a_character (test_object_render.ObjectRender.test_empty_and_unsupported_objects_do_not_fall_back_to_a_character) ... ok
+test_lantern_has_no_actor_and_rotates (test_object_render.ObjectRender.test_lantern_has_no_actor_and_rotates) ... ok
+test_one_low_profile_primitive (test_object_render.ObjectRender.test_one_low_profile_primitive) ... ok
+test_live_inference_code_and_multitool_movie (test_pipeline.PipelineIntegration.test_live_inference_code_and_multitool_movie) ... ok
+test_photo_approval_revisions_restart_and_corruption (test_pipeline.PipelineIntegration.test_photo_approval_revisions_restart_and_corruption) ... ok
+test_redirect_mid_render_then_encode_real_movie (test_pipeline.PipelineIntegration.test_redirect_mid_render_then_encode_real_movie) ... ok
+test_corrected_shapes_and_safe_values (test_planning.Planning.test_corrected_shapes_and_safe_values) ... ok
+test_generated_copy_can_never_define_markup (test_planning.Planning.test_generated_copy_can_never_define_markup) ... ok
+test_only_explicit_steps_and_preflight_entire_chain (test_planning.Planning.test_only_explicit_steps_and_preflight_entire_chain) ... ok
+test_requested_activities (test_planning.Planning.test_requested_activities) ... ok
+test_standalone_object_branch_and_geometry_repair (test_planning.Planning.test_standalone_object_branch_and_geometry_repair) ... ok
+test_bad_media (test_references.ReferencesTest.test_bad_media) ... ok
+test_motion_from_actual_encoded_video (test_references.ReferencesTest.test_motion_from_actual_encoded_video) ... ok
+test_multiple_unequal_views_ignore_flat_background_and_transparency (test_references.ReferencesTest.test_multiple_unequal_views_ignore_flat_background_and_transparency) ... ok
+test_real_photo (test_references.ReferencesTest.test_real_photo) ... ok
+test_cancel_after_first_frame (test_render.RealRenderer.test_cancel_after_first_frame) ... ok
+test_interrupted_export_leaves_no_assets (test_render.RealRenderer.test_interrupted_export_leaves_no_assets) ... ok
+test_narrated_movie (test_render.RealRenderer.test_narrated_movie) ... ok
+test_rig_and_portraits (test_render.RealRenderer.test_rig_and_portraits) ... ok
+test_studio_companion (test_ui.NativeUI.test_studio_companion) ... ok
+test_cancel_running_audio_process (test_voice.VoiceTest.test_cancel_running_audio_process) ... ok
+test_identity_persistence_and_emotion (test_voice.VoiceTest.test_identity_persistence_and_emotion) ... ok
+test_never_capture_when_cancelled_or_duration_invalid (test_voice.VoiceTest.test_never_capture_when_cancelled_or_duration_invalid) ... ok
+test_opt_in_spoken_command (test_voice.VoiceTest.test_opt_in_spoken_command) ... skipped 'microphone requires explicit opt-in'
+test_real_recognition_and_silence_rejection (test_voice.VoiceTest.test_real_recognition_and_silence_rejection) ... ok
+test_script_detection (test_voice.VoiceTest.test_script_detection) ... ok
+test_six_real_syntheses_and_code_switch (test_voice.VoiceTest.test_six_real_syntheses_and_code_switch) ... ok
+test_sound_and_emotion (test_voice.VoiceTest.test_sound_and_emotion) ... ok
+test_spoken_intents_without_desktop_access (test_voice.VoiceTest.test_spoken_intents_without_desktop_access) ... ok
+
+----------------------------------------------------------------------
+Ran 57 tests in 149.210s
+
+OK (skipped=1)

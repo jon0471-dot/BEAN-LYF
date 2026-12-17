@@ -1,6 +1,7 @@
 extends SceneTree
 ## Standalone render worker. The parent process owns a private job directory.
 const Rig := preload("res://rig.gd")
+const ObjectModel := preload("res://rig/object.gd")
 
 
 func _initialize() -> void:
@@ -47,6 +48,7 @@ func _stage(size: int, transparent: bool) -> SubViewport:
 	camera.look_at(Vector3(0, 1.87, 0))
 	if not transparent:
 		var shadow := MeshInstance3D.new()
+		shadow.name = "GroundShadow"
 		var plane := QuadMesh.new()
 		plane.size = Vector2(3.65, 0.62)
 		shadow.mesh = plane
@@ -74,17 +76,21 @@ func _run() -> void:
 	var folder := args[1].get_base_dir()
 	var job = JSON.parse_string(FileAccess.get_file_as_string(args[1]))
 	if not job is Dictionary or not job.get("spec") is Dictionary:
-		_fail("Invalid character description.")
+		_fail("Invalid model description.")
 		return
-	var actor := Rig.new()
-	actor.name = "BEAN_LYF"
+	var object_only: bool = job.spec.get("object_only", false) is bool and job.spec.get("object_only", false)
+	var actor = ObjectModel.new() if object_only else Rig.new()
+	actor.name = "BEAN_Object" if object_only else "BEAN_LYF"
 	actor.set_process(false)
 	if mode == "glb":
 		root.add_child(actor)
 		actor.build(job.spec)
+		if object_only and not actor.valid:
+			_fail("An object needs 1–12 valid geometric parts.")
+			return
 		await process_frame
 		await process_frame
-		var result := actor.export_glb(folder.path_join("character.glb"))
+		var result: Error = actor.export_glb(folder.path_join("character.glb"))
 		if result != OK:
 			_fail("GLB export: " + error_string(result))
 			return
@@ -100,6 +106,15 @@ func _run() -> void:
 	var view := _stage(1024 if portrait else 720, portrait)
 	view.add_child(actor)
 	actor.build(job.spec)
+	if object_only:
+		if not actor.valid:
+			_fail("An object needs 1–12 valid geometric parts.")
+			return
+		actor.position.y = 1.87
+		if not portrait:
+			var shadow := view.get_node("GroundShadow") as MeshInstance3D
+			shadow.position.y = 1.87 - actor.half_height - 0.049
+			shadow.scale.x = clampf(actor.radius / 1.3, 0.18, 1.20)
 	actor.set_process(false)
 	var frames := 3 if portrait else int(job.frames)
 	var envelope: Array = job.get("envelope", [])
@@ -108,7 +123,7 @@ func _run() -> void:
 	if frames < 1 or frames > 1440 or fps < 1.0:
 		_fail("Invalid animation length.")
 		return
-	if not envelope.is_empty():
+	if not object_only and not envelope.is_empty():
 		actor.react("speaking")
 	await process_frame
 	await RenderingServer.frame_post_draw
@@ -118,14 +133,19 @@ func _run() -> void:
 			actor.rotation.y = [0.0, PI * 0.5, PI][i]
 			path = ["portrait.png", "side.png", "back.png"][i]
 			# A portrait should never catch a blink, regardless of the idle phase.
-			for item in actor._eyes:
-				item.eye.scale.y = 1.0
+			if not object_only:
+				for item in actor._eyes:
+					item.eye.scale.y = 1.0
 		else:
 			var position := float(i) / maxi(frames - 1, 1)
 			actor.rotation.y = TAU * smoothstep(0.075, 0.926, position)
-			var index := floori(i / fps * envelope_fps)
-			actor.set_speech(float(envelope[index]) if index < envelope.size() else 0.0)
-			actor._process(1.0 / fps)
+			if object_only:
+				# A slight change in framing also reveals a rotationally symmetric object.
+				view.get_camera_3d().size = 4.65 + 0.26 * sin(PI * position)
+			else:
+				var index := floori(i / fps * envelope_fps)
+				actor.set_speech(float(envelope[index]) if index < envelope.size() else 0.0)
+				actor._process(1.0 / fps)
 			path = "frame-%05d.png" % i
 		await process_frame
 		await RenderingServer.frame_post_draw

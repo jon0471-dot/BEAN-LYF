@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import re
 
-from . import codecheck, design, engines, render, voice
+from . import codecheck, design, engines, parts, render, voice
 from .desktop import parse_desktop, DesktopError
 from .storage import new_id, digest
 
@@ -82,6 +82,16 @@ def reaction(text):
     return "happy"
 
 
+def model_kind(text):
+    if re.search(r"\b(?:yourself|my companion|current companion|this lifeform|your model|your character|of you)\b",text,re.I):
+        return "self"
+    if re.search(r"\b(?:anime|character|pet|animal|avatar|alien|species|spirit|robot|droid|humanoid|"
+                 r"human|lifeform|being|creature|dragon|dog|cat|fox|fairy|rabbit|monster|person|"
+                 r"man|woman|hero|eyes|arms|legs|fur|ears)\b",text,re.I):
+        return "character"
+    return "object"
+
+
 def _code(text, stop):
     source = engines.complete(DEVS,text[:3500],stop,limit=800)
     fences = re.findall(r"\x60{3}(?:python|py)?\s*([\s\S]*?)\x60{3}",source)
@@ -105,12 +115,23 @@ def work(identity, text, actions, dest:Path, stop, progress):
     pause = lambda: engines.checkpoint(stop)
     pause()
     if "model" in actions:
-        progress("NIIKI","Building the requested variation")
-        if not re.search(r"\b(?:yourself|you|my companion|current|this lifeform|your model)\b",text,re.I):
+        kind = model_kind(text)
+        progress("NIIKI","Building a standalone object" if kind=="object" else "Building the requested variation")
+        if kind=="object":
+            spec = parts.object_spec(text,stop)
+        elif kind=="character":
             spec = design.design(text, stop)["spec"]
         details["geometry"] = render.assemble(spec, dest, stop)
-        files += ["character.glb","portrait.png","side.png","back.png"]
-        messages.append("Built a stylized 3D rig and portrait.")
+        if kind=="object":
+            (dest/"character.glb").rename(dest/"object.glb")
+            files.append("object.glb")
+            details["parts"] = spec["parts"]
+            details["repairs"] = spec["repairs"]
+            messages.append("Exported a solid 3D object and three views. Review the shape against your request.")
+        else:
+            files.append("character.glb")
+            messages.append("Built a stylized 3D rig and portrait.")
+        files += ["portrait.png","side.png","back.png"]
     if "image" in actions:
         progress("LAXII","Generating a local image")
         init = None

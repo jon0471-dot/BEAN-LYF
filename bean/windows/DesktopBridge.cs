@@ -268,17 +268,28 @@ class DesktopBridge {
         return Send(edit, EM_GETFIRSTVISIBLELINE) != before ? Result(true, "Verified the new scroll position.")
             : Result(false, "The visible line did not change. The document may already be at the edge.");
     }
-    object Close() {
-        if (Title(window).Contains("*")) return SaveDecision();
-        if (req.app == "notepad") {
-            var tabs = AutomationElement.FromHandle(window).FindAll(TreeScope.Descendants,
+    enum CloseOutcome { Closed, Decision, Declined }
+    // This is the shared close path for a bound target. Callers must provide the
+    // binding check again immediately before posting a normal WM_CLOSE.
+    static CloseOutcome RequestClose(IntPtr target, int owner, bool checkDocument,
+                                     Func<IntPtr> document, Action verifyTarget) {
+        verifyTarget();
+        if (Title(target).Contains("*")) return CloseOutcome.Decision;
+        if (checkDocument) {
+            var tabs = AutomationElement.FromHandle(target).FindAll(TreeScope.Descendants,
                 new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.TabItem));
-            if (tabs.Count > 1 || Send(Editor(), EM_GETMODIFY) != 0) return SaveDecision();
+            if (tabs.Count > 1 || Send(document(), EM_GETMODIFY) != 0) return CloseOutcome.Decision;
         }
-        Guard();
-        if (!Win.PostMessage(window, WM_CLOSE, IntPtr.Zero, IntPtr.Zero))
-            return Result(false, "Windows declined the normal close request.");
-        return Until(() => Pid(window) != pid, 2200) ? Result(true, "Verified the window closed.") : SaveDecision();
+        verifyTarget();
+        if (!Win.PostMessage(target, WM_CLOSE, IntPtr.Zero, IntPtr.Zero)) return CloseOutcome.Declined;
+        return Until(() => Pid(target) != owner, 2200) ? CloseOutcome.Closed : CloseOutcome.Decision;
+    }
+    object Close() {
+        switch (RequestClose(window, pid, req.app == "notepad", Editor, Guard)) {
+            case CloseOutcome.Closed: return Result(true, "Verified the window closed.");
+            case CloseOutcome.Declined: return Result(false, "Windows declined the normal close request.");
+            default: return SaveDecision();
+        }
     }
     object SaveDecision() {
         return Result(false, "The app remains open. Check for unsaved work or other tabs and choose Save or Cancel in the app.", true);
@@ -318,8 +329,89 @@ class DesktopBridge {
             : Result(false, "The key was invoked but the display did not change. Check Calculator before retrying.");
     }
 
-    // A private, never-shown real Win32 Edit HWND exercises exactly the same append and dirty checks.
+    // The test host creates only its own hidden handles on a separate message
+    // pump. It never locates an external window or changes the user's focus.
+    sealed class PrivateWindow : System.Windows.Forms.Form {
+        public readonly System.Windows.Forms.TextBox Editor = new System.Windows.Forms.TextBox {
+            Multiline = true, Text = "first", AccessibleName = "Private document"
+        };
+        public readonly System.Windows.Forms.Button Button = new System.Windows.Forms.Button {
+            Text = "Private control"
+        };
+        public int CloseMessages;
+        public int ButtonClicks;
+        public PrivateWindow() {
+            Text = "BEAN LYF private test";
+            ShowInTaskbar = false;
+            Controls.Add(Editor);
+            Controls.Add(Button);
+            Button.Click += delegate { Interlocked.Increment(ref ButtonClicks); };
+            FormClosed += delegate { System.Windows.Forms.Application.ExitThread(); };
+        }
+        protected override void WndProc(ref System.Windows.Forms.Message message) {
+            if (message.Msg == WM_CLOSE) Interlocked.Increment(ref CloseMessages);
+            base.WndProc(ref message);
+        }
+    }
+    static bool PrivateCloseCheck(bool modify, out bool buttonVerified) {
+        buttonVerified = false;
+        PrivateWindow form = null;
+        IntPtr target = IntPtr.Zero, editor = IntPtr.Zero, button = IntPtr.Zero;
+        var ready = new ManualResetEvent(false);
+        var ui = new Thread(delegate() {
+            using (form = new PrivateWindow()) {
+                target = form.Handle;
+                editor = form.Editor.Handle;
+                button = form.Button.Handle;
+                ready.Set();
+                System.Windows.Forms.Application.Run();
+            }
+        });
+        ui.IsBackground = true;
+        ui.SetApartmentState(ApartmentState.STA);
+        ui.Start();
+        if (!ready.WaitOne(2000)) throw new InvalidOperationException("Private test window did not initialize.");
+        int self = Process.GetCurrentProcess().Id;
+        Action ownWindow = delegate {
+            if (Pid(target) != self || Pid(editor) != self || Pid(button) != self ||
+                Win.GetAncestor(editor, 2) != target || Win.GetAncestor(button, 2) != target ||
+                Win.IsWindowVisible(target)) throw new InvalidOperationException("Unexpected private test target.");
+        };
+        try {
+            ownWindow();
+            var control = AutomationElement.FromHandle(button);
+            object action;
+            if (control.Current.ProcessId == self && control.Current.ControlType == ControlType.Button &&
+                    control.Current.Name == "Private control" && control.TryGetCurrentPattern(InvokePattern.Pattern, out action)) {
+                ownWindow();
+                ((InvokePattern)action).Invoke();
+                buttonVerified = Until(() => Interlocked.CompareExchange(ref form.ButtonClicks, 0, 0) == 1);
+            }
+            if (Send(editor, EM_GETMODIFY) != 0) return false;
+            if (modify && !Append(editor, " unsaved", ownWindow)) return false;
+            var outcome = RequestClose(target, self, true, () => editor, ownWindow);
+            if (modify) {
+                // Flush queued messages before checking that no close was even attempted.
+                form.Invoke(new Action(delegate {}));
+                return outcome == CloseOutcome.Decision && form.CloseMessages == 0 && Pid(target) == self &&
+                       Send(editor, EM_GETMODIFY) != 0 && ReadEditor(editor) == "first unsaved";
+            }
+            return outcome == CloseOutcome.Closed && ui.Join(1500) && form.CloseMessages == 1 &&
+                   Pid(target) != self && Pid(editor) != self;
+        } finally {
+            if (ui.IsAlive && Pid(target) == self)
+                form.BeginInvoke(new Action(System.Windows.Forms.Application.ExitThread));
+            ui.Join(1500);
+            ready.Dispose();
+        }
+    }
+
+    // Separate private editor for Unicode append and undo.
     static object SelfTest() {
+        bool firstButton, secondButton;
+        bool refused = PrivateCloseCheck(true, out firstButton);
+        bool closed = PrivateCloseCheck(false, out secondButton);
+        bool invoked = firstButton && secondButton;
         using (var edit = new System.Windows.Forms.TextBox {Multiline=true, Text="first"}) {
             IntPtr handle = edit.Handle;
             var element = AutomationElement.FromHandle(handle);
@@ -335,7 +427,9 @@ class DesktopBridge {
             var paths = SystemApps.Keys.Concat(Adobe.Keys).ToDictionary(k => k, k => File.Exists(Launcher(k)));
             bool valid = ValidPath("notepad", Launcher("notepad")) && !ValidPath("notepad", @"C:\Temp\notepad.exe")
                 && !ValidPath("calculator", Launcher("notepad"));
-            return new {ok = clean && appended && dirty && undone && valid && observed, clean, appended, dirty, undone, observed,
+            return new {ok = clean && appended && dirty && undone && valid && observed && refused && closed && invoked,
+                        clean, appended, dirty, undone, observed, dirty_close_refused = refused, clean_close_verified = closed,
+                        private_button_invoked = invoked,
                         valid_paths = valid, launchers = paths, automation = typeof(AutomationElement).Assembly.GetName().Name,
                         process = element.Current.ProcessId == Process.GetCurrentProcess().Id,
                         control = element.Current.ControlType.ProgrammaticName, handle_found = handle.ToInt32() == element.Current.NativeWindowHandle};
