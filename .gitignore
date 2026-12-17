@@ -1,0 +1,12 @@
+.venv/
+.tools/
+.models/
+.data/
+.scratch/
+.godot/
+*.import
+*.uid
+__pycache__/
+*.py[cod]
+*.log
+*.tmp

@@ -1,0 +1,82 @@
+{
+  "id": "2e4aa1f8b3594928a3ff634a4f7c3d32",
+  "name": "Pip",
+  "version": 2,
+  "schema": 1,
+  "personality": "warm and curious",
+  "capabilities": [
+    "RIISHE",
+    "LAXII",
+    "JAZMII",
+    "NIIKI",
+    "GIFTZ",
+    "GANZII"
+  ],
+  "motion": {
+    "speed": 0.77,
+    "expressions": [
+      "happiness",
+      "excitement",
+      "curiosity",
+      "surprise",
+      "confusion",
+      "concentration",
+      "sadness",
+      "anger",
+      "frustration",
+      "fear",
+      "shyness",
+      "confidence",
+      "empathy",
+      "playfulness",
+      "calmness",
+      "sleepiness",
+      "laughter",
+      "crying",
+      "thinking",
+      "listening",
+      "speaking"
+    ],
+    "rig": "bean.rig.v1"
+  },
+  "behavior": {
+    "idle": "calmness",
+    "listening": "listening",
+    "working": "concentration"
+  },
+  "spec": {
+    "color": "#74d7b7",
+    "accent": "#ff9959",
+    "eyes": "#18445a",
+    "belly": "#fff3d9",
+    "ears": "long",
+    "tail": true,
+    "wings": false,
+    "horns": false,
+    "antennae": false,
+    "hair": false,
+    "scarf": true,
+    "robot": false,
+    "spots": true,
+    "arms": 2,
+    "legs": 2,
+    "eye_count": 2,
+    "head_scale": 1.0,
+    "body_scale": 1.0,
+    "speed": 0.77,
+    "leg_length": 1.0,
+    "arm_length": 1.0,
+    "ear_length": 1.18,
+    "seed": 79195143,
+    "face_shape": "round",
+    "nose": true
+  },
+  "voice": {
+    "engine": "espeak-ng",
+    "variant": "m3",
+    "pitch": 43,
+    "rate": 137,
+    "range": 58,
+    "chime_hz": 411
+  }
+}

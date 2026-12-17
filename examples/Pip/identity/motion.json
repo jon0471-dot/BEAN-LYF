@@ -1,0 +1,27 @@
+{
+  "speed": 0.77,
+  "expressions": [
+    "happiness",
+    "excitement",
+    "curiosity",
+    "surprise",
+    "confusion",
+    "concentration",
+    "sadness",
+    "anger",
+    "frustration",
+    "fear",
+    "shyness",
+    "confidence",
+    "empathy",
+    "playfulness",
+    "calmness",
+    "sleepiness",
+    "laughter",
+    "crying",
+    "thinking",
+    "listening",
+    "speaking"
+  ],
+  "rig": "bean.rig.v1"
+}

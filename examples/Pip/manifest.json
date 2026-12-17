@@ -1,0 +1,18 @@
+{
+  "schema": "bean.bundle.v1",
+  "identity_id": "2e4aa1f8b3594928a3ff634a4f7c3d32",
+  "project_id": "8003eaedabff4b08b23a3c9aaf2ff40d",
+  "includes_references": false,
+  "hashes": {
+    "identity/back.png": "4ae23e0bef32bb58afa1cc0a0456ef817c33b5cda7fff590d4515d05d0630e0f",
+    "identity/character.glb": "4fed36ff425821bde3b4eb092f0fa28b52f9d5a0b0716169e4b220fc1e2f5117",
+    "identity/concept.png": "65a965c087c7cb2229949df68f45f3ed9089f97024147c2cc5f736a186a278ae",
+    "identity/motion.json": "a722c8b71c9c025afd7803a9afc2980dc22b6b01f8ede69326df58904df59336",
+    "identity/portrait.png": "8767ffab7394cbe1dcc95b1680d56c177c89053c488a3b6390b7feb04197221e",
+    "identity/side.png": "5fef0cc44a828c15152c3429034e98c7be1aa7c732103905c6351c38db140067",
+    "identity/voice.wav": "076af58b65037b0252ad96aff1b91f46232690c4f3a4caec4e990b91e6a7d4a1",
+    "project/narration.wav": "df7e88f708b2c0ec614818ece3576efc815932892c4fcc98d903fa4d7a49fc64",
+    "project/introduction.mp4": "457673e175181cf50287b8970f273df31d5a5076e6b30e916542fbf85fa3826c",
+    "identity/identity.json": "634fba2c0146df86ca95bbac800c06ccab8efd669e026cc185c82ffa8ee3edaa"
+  }
+}
