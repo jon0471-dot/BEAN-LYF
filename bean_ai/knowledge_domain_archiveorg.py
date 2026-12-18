@@ -69,7 +69,7 @@ def parse_item(item,stamp=None):
  if not title:return None
  creator=_clean(item.get("creator"),500);license_url=_clean(item.get("licenseurl"),500)
  content="\n".join([f"Archive identifier: {ext}",f"Title: {title}",f"Creator: {creator}",f"Date: {_clean(item.get('date'),80)}",f"Media type: {_clean(item.get('mediatype'),80)}",f"Collection: {_clean(item.get('collection'),500)}",f"License URL: {license_url or 'not supplied; review item rights'}"])
- return _record(ext,title,content,f"https://archive.org/details/{quote(ext,safe='')}",stamp,license_id=license_url or "per-item-rights-review-required",published_at=_clean(item.get("date"),40),tags=("digital-archive",_clean(item.get("mediatype"),60)))
+ return _record(ext,title,content,f"https://archive.org/details/{quote(ext,safe='')}",stamp,license_id=license_url or "per-item-rights-review-required",published=_clean(item.get("date"),40),tags=("digital-archive",_clean(item.get("mediatype"),60)))
 def iter_records(query,limit):
  n=0;page=1;stamp=_now()
  while n<limit:
