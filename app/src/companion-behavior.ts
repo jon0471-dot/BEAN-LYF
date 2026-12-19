@@ -161,7 +161,8 @@ function attachLivingBehaviour(): void {
   let attentionTick = 0;
   const idleTimer = window.setInterval(() => {
     if (!surface.isConnected) { window.clearInterval(idleTimer); return; }
-    if (document.hidden || reducedMotion?.matches || living.mood !== "idle") return;
+    if (document.hidden || reducedMotion?.matches || living.mood !== "idle"
+      || (surface.dataset.task && surface.dataset.task !== "idle")) return;
     attentionTick += 1;
     if (attentionTick % 3 !== 0) return;
     living = transitionLiving(living, "attention", personality);

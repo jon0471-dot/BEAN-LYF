@@ -47,3 +47,46 @@ test('missing locked RIISHE model displays local setup without HTML injection or
   assert.equal(calls.filter(x => x === 'riishe_request').length, 1, 'unavailable specialist never routes through RIISHE');
   dom.window.close();
 });
+
+test("history deletion is per conversation, explicit and blocked on consent withdrawal", async () => {
+  const dom = new JSDOM('<!doctype html><body><div id="app"></div></body>', {
+    url: "http://localhost/", runScripts: "outside-only", pretendToBeVisual: true,
+  });
+  const calls = [];
+  const get = selector => dom.window.document.querySelector(selector);
+  dom.window.__invoke = async (command, args) => {
+    if (command === "list_companions") return [];
+    if (command === "local_status") return { appVersion: "test", companionCount: 0 };
+    if (command !== "riishe_request") throw Error(command);
+    calls.push(args);
+    if (args.method === "history.list") return { status: "success",
+      conversations: [{ conversation_id: "example", latest_content: "<img src=x>", message_count: 2 }] };
+    return { status: "success" };
+  };
+  dom.window.eval(`${installLatestElementRequestGuard(dom.window)}\nconst invoke = window.__invoke; const isTauri = () => true;\n${js}`);
+  await tick();
+  get('[data-page="riishe"]').click();
+  await tick();
+  get("#chat-consent").click();
+  get("#chat-list").click();
+  await tick();
+  assert.equal(get("#chat-saved img"), null);
+  assert.equal(get("#chat-saved small").textContent, "<img src=x>");
+  const stale = get("#chat-saved details button");
+  stale.click();
+  get("#chat-saved summary").click();
+  get("#chat-consent").click();
+  stale.click();
+  assert.equal(calls.some(c => c.method === "history.delete"), false);
+  get("#chat-consent").click();
+  get("#chat-list").click();
+  await tick();
+  get("#chat-saved summary").click();
+  get("#chat-saved details button").click();
+  await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))), { method: "history.delete", params: {
+    conversation_id: "example", history_consent: true, confirmed: true,
+  } });
+  assert.equal(get("#chat-saved details"), null);
+  dom.window.close();
+});

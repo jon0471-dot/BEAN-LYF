@@ -1,0 +1,91 @@
+//! Opt-in native acceptance against the built webview assets. Uses a temporary
+//! SQLite profile and a separate WebView2 identifier, never the owner's data.
+use super::*;
+use std::{sync::mpsc, time::Duration};
+use tauri::Listener;
+
+#[test]
+#[ignore = "needs an interactive Windows desktop, WebView2, built assets and tauri/custom-protocol"]
+fn windows_webview_launch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let folder = tmp.path().to_path_buf();
+    {
+        let mut db = open_database(&folder).unwrap();
+        let tx = db.transaction().unwrap();
+        let id = collection::adopt(&tx, "kumo", "now").unwrap();
+        activate_companion(&tx, &id).unwrap();
+        tx.commit().unwrap();
+    }
+    let mut context = tauri::generate_context!();
+    context.config_mut().identifier = "ai.bean.lyf.native-acceptance".into();
+    context.config_mut().app.windows[0].visible = false;
+    let app = desktop_builder(Some(folder))
+        .any_thread()
+        .build(context)
+        .unwrap();
+    let handle = app.handle().clone();
+    let (tx, rx) = mpsc::channel::<String>();
+    handle.listen("bean-ui-check", move |e| {
+        let _ = tx.send(e.payload().into());
+    });
+    let (ready, started) = mpsc::channel();
+    let thread = std::thread::spawn(move || {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            started
+                .recv_timeout(Duration::from_secs(30))
+                .expect("Tauri startup timeout");
+            let main = handle
+                .get_webview_window("main")
+                .expect("Tauri main window");
+            let probe = |window: &tauri::WebviewWindow, script: &str, marker: &str| {
+                for _ in 0..80 {
+                    window.eval(script).unwrap();
+                    if let Ok(msg) = rx.recv_timeout(Duration::from_millis(200)) {
+                        if msg.contains(marker) {
+                            return;
+                        }
+                    }
+                }
+                panic!("WebView2 did not report {marker}");
+            };
+            probe(
+                &main,
+                r#"if(document.querySelector('.sidebar')) window.__TAURI_INTERNALS__.invoke('plugin:event|emit',{event:'bean-ui-check',payload:'main-ready'});"#,
+                "main-ready",
+            );
+            tauri::async_runtime::block_on(open_companion_window(handle.clone(), handle.state()))
+                .unwrap();
+            let pet = handle.get_webview_window("companion").unwrap();
+            assert!(pet.is_visible().unwrap());
+            assert!(pet.is_always_on_top().unwrap());
+            assert!(!pet.is_decorated().unwrap());
+            probe(
+                &pet,
+                r#"if(document.querySelector('#floating-creature') && ['chat','voice','stop'].every(k=>document.querySelector('[data-'+k+']')) && getComputedStyle(document.body).backgroundColor==='rgba(0, 0, 0, 0)') window.__TAURI_INTERNALS__.invoke('plugin:event|emit',{event:'bean-ui-check',payload:'pet-ready'});"#,
+                "pet-ready",
+            );
+            let size = pet.outer_size().unwrap();
+            companion_window::set_layout(&pet, true, "auto").unwrap();
+            assert!(pet.outer_size().unwrap().width >= size.width);
+            companion_window::set_layout(&pet, false, "auto").unwrap();
+            set_companion_click_through(pet.clone(), true).unwrap();
+            set_companion_click_through(pet.clone(), false).unwrap();
+            pet.hide().unwrap();
+            assert!(!pet.is_visible().unwrap());
+            pet.show().unwrap();
+            assert!(pet.is_visible().unwrap());
+            println!("Windows main and companion WebView2 ready, toolbar, transparent body, topmost, sizing, click-through toggle and hide/show checked.");
+        }));
+        handle.exit(0);
+        result
+    });
+    assert_eq!(
+        app.run_return(move |_, event| {
+            if matches!(event, tauri::RunEvent::Ready) {
+                let _ = ready.send(());
+            }
+        }),
+        0
+    );
+    thread.join().unwrap().unwrap();
+}

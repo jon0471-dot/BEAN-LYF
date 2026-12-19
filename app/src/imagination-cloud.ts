@@ -1,6 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
-import { LogicalPosition, LogicalSize } from "@tauri-apps/api/dpi";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   readCloudSettings, writeCloudSettings,
   type ImaginationCloudSettings, type CloudSettingsReadResult,
@@ -50,6 +49,16 @@ let settings: CloudSettings = settingsLoad.settings;
 let conversationId: string = crypto.randomUUID();
 let messages: CloudMessage[] = [];
 let activeRequestId = "";
+let chatPending = false;
+let stopPending = false;
+
+function updateTask(surface: HTMLElement, state: string): void {
+  surface.dispatchEvent(new CustomEvent("bean-chat-state", { detail: state }));
+}
+
+function specialistName(id: string): string {
+  return id === "GANGZII" ? "GANZII" : id;
+}
 let selectedSpecialist = "RIISHE";
 let specialistStatuses: SpecialistStatus[] = [];
 let lastSide: CloudSide = "right";
@@ -70,49 +79,9 @@ function saveSettings(): boolean {
   }
 }
 
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(Math.max(value, min), Math.max(min, max));
-}
-
 async function resizeCompanion(expanded: boolean, sideHint?: CloudSide): Promise<CloudSide> {
   if (!desktop) return settings.preferredSide === "left" ? "left" : "right";
-  const windowHandle = getCurrentWindow();
-  const values = await Promise.all([
-    windowHandle.outerPosition(),
-    windowHandle.outerSize(),
-    windowHandle.scaleFactor(),
-    currentMonitor(),
-  ]);
-  const position = values[0];
-  const size = values[1];
-  const scale = values[2];
-  const monitor = values[3];
-  const logicalWidth = expanded ? 740 : 340;
-  const logicalHeight = expanded ? 560 : 390;
-  const targetWidth = Math.round(logicalWidth * scale);
-  const targetHeight = Math.round(logicalHeight * scale);
-  const monitorLeft = monitor ? monitor.position.x : 0;
-  const monitorTop = monitor ? monitor.position.y : 0;
-  const monitorRight = monitor ? monitor.position.x + monitor.size.width : Math.max(position.x + targetWidth, targetWidth);
-  const monitorBottom = monitor ? monitor.position.y + monitor.size.height : Math.max(position.y + targetHeight, targetHeight);
-  let side: CloudSide = sideHint ?? lastSide;
-  if (expanded) {
-    if (settings.preferredSide === "left" || settings.preferredSide === "right") {
-      side = settings.preferredSide;
-    } else {
-      const needed = Math.max(0, targetWidth - size.width);
-      const leftRoom = position.x - monitorLeft;
-      const rightRoom = monitorRight - (position.x + size.width);
-      side = leftRoom >= needed + 16 ? "left" : rightRoom >= needed + 16 ? "right" : leftRoom >= rightRoom ? "left" : "right";
-    }
-  }
-  const proposedX = side === "left" ? position.x + size.width - targetWidth : position.x;
-  const proposedY = position.y;
-  const x = clamp(proposedX, monitorLeft, monitorRight - targetWidth);
-  const y = clamp(proposedY, monitorTop, monitorBottom - targetHeight);
-  await windowHandle.setSize(new LogicalSize(logicalWidth, logicalHeight));
-  await windowHandle.setPosition(new LogicalPosition(x / scale, y / scale));
-  return side;
+  return invoke<CloudSide>("set_companion_layout", { expanded, side: sideHint ?? settings.preferredSide });
 }
 
 function renderMessages(): void {
@@ -130,7 +99,7 @@ function renderMessages(): void {
     const bubble = document.createElement("div");
     bubble.className = "cloud-message " + entry.role;
     bubble.textContent = entry.content || (entry.role === "assistant" ? "Thinking…" : "");
-    bubble.setAttribute("aria-label", entry.role === "user" ? "Your message" : "RIISHE response");
+    bubble.setAttribute("aria-label", entry.role === "user" ? "Your message" : "Assistant response");
     panel.append(bubble);
   }
   panel.scrollTop = panel.scrollHeight;
@@ -138,7 +107,7 @@ function renderMessages(): void {
 
 function setStatus(message: string): void {
   const status = root?.querySelector<HTMLElement>("#cloud-status");
-  if (status) status.textContent = message;
+  if (status) status.textContent = message.replaceAll("GANGZII", "GANZII");
 }
 
 async function request(method: string, params: Record<string, unknown> = {}): Promise<CloudReply> {
@@ -161,16 +130,16 @@ function updateSelectedSpecialist(surface?: HTMLElement): void {
   if (help) {
     help.textContent = selected.chat_available
       ? selected.operational
-        ? selected.id + " has a successful local inference proof."
-        : selected.id + " has a configured local route; its first completed reply will establish operational proof."
+        ? specialistName(selected.id) + " has a successful local inference proof."
+        : specialistName(selected.id) + " has a configured local route; its first completed reply will establish operational proof."
       : selected.chat_supported
         ? selected.reason
-        : selected.id + " handles " + selected.modalities.join("/") + " work, not text chat.";
+        : specialistName(selected.id) + " handles " + selected.modalities.join("/") + " work, not text chat.";
   }
-  if (send) send.disabled = !selected.chat_available || Boolean(activeRequestId);
+  if (send) send.disabled = !selected.chat_available || chatPending;
   if (!selected.chat_available) setStatus(selected.reason);
-  else if (selected.operational) setStatus(selected.id + " is ready for local chat.");
-  else setStatus(selected.id + " has a configured local route. A successful reply is required to prove it operational.");
+  else if (selected.operational) setStatus(specialistName(selected.id) + " is ready for local chat.");
+  else setStatus(specialistName(selected.id) + " has a configured local route. A successful reply is required to prove it operational.");
 }
 
 async function checkAssistant(surface?: HTMLElement): Promise<void> {
@@ -196,7 +165,7 @@ async function checkAssistant(surface?: HTMLElement): Promise<void> {
           : specialist.chat_available
             ? specialist.operational ? " · operational" : " · configured"
             : " · not connected";
-        option.textContent = specialist.id + " · " + specialist.responsibility + state;
+        option.textContent = specialistName(specialist.id) + " · " + specialist.responsibility + state;
         option.disabled = !specialist.chat_available;
         select.append(option);
       }
@@ -221,12 +190,15 @@ async function openCloud(surface: HTMLElement): Promise<void> {
   try {
     lastSide = await resizeCompanion(true);
   } catch (error) {
-    setStatus("Could not expand the companion window: " + String(error));
+    const bubble = surface.querySelector<HTMLElement>("#companion-bubble");
+    if (bubble) bubble.textContent = "Could not expand chat. " + String(error);
+    updateTask(surface, "Error");
     return;
   }
   surface.dataset.cloudSide = lastSide;
   panel.hidden = false;
   surface.classList.add("cloud-open");
+  updateTask(surface, chatPending ? "Thinking" : "");
   toggle?.setAttribute("aria-expanded", "true");
   toggle?.setAttribute("aria-label", "Close Imagination Cloud");
   void checkAssistant(surface);
@@ -237,8 +209,15 @@ async function closeCloud(surface: HTMLElement): Promise<void> {
   const panel = surface.querySelector<HTMLElement>("#imagination-cloud");
   const toggle = surface.querySelector<HTMLButtonElement>("[data-cloud-toggle]");
   if (!panel || !surface.classList.contains("cloud-open")) return;
+  try {
+    await resizeCompanion(false, lastSide);
+  } catch (error) {
+    setStatus("Could not collapse the companion window. " + String(error));
+    return;
+  }
   panel.hidden = true;
   surface.classList.remove("cloud-open");
+  updateTask(surface, chatPending ? "Thinking" : "");
   const settingsPanel = surface.querySelector<HTMLElement>("#cloud-settings");
   const historyPanel = surface.querySelector<HTMLElement>("#cloud-history");
   if (settingsPanel) settingsPanel.hidden = true;
@@ -246,11 +225,7 @@ async function closeCloud(surface: HTMLElement): Promise<void> {
   surface.querySelector<HTMLButtonElement>("[data-cloud-settings-toggle]")?.setAttribute("aria-expanded", "false");
   toggle?.setAttribute("aria-expanded", "false");
   toggle?.setAttribute("aria-label", "Open Imagination Cloud");
-  try {
-    await resizeCompanion(false, lastSide);
-  } catch (error) {
-    setStatus("Could not collapse the companion window: " + String(error));
-  }
+  surface.querySelector<HTMLButtonElement>("[data-chat]")?.focus();
 }
 
 function bindSettings(surface: HTMLElement): void {
@@ -283,11 +258,15 @@ function bindSettings(surface: HTMLElement): void {
         else control.value = String(previous);
         return;
       }
+      if (key === "historyConsent" && !settings.historyConsent) {
+        const saved = surface.querySelector<HTMLElement>("#cloud-history");
+        if (saved) { saved.replaceChildren(); saved.hidden = true; }
+      }
       if (key === "preferredSide" && surface.classList.contains("cloud-open")) {
         void resizeCompanion(true).then((side) => {
           lastSide = side;
           surface.dataset.cloudSide = side;
-        });
+        }).catch((error) => setStatus("Could not move chat. " + String(error)));
       }
     });
   });
@@ -307,6 +286,7 @@ async function showSavedConversations(surface: HTMLElement): Promise<void> {
   panel.hidden = false;
   try {
     const result = await request("history.list", { history_consent: true });
+    if (!settings.historyConsent || panel.hidden) return;
     panel.replaceChildren();
     if (result.status !== "success") {
       setStatus(result.error ?? "Saved conversations are unavailable.");
@@ -324,7 +304,8 @@ async function showSavedConversations(surface: HTMLElement): Promise<void> {
       button.type = "button";
       button.textContent = "Conversation · " + entry.message_count + " messages";
       button.addEventListener("click", async () => {
-        if (activeRequestId) {
+        if (!settings.historyConsent) return;
+        if (chatPending) {
           setStatus("Stop the current reply before changing conversations.");
           return;
         }
@@ -333,6 +314,7 @@ async function showSavedConversations(surface: HTMLElement): Promise<void> {
             conversation_id: entry.conversation_id,
             history_consent: true,
           });
+          if (chatPending || !settings.historyConsent) return;
           if (history.status !== "success") {
             setStatus(history.error ?? "Conversation could not be loaded.");
             return;
@@ -369,8 +351,12 @@ function bindChat(surface: HTMLElement): void {
   if (!form || !prompt || !send || !stop) return;
 
   stop.addEventListener("click", async () => {
+    if (!chatPending || stopPending) return;
+    stopPending = true;
+    setStatus("Stopping…");
     if (!activeRequestId) return;
-    try { await request("chat.cancel", { request_id: activeRequestId }); } catch { /* worker may already have stopped */ }
+    try { await request("chat.cancel", { request_id: activeRequestId }); }
+    catch (error) { stopPending = false; setStatus("Could not stop. " + String(error)); }
   });
 
   surface.querySelector<HTMLButtonElement>("[data-cloud-history]")?.addEventListener("click", () => {
@@ -378,7 +364,7 @@ function bindChat(surface: HTMLElement): void {
   });
 
   surface.querySelector<HTMLButtonElement>("[data-cloud-new]")?.addEventListener("click", async () => {
-    if (activeRequestId) {
+    if (chatPending) {
       setStatus("Finish or stop the current reply before starting a new conversation.");
       return;
     }
@@ -392,16 +378,29 @@ function bindChat(surface: HTMLElement): void {
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (activeRequestId) return;
+    if (chatPending) return;
     const message = prompt.value.trim();
-    if (!message || message.length > 60000) return;
+    if (!message) return;
+    if (new Blob([message]).size > 14000) {
+      setStatus("Please shorten your message. The local limit is 14,000 UTF-8 bytes.");
+      return;
+    }
     const selected = specialistStatuses.find((item) => item.id === selectedSpecialist);
     if (!selected?.chat_available) {
       updateSelectedSpecialist(surface);
       return;
     }
+    chatPending = true;
+    stopPending = false;
+    let failed = true;
+    let completed = false;
+    const consent = surface.querySelector<HTMLInputElement>('[data-cloud-setting="historyConsent"]');
+    if (consent) consent.disabled = true;
     send.disabled = true;
+    stop.disabled = false;
     prompt.disabled = true;
+    if (specialistSelect) specialistSelect.disabled = true;
+    updateTask(surface, "Thinking");
     try {
       const started = await request("specialist.chat.start", {
         specialist_id: selectedSpecialist,
@@ -415,11 +414,16 @@ function bindChat(surface: HTMLElement): void {
       }
       const requestId = started.request_id;
       activeRequestId = requestId;
+      if (stopPending) {
+        await request("chat.cancel", { request_id: requestId });
+        failed = false;
+        setStatus("Stopped.");
+        return;
+      }
       messages.push({ role: "user", content: message }, { role: "assistant", content: "" });
       if (messages.length > 32) messages = messages.slice(-32);
       prompt.value = "";
       renderMessages();
-      stop.disabled = false;
       for (let count = 0; count < 1800 && activeRequestId === requestId; count += 1) {
         const result = await request("chat.poll", { request_id: requestId });
         if (activeRequestId !== requestId) break;
@@ -430,8 +434,22 @@ function bindChat(surface: HTMLElement): void {
           }
         }
         if (result.status !== "running" && !result.has_more) {
-          if (result.status === "completed") setStatus("Reply complete.");
-          else setStatus(result.error ?? "RIISHE could not complete that reply.");
+          failed = result.status !== "completed" && !stopPending && result.status !== "cancelled";
+          if (result.status === "completed") {
+            completed = true;
+            selected.operational = true;
+            updateSelectedSpecialist(surface);
+            setStatus("Reply complete.");
+          }
+          else if (!failed) {
+            if (messages.at(-1)?.content === "") { messages.pop(); renderMessages(); }
+            setStatus("Stopped.");
+          } else setStatus(result.error ?? "This reply could not be completed.");
+          break;
+        }
+        if (count === 1799) {
+          await request("chat.cancel", { request_id: requestId });
+          setStatus("Reply timed out and was cancelled.");
           break;
         }
         await new Promise((resolve) => window.setTimeout(resolve, 250));
@@ -444,6 +462,15 @@ function bindChat(surface: HTMLElement): void {
         activeRequestId = "";
         try { await request("chat.close", { request_id: finishedId }); } catch { /* worker may have exited */ }
       }
+      chatPending = false;
+      stopPending = false;
+      if (specialistSelect) specialistSelect.disabled = false;
+      if (failed && messages.at(-1)?.role === "assistant" && !messages.at(-1)?.content) {
+        messages.pop();
+        renderMessages();
+      }
+      if (consent) consent.disabled = false;
+      updateTask(surface, failed ? "Error" : completed ? "Success" : "");
       send.disabled = !specialistStatuses.find((item) => item.id === selectedSpecialist)?.chat_available;
       prompt.disabled = false;
       stop.disabled = true;

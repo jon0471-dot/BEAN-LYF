@@ -84,7 +84,10 @@ impl Brain {
                 "unsafe knowledge database"
             );
         }
-        Self::from_connection(Connection::open(path)?)
+        Self::from_connection(Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::default() | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?)
     }
     pub fn in_memory() -> Result<Self> {
         Self::from_connection(Connection::open_in_memory()?)

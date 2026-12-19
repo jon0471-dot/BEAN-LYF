@@ -32,11 +32,12 @@ test("Android keeps the existing app identity and uses a phone-sized main window
   assert.ok(androidConfig.app.windows[0].minHeight <= tauriConfig.app.windows[0].minHeight);
 });
 
-test("Android does not bundle or launch the Windows Python executable", () => {
-  const compact = rustSource.replace(/\s+/g, " ");
+test("Desktop and Android use the native runtime without bundling the Windows Python worker", () => {
   assert.deepEqual(androidConfig.bundle.resources, []);
-  assert.ok(compact.includes("#[cfg(desktop)] let ai_worker = launch_ai_worker"));
-  assert.ok(compact.includes("#[cfg(not(desktop))] let ai_worker: Option<AiChild> = None"));
+  assert.doesNotMatch(JSON.stringify(tauriConfig.bundle), /riishe-worker/i);
+  assert.doesNotMatch(rustSource, /launch_ai_worker|BEAN_RIISHE_DEV_PYTHON/);
+  assert.match(rustSource, /app\.manage\(agent::Runtime::new\(/);
+  assert.match(rustSource, /agent::riishe_request,/);
 });
 
 test("desktop floating-window commands have non-desktop compile-safe counterparts", () => {

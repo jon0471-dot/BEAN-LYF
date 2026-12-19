@@ -351,12 +351,7 @@ pub fn state(conn: &mut Connection, root: &Path, companion: &str) -> Result<Artw
                     "INSERT OR IGNORE INTO artwork_reviews
                     (asset_id,companion_id,metadata_sha256,status,created_at)
                     VALUES (?1,?2,?3,'pending',?4)",
-                    params![
-                        id,
-                        companion,
-                        image.metadata_hash,
-                        chrono::Utc::now().to_rfc3339()
-                    ],
+                    params![id, companion, image.metadata_hash, crate::timestamp()],
                 )
                 .map_err(|e| e.to_string())?;
             }

@@ -2,7 +2,6 @@
 //! All mutations are bounded, validated and transactional. Media-file handling is
 //! intentionally separate so profile CRUD cannot accidentally trust filesystem paths.
 
-use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
@@ -34,10 +33,10 @@ fn valid_text(value: &Value, max: usize, allow_empty: bool) -> bool {
         .is_some_and(|text| text.chars().count() <= max && (allow_empty || !text.trim().is_empty()))
 }
 
-fn valid_timestamp(value: &Value) -> Option<DateTime<chrono::FixedOffset>> {
-    value
-        .as_str()
-        .and_then(|text| DateTime::parse_from_rfc3339(text).ok())
+fn valid_timestamp(value: &Value) -> Option<time::OffsetDateTime> {
+    value.as_str().and_then(|text| {
+        time::OffsetDateTime::parse(text, &time::format_description::well_known::Rfc3339).ok()
+    })
 }
 
 fn valid_string_array(value: &Value, max_items: usize, max_length: usize) -> bool {
@@ -357,10 +356,16 @@ pub fn save_character(connection: &mut Connection, profile: &Value) -> Result<Va
             if created_at != original_created_at {
                 return Err("character createdAt is immutable".into());
             }
-            let previous_time = DateTime::parse_from_rfc3339(&previous_updated_at)
-                .map_err(|_| "stored updatedAt is invalid".to_string())?;
-            let next_time = DateTime::parse_from_rfc3339(updated_at)
-                .map_err(|_| "profile.updatedAt is invalid".to_string())?;
+            let previous_time = time::OffsetDateTime::parse(
+                &previous_updated_at,
+                &time::format_description::well_known::Rfc3339,
+            )
+            .map_err(|_| "stored updatedAt is invalid".to_string())?;
+            let next_time = time::OffsetDateTime::parse(
+                updated_at,
+                &time::format_description::well_known::Rfc3339,
+            )
+            .map_err(|_| "profile.updatedAt is invalid".to_string())?;
             if next_time < previous_time {
                 return Err("profile.updatedAt cannot move backwards".into());
             }
@@ -459,7 +464,7 @@ pub fn review_version(
         return Err("unsupported creator review outcome".into());
     }
     let approved_at = if outcome == "approved" {
-        Some(Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true))
+        Some(crate::timestamp())
     } else {
         None
     };
@@ -498,7 +503,7 @@ pub fn restore_version(
         .checked_add(1)
         .ok_or("creator version overflow")?;
     profile["currentVersion"] = json!(next_version);
-    profile["updatedAt"] = json!(Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true));
+    profile["updatedAt"] = json!(crate::timestamp());
     save_character(connection, &profile)
 }
 
