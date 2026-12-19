@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 interface Output { path: string; preview: string; manifest: { sha256: Record<string, string> } }
+interface Saved { id: string; digest: string; kind: "narration" | "rust_function"; created: string }
+interface Page { items: Saved[]; skipped: number; total: number; pageSize: number }
 let running: Promise<Output> | undefined;
 
 export function projectsMarkup(): string {
@@ -18,6 +20,21 @@ export function projectsMarkup(): string {
       <button class="secondary-button" type="button" data-project-stop disabled>Stop</button>
       <progress aria-label="Project progress" hidden></progress>
     </div>
+    <article data-library hidden>
+      <h3>Saved projects</h3>
+      <p>Open a project to check its files and preview the text. Export copies the two verified files and their manifest to a new folder in Downloads.</p>
+      <div class="chat-actions">
+        <button type="button" class="secondary-button" data-list>Load projects</button>
+        <button type="button" class="secondary-button" data-prev hidden>Newer</button>
+        <button type="button" class="secondary-button" data-next hidden>Older</button>
+      </div>
+      <p data-count></p>
+      <div class="native-fields" data-saved hidden>
+        <label>Project<select data-choice></select></label>
+        <button type="button" class="secondary-button" data-open>Verify and open</button>
+        <button type="button" class="secondary-button" data-copy disabled>Export to Downloads</button>
+      </div>
+    </article>
     <p role="status"></p><pre aria-label="Project output" tabindex="0" hidden></pre>
   </form>`;
 }
@@ -31,6 +48,19 @@ export function bindProjects(root: HTMLElement, desktop: boolean): void {
   const progress = form.querySelector("progress")!;
   const status = form.querySelector<HTMLElement>("[role=status]")!;
   const output = form.querySelector("pre")!;
+  const library = form.querySelector<HTMLElement>("[data-library]")!;
+  const saved = library.querySelector<HTMLElement>("[data-saved]")!;
+  const choice = library.querySelector<HTMLSelectElement>("[data-choice]")!;
+  const load = library.querySelector<HTMLButtonElement>("[data-list]")!;
+  const prev = library.querySelector<HTMLButtonElement>("[data-prev]")!;
+  const next = library.querySelector<HTMLButtonElement>("[data-next]")!;
+  const open = library.querySelector<HTMLButtonElement>("[data-open]")!;
+  const copy = library.querySelector<HTMLButtonElement>("[data-copy]")!;
+  let items: Saved[] = [];
+  let page = 0;
+  let verified: Saved | undefined;
+  let busy = false;
+  library.hidden = !desktop;
   const sync = () => {
     const rust = kind.value === "rust_function";
     language.parentElement!.hidden = rust;
@@ -38,23 +68,69 @@ export function bindProjects(root: HTMLElement, desktop: boolean): void {
     form.querySelector<HTMLElement>("[data-scope]")!.textContent = rust
       ? "One arithmetic or comparison function. GIFTZ checks the syntax and permitted operations. Review the source before use. Code is never run here."
       : "Creates a short script and WAV recording with a local synthetic voice. Review the wording and pronunciation.";
-    kind.disabled = language.disabled = goal.disabled = !!running;
-    create.disabled = !desktop || !!running;
-    stop.disabled = progress.hidden = !running;
+    const active = busy || !!running;
+    kind.disabled = language.disabled = goal.disabled = active;
+    create.disabled = !desktop || active;
+    stop.disabled = progress.hidden = !active;
+    load.disabled = prev.disabled = next.disabled = choice.disabled = open.disabled = active;
+    copy.disabled = active || !verified || verified !== items[choice.selectedIndex];
     if (!desktop) status.textContent = "Use the desktop app to save local projects.";
   };
+  const reset = () => { verified = undefined; output.hidden = true; output.textContent = status.textContent = ""; sync(); };
+  const show = (result: Output) => {
+    status.textContent = "Verified " + Object.keys(result.manifest.sha256).join(", ") + " in " + result.path;
+    output.textContent = result.preview;
+    output.hidden = false;
+  };
+  const browse = async (action: "list" | "open" | "export", index = 0) => {
+    if (!desktop || running || busy) return;
+    const selected = items[choice.selectedIndex];
+    if (action !== "list" && (!selected || (action === "export" && selected !== verified))) return;
+    busy = true;
+    reset();
+    status.textContent = action === "list" ? "Reading project manifests…" : "Checking project files…";
+    try {
+      if (action === "list") {
+        const result = await invoke<Page>("project_list", { page: index });
+        items = result.items;
+        page = index;
+        choice.replaceChildren(...items.map(item => new Option(
+          (item.kind === "narration" ? "Narration" : "Rust") + " · " + new Date(item.created).toLocaleString() + " · " + item.id.slice(0, 8), item.id
+        )));
+        saved.hidden = !items.length;
+        prev.hidden = page === 0;
+        next.hidden = (page + 1) * result.pageSize >= result.total;
+        load.textContent = "Refresh projects";
+        library.querySelector<HTMLElement>("[data-count]")!.textContent =
+          result.total + " saved · " + result.skipped + " unreadable manifests";
+        status.textContent = items.length ? "" : "No projects on this page.";
+      } else {
+        const result = await invoke<Output>(action === "open" ? "project_open" : "project_export",
+          { id: selected.id, digest: selected.digest });
+        verified = selected;
+        show(result);
+      }
+    } catch (error) {
+      status.textContent = String(error);
+    } finally {
+      busy = false;
+      sync();
+    }
+  };
+  choice.addEventListener("change", reset);
+  load.addEventListener("click", () => void browse("list"));
+  prev.addEventListener("click", () => void browse("list", page - 1));
+  next.addEventListener("click", () => void browse("list", page + 1));
+  open.addEventListener("click", () => void browse("open"));
+  copy.addEventListener("click", () => void browse("export"));
   const follow = async (task: Promise<Output>) => {
-    sync();
-    output.hidden = true;
+    reset();
     status.textContent = "Preparing the local project…";
     const listener = listen<string>("project-progress", ({ payload }) => {
       if (task === running && form.isConnected) status.textContent = payload;
     }).catch(() => undefined);
     try {
-      const result = await task;
-      status.textContent = "Verified " + Object.keys(result.manifest.sha256).join(", ") + " in " + result.path;
-      output.textContent = result.preview;
-      output.hidden = false;
+      show(await task);
     } catch (error) {
       status.textContent = String(error);
     } finally {
@@ -63,16 +139,16 @@ export function bindProjects(root: HTMLElement, desktop: boolean): void {
       (await listener)?.();
     }
   };
-  kind.addEventListener("change", () => { output.hidden = true; status.textContent = ""; sync(); });
+  kind.addEventListener("change", reset);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    if (!desktop || running || !goal.value.trim()) return;
+    if (!desktop || running || busy || !goal.value.trim()) return;
     const request = { goal: goal.value.trim(), kind: kind.value, language: language.value };
     running = invoke<Output>("project_create", { request });
     void follow(running);
   });
   stop.addEventListener("click", () => {
-    if (running) void invoke("project_stop").catch((e) => { status.textContent = String(e); });
+    if (running || busy) void invoke("project_stop").catch((e) => { status.textContent = String(e); });
   });
   sync();
   if (running) void follow(running);

@@ -101,14 +101,14 @@ pub(crate) async fn voice_synthesize(
     }
     let lease = Lease::new(state.engine.clone(), Lane::Speech)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let wav = lease
+        let speech = lease
             .engine
             .registry
-            .synthesize(&text, &language, &lease.cancel)?;
+            .synthesize_timed(&text, &language, &lease.cancel)?;
         if lease.cancel.load(Ordering::Acquire) {
             return Err("Stopped".into());
         }
-        Ok(json!({"wav_base64":STANDARD.encode(wav)}))
+        Ok(json!({"wav_base64":STANDARD.encode(speech.wav), "visemes":speech.visemes}))
     })
     .await
     .map_err(|_| "Speech interrupted")?

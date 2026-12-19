@@ -1652,6 +1652,12 @@ function companionWindowMarkup(active: Companion | undefined): string {
           </select></label>
           <p data-voice-status role="status">Record up to 30 seconds on this device. Review the text before sending.</p>
           <div><button type="button" data-record>Record</button><button type="button" data-speak>Read last reply</button></div>
+          <details data-hands-free>
+            <summary>Hands-free conversation</summary>
+            <p>RIISHE answers each recording aloud without review. The mic restarts after each reply. Local chat only, with no saved history or desktop actions.</p>
+            <p>Ends after six replies, five minutes or ten seconds of silence. Use Stop or Escape at any time.</p>
+            <button type="button" data-converse>Start hands-free</button>
+          </details>
         </section>
       </div>
     </section>

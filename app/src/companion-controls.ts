@@ -2,7 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { dictate, speak } from "./voice";
 
-type VoiceState = "Preparing" | "Listening" | "Transcribing" | "Speaking" | "Error" | "";
+type VoiceState = "Preparing" | "Listening" | "Transcribing" | "Thinking" | "Speaking" | "Error" | "";
+interface Exchange { question: string; answer: string }
 
 export function bindCompanionControls(surface: HTMLElement, desktop: boolean): void {
   const find = <T extends HTMLElement>(selector: string): T => surface.querySelector<T>(selector)!;
@@ -18,6 +19,7 @@ export function bindCompanionControls(surface: HTMLElement, desktop: boolean): v
   const language = find<HTMLSelectElement>("[data-language]");
   const record = button("[data-record]");
   const read = button("[data-speak]");
+  const converse = button("[data-converse]");
   const hint = find("[data-voice-status]");
   const prompt = find<HTMLTextAreaElement>("#cloud-prompt");
   let session: AbortController | undefined;
@@ -37,6 +39,7 @@ export function bindCompanionControls(surface: HTMLElement, desktop: boolean): v
     if (voiceState !== "Listening") progress.removeAttribute("value");
     through.disabled = !desktop || busy;
     language.disabled = !!session;
+    converse.disabled = busy || !desktop;
     record.textContent = finish ? "Finish" : "Record";
     record.disabled = !desktop || (busy && !finish);
     read.disabled = !desktop || busy || !surface.querySelector(".cloud-message.assistant")?.textContent;
@@ -51,26 +54,94 @@ export function bindCompanionControls(surface: HTMLElement, desktop: boolean): v
   const cancelVoice = () => {
     if (!session) return;
     session.abort();
+    delete sheet.dataset.conversing;
     session = finish = undefined;
     voiceState = "";
     hint.textContent = "Stopped.";
     refresh();
-    void invoke("voice_stop").catch((error) => { hint.textContent = "Could not stop the voice model. " + String(error); });
+    void invoke("voice_stop").catch((error) => {
+      if (!session) hint.textContent = "Could not stop the voice model. " + String(error);
+    });
   };
   const stopAll = () => {
     cancelVoice();
     if (desktopBusy) void invoke("desktop_stop").catch((error) => { status.textContent = String(error); });
     if (chatState === "Thinking") button("#cloud-stop").click();
   };
-  const runVoice = async (recording: boolean) => {
+  const converseLocally = async (request: AbortController) => {
+    const signal = request.signal;
+    const routes = await invoke<{ available: boolean; speech_available: boolean; specialists?: {
+      display_name: string; route_available: boolean;
+    }[] }>("riishe_request", { method: "status", params: {} });
+    signal.throwIfAborted();
+    if (!routes.available || !routes.speech_available ||
+      !routes.specialists?.some(route => route.display_name === "GANZII" && route.route_available)) {
+      throw new Error("Hands-free needs the local RIISHE, Whisper and speech runtimes.");
+    }
+    const recent: Exchange[] = [];
+    const timeout = window.setTimeout(() => {
+      if (request !== session) return;
+      cancelVoice();
+      hint.textContent = "Five minutes reached. Microphone off.";
+    }, 300_000);
+    try {
+      for (let turn = 1; turn <= 6; turn++) {
+        signal.throwIfAborted();
+        if (!sheet.isConnected || sheet.hidden || document.hidden) throw new Error("Voice controls closed.");
+        voiceState = "Preparing";
+        hint.textContent = "Waiting for microphone access…";
+        refresh();
+        const transcript = await dictate(language.value, signal, {
+          handsFree: true,
+          ready: () => {
+            voiceState = "Listening";
+            hint.textContent = `Listening · ${turn}/6. Pause to send. Stop to end.`;
+            progress.value = 0;
+            refresh();
+          },
+          progress: (fraction) => { progress.value = fraction; },
+          processing: () => {
+            voiceState = "Transcribing";
+            hint.textContent = "Mic off. Transcribing locally…";
+            refresh();
+          },
+        });
+        signal.throwIfAborted();
+        const question = transcript.text.trim();
+        voiceState = "Thinking";
+        hint.textContent = `You · ${question}`;
+        refresh();
+        const answer = await invoke<string>("voice_reply", { text: question, language: transcript.language, recent });
+        signal.throwIfAborted();
+        await speak(answer, transcript.language, signal, () => {
+          voiceState = "Speaking";
+          hint.textContent = "Mic off. Speaking…";
+          refresh();
+        });
+        signal.throwIfAborted();
+        recent.push({ question, answer });
+        if (recent.length > 2) recent.shift();
+      }
+      hint.textContent = "Six replies complete. Microphone off.";
+    } finally {
+      window.clearTimeout(timeout);
+      recent.length = 0;
+    }
+  };
+  const runVoice = async (mode: "record" | "read" | "conversation") => {
     if (session || !desktop) return;
     const request = new AbortController();
     session = request;
     voiceState = "Preparing";
-    hint.textContent = recording ? "Waiting for microphone permission…" : "Preparing local speech…";
+    hint.textContent = mode === "record" ? "Waiting for microphone permission…" : "Preparing local speech…";
     refresh();
     try {
-      if (recording) {
+      if (mode === "conversation") {
+        sheet.dataset.conversing = "true";
+        sheet.scrollTop = 0;
+        stop.focus();
+        await converseLocally(request);
+      } else if (mode === "record") {
         const transcript = await dictate(language.value, request.signal, {
           ready: (done) => {
             voiceState = "Listening";
@@ -115,6 +186,7 @@ export function bindCompanionControls(surface: HTMLElement, desktop: boolean): v
       }
     } finally {
       if (session === request) {
+        delete sheet.dataset.conversing;
         session = finish = undefined;
         if (voiceState !== "Error") voiceState = "";
         refresh();
@@ -143,9 +215,10 @@ export function bindCompanionControls(surface: HTMLElement, desktop: boolean): v
       const done = finish;
       finish = undefined;
       done();
-    } else void runVoice(true);
+    } else void runVoice("record");
   });
-  read.addEventListener("click", () => void runVoice(false));
+  read.addEventListener("click", () => void runVoice("read"));
+  converse.addEventListener("click", () => void runVoice("conversation"));
   stop.addEventListener("click", stopAll);
   button("[data-close]").addEventListener("click", stopAll);
   through.addEventListener("click", async () => {
@@ -176,6 +249,10 @@ export function bindCompanionControls(surface: HTMLElement, desktop: boolean): v
       .catch(() => { status.textContent = "Task status offline"; });
   }
   window.addEventListener("beforeunload", cancelVoice);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) cancelVoice();
+  });
+  window.addEventListener("pagehide", cancelVoice);
   window.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || (sheet.hidden && !menu.open)) return;
     event.stopImmediatePropagation();

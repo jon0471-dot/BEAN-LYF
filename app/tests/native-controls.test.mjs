@@ -123,6 +123,61 @@ test("recovery requires confirmation again after changing the selected snapshot"
   dom.window.close();
 });
 
+test("speech follows audio time, skips stale mouth shapes and resets on stop or completion", async () => {
+  const { dom, root, get, load } = fixture();
+  root.innerHTML = '<button id="floating-creature"><span class="creature-avatar"><span class="creature-mouth"></span></span></button>';
+  const mouth = get(".creature-mouth");
+  let frame, source, context;
+  dom.window.requestAnimationFrame = (callback) => { frame = callback; return 1; };
+  dom.window.cancelAnimationFrame = () => { frame = undefined; };
+  dom.window.AudioContext = class {
+    currentTime = 11;
+    constructor() { context = this; }
+    async resume() {}
+    async decodeAudioData() { return {}; }
+    createBufferSource() {
+      return source = { connect() {}, start(t) { assert.equal(t, 11); } };
+    }
+    close() { this.state = "closed"; }
+  };
+  const { speak } = load("voice.ts", {
+    "./voice-capture.js?url&no-inline": { default: "capture.js" },
+    "@tauri-apps/api/core": { invoke: async (command) => {
+      assert.equal(command, "voice_synthesize");
+      return { wav_base64: "AA==", visemes: [
+        { ms: 20, shape: "wide" }, { ms: 55, shape: "open" },
+        { ms: 100, shape: "round" }, { ms: 260, shape: "closed" },
+      ] };
+    } },
+  });
+  for (const mode of ["stop", "complete", "reduced", "portrait"]) {
+    if (mode === "portrait") root.innerHTML = '<button id="floating-creature"><img class="approved-portrait"></button>';
+    dom.window.matchMedia = () => ({ matches: mode === "reduced" });
+    const controller = new dom.window.AbortController();
+    const done = speak("Moon", "en", controller.signal, () => {});
+    await tick();
+    if (mode === "stop" || mode === "complete") {
+      assert.equal(mouth.dataset.viseme, "closed");
+      context.currentTime = 11.027;
+      frame();
+      assert.equal(mouth.dataset.viseme, "wide");
+      context.currentTime = 11.174;
+      frame();
+      assert.equal(mouth.dataset.viseme, "round");
+    } else {
+      assert.equal(frame, undefined);
+      assert.equal(mouth.dataset.viseme, undefined);
+    }
+    if (mode === "stop") controller.abort();
+    else source.onended();
+    await done;
+    assert.equal(frame, undefined);
+    assert.equal(mouth.dataset.viseme, undefined);
+    assert.equal(context.state, "closed");
+  }
+  dom.window.close();
+});
+
 test("worklet emits clipped mono PCM16 little-endian and keeps silence", () => {
   let processor;
   class AudioWorkletProcessor { port = {}; }
@@ -366,4 +421,149 @@ test("changed, stale and oversized Notepad plans cannot run", async () => {
   assert.equal(get("[data-run-plan]").disabled, true);
   assert.match(get("[role=status]").textContent, /one to five/);
   dom.window.close();
+});
+
+function conversationFixture({ available = true, reply = async () => "Local response" } = {}) {
+  const { dom, root, get, load } = fixture();
+  Object.defineProperty(dom.window.document, "hidden", { value: false, configurable: true });
+  root.innerHTML = '<span data-task-label></span><progress data-task-progress></progress>' +
+    '<details class="companion-menu"><label><select data-expression></select></label></details>' +
+    '<div id="floating-creature"></div><textarea id="cloud-prompt">unsent</textarea>' +
+    '<button data-chat></button><button data-through></button><button data-voice></button>' +
+    '<button data-stop></button><button data-close></button><section id="voice-sheet" hidden>' +
+    '<button data-voice-close></button><button data-record></button><button data-speak></button>' +
+    '<select data-language><option value="auto">Auto</option></select><button data-converse></button>' +
+    '<p data-voice-status></p></section>';
+  const events = [];
+  const contexts = [];
+  let utterances = 0;
+  const { bindCompanionControls } = load("companion-controls.ts", {
+    "@tauri-apps/api/core": { invoke: async (command, args) => {
+      if (command === "expression_cues") return [];
+      events.push(command);
+      if (command === "riishe_request") {
+        assert.equal(args.method, "status");
+        return { available, speech_available: true, specialists: [{ display_name: "GANZII", route_available: true }] };
+      }
+      if (command === "voice_stop") return true;
+      assert.equal(command, "voice_reply");
+      contexts.push(plain(args));
+      return reply();
+    } },
+    "@tauri-apps/api/event": { listen: async () => () => {} },
+    "./voice": {
+      async dictate(lang, signal, ui) {
+        assert.equal(lang, "auto");
+        assert.equal(ui.handsFree, true);
+        assert.equal(signal.aborted, false);
+        events.push("listen");
+        ui.ready();
+        assert.equal(root.dataset.task, "listening");
+        ui.processing();
+        return { text: "Open Notepad " + ++utterances, language: utterances % 2 ? "ta" : "en" };
+      },
+      async speak(text, language, signal, playing) {
+        playing();
+        events.push("speak-" + language);
+        assert.equal(signal.aborted, false);
+        assert.equal(root.dataset.task, "speaking");
+        assert.equal(text, "Local response");
+      },
+    },
+  });
+  bindCompanionControls(root, true);
+  get("[data-voice]").click();
+  assert.deepEqual(events, []);
+  get("[data-converse]").click();
+  return { dom, root, get, events, contexts };
+}
+
+test("hands-free uses private turns, changes language, bounds context and leaves drafts alone", async () => {
+  const { dom, get, root, events, contexts } = conversationFixture();
+  await tick();
+  assert.deepEqual(events, ["riishe_request", ...Array(3).fill([
+    "listen", "voice_reply", "speak-ta", "listen", "voice_reply", "speak-en",
+  ]).flat()]);
+  assert.deepEqual(contexts.map(c => c.recent.length), [0, 1, 2, 2, 2, 2]);
+  assert.equal(contexts.at(-1).recent[0].question, "Open Notepad 4");
+  assert.equal(get("#cloud-prompt").value, "unsent");
+  assert.equal(root.dataset.task, "idle");
+  assert.match(get("[data-voice-status]").textContent, /Six replies/);
+  dom.window.close();
+});
+
+test("missing speech runtimes stop hands-free before requesting microphone access", async () => {
+  const { dom, root, events } = conversationFixture({ available: false });
+  await tick();
+  assert.deepEqual(events, ["riishe_request"]);
+  assert.equal(root.dataset.task, "error");
+  dom.window.close();
+});
+
+test("Stop, Escape or hiding during a reply prevents playback and microphone restart", async () => {
+  for (const action of ["stop", "escape", "hidden"]) {
+    let finish;
+    const { dom, root, get, events } = conversationFixture({
+      reply: () => new Promise(resolve => { finish = resolve; }),
+    });
+    await tick();
+    assert.equal(root.dataset.task, "thinking");
+    if (action === "stop") get("[data-stop]").click();
+    if (action === "escape") dom.window.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape" }));
+    if (action === "hidden") {
+      Object.defineProperty(dom.window.document, "hidden", { value: true });
+      dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+    }
+    finish("Local response");
+    await tick();
+    assert.deepEqual(events, ["riishe_request", "listen", "voice_reply", "voice_stop"]);
+    assert.equal(root.dataset.task, "idle");
+    dom.window.close();
+  }
+});
+
+test("hands-free capture serializes activity checks and shuts the microphone before transcription", async () => {
+  for (const started of [true, false]) {
+    const { dom, load } = fixture();
+    const calls = [];
+    let node;
+    const track = { addEventListener() {}, stop() { calls.push("off"); } };
+    dom.window.navigator.mediaDevices = { getUserMedia: async () => ({
+      getTracks: () => [track], getAudioTracks: () => [track],
+    }) };
+    dom.window.AudioWorkletNode = class {
+      constructor() { node = this; }
+      port = { close() {} };
+      disconnect() {}
+    };
+    dom.window.AudioContext = class {
+      audioWorklet = { addModule: async () => {} };
+      async resume() {}
+      createMediaStreamSource() { return { connect() {} }; }
+      close() { this.state = "closed"; }
+    };
+    const { dictate } = load("voice.ts", {
+      "./voice-capture.js?url&no-inline": { default: "capture.js" },
+      "@tauri-apps/api/core": { invoke: async (command, args) => {
+        calls.push(command);
+        if (command === "voice_activity") {
+          assert.equal(Buffer.from(args.pcmBase64, "base64").length, 6400);
+          await tick();
+          return { started, done: !!args.previous };
+        }
+        assert.equal(Buffer.from(args.pcmBase64, "base64").length, 12800);
+        return { text: "hello", language: "en" };
+      } },
+    });
+    const pending = dictate("en", new dom.window.AbortController().signal, {
+      handsFree: true, processing() {}, progress() {}, ready() {
+        for (let i = 0; i < 75; i++) node.port.onmessage({ data: new ArrayBuffer(256) });
+        assert.deepEqual(calls, ["voice_activity"]);
+      },
+    });
+    if (started) assert.equal((await pending).text, "hello");
+    else await assert.rejects(pending, /No speech/);
+    assert.deepEqual(calls, ["voice_activity", "voice_activity", "off", ...(started ? ["voice_transcribe"] : [])]);
+    dom.window.close();
+  }
 });

@@ -10,6 +10,42 @@ use std::sync::atomic::AtomicBool;
 #[cfg(windows)]
 mod windows;
 
+/// Times are relative to the start of the returned WAV, including voice switches.
+#[derive(Debug)]
+pub struct Speech {
+    pub wav: Vec<u8>,
+    pub visemes: Vec<Viseme>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Viseme {
+    pub ms: u32,
+    pub shape: MouthShape,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MouthShape {
+    Closed,
+    Open,
+    Round,
+    Wide,
+    Narrow,
+}
+
+// The component avatar can approximate five mouth positions. The pinned runtime
+// reports IPA, e.g. the first sound in a diphthong determines its initial pose.
+#[cfg(any(windows, test))]
+fn mouth_shape(ipa: &str) -> MouthShape {
+    match ipa.trim_start_matches(['ˈ', 'ˌ']).chars().next() {
+        None | Some('_' | 'p' | 'b' | 'm' | 'ʔ') => MouthShape::Closed,
+        Some('a' | 'ɑ' | 'ɐ' | 'æ' | 'ʌ' | 'ɒ') => MouthShape::Open,
+        Some('o' | 'ɔ' | 'u' | 'ʊ' | 'w' | 'ʃ' | 'ʒ' | 'y') => MouthShape::Round,
+        Some('i' | 'ɪ' | 'e' | 'ɛ' | 'j') => MouthShape::Wide,
+        _ => MouthShape::Narrow,
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Transcript {
     pub text: String,
@@ -142,6 +178,15 @@ impl Registry {
         language_code: &str,
         cancel: &AtomicBool,
     ) -> Result<Vec<u8>> {
+        Ok(self.synthesize_timed(text, language_code, cancel)?.wav)
+    }
+
+    pub fn synthesize_timed(
+        &self,
+        text: &str,
+        language_code: &str,
+        cancel: &AtomicBool,
+    ) -> Result<Speech> {
         checkpoint(cancel)?;
         language(language_code)?;
         if text.trim().is_empty() || text.chars().count() > 2000 || text.contains('\0') {
@@ -211,6 +256,22 @@ impl Adapter<(&[u8], &str)> for Ganzii<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ipa_cues_are_limited_to_renderable_mouth_shapes() {
+        for (ipa, shape) in [
+            ("_", MouthShape::Closed),
+            ("m", MouthShape::Closed),
+            ("aɪ", MouthShape::Open),
+            ("ɔː", MouthShape::Round),
+            ("ˈuː", MouthShape::Round),
+            ("ˌiː", MouthShape::Wide),
+            ("i", MouthShape::Wide),
+            ("ɖ", MouthShape::Narrow),
+        ] {
+            assert_eq!(mouth_shape(ipa), shape);
+        }
+    }
+
     #[test]
     fn scripts_switch_and_languages_are_closed() {
         let chunks = segments("hello हिन्दी வணக்கம் తెలుగు ಕನ್ನಡ മലയാളം", "auto");

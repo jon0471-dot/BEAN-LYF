@@ -16,6 +16,7 @@ use std::{
 };
 use tauri::State;
 use uuid::Uuid;
+pub(crate) mod conversation;
 mod jobs;
 pub(crate) mod media;
 mod memory;

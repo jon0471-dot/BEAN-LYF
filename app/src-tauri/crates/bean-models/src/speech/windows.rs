@@ -1,4 +1,5 @@
 //! eSpeak NG's synchronous retrieval API. The pinned DLL uses process-global settings.
+use super::{mouth_shape, Speech, Viseme};
 use crate::{checkpoint, registry::check_path, Result};
 use std::{
     cell::{Cell, RefCell},
@@ -21,7 +22,26 @@ impl Drop for Library {
         }
     }
 }
-type Callback = unsafe extern "C" fn(*const i16, c_int, *mut c_void) -> c_int;
+// Layout from espeak-ng/speak_lib.h. Only read the string arm of id for a
+// phoneme event. Other event kinds can carry a pointer or an integer instead.
+#[repr(C)]
+struct Event {
+    kind: c_int,
+    identifier: u32,
+    text_position: c_int,
+    length: c_int,
+    audio_ms: c_int,
+    sample: c_int,
+    user_data: *mut c_void,
+    id: EventId,
+}
+#[repr(C)]
+union EventId {
+    name: *const c_char,
+    number: c_int,
+    string: [u8; 8],
+}
+type Callback = unsafe extern "C" fn(*const i16, c_int, *const Event) -> c_int;
 type Init = unsafe extern "C" fn(c_int, c_int, *const c_char, c_int) -> c_int;
 type SetCallback = unsafe extern "C" fn(Callback);
 type Voice = unsafe extern "C" fn(*const c_char) -> c_int;
@@ -40,9 +60,48 @@ type End = unsafe extern "C" fn() -> c_int;
 thread_local! {
     static OVERFLOW: Cell<bool> = const { Cell::new(false) };
     static AUDIO: RefCell<Vec<i16>> = const { RefCell::new(Vec::new()) };
+    static PART_START: Cell<u32> = const { Cell::new(0) };
+    static VISEMES: RefCell<Vec<Viseme>> = const { RefCell::new(Vec::new()) };
 }
 
-unsafe extern "C" fn collect(samples: *const i16, count: c_int, _: *mut c_void) -> c_int {
+unsafe extern "C" fn collect(samples: *const i16, count: c_int, mut events: *const Event) -> c_int {
+    if !events.is_null() {
+        VISEMES.with(|cell| {
+            let Ok(mut cues) = cell.try_borrow_mut() else {
+                return;
+            };
+            // SAFETY: The synchronous API provides a zero-kind terminated list
+            // valid throughout this callback. No native pointer escapes it.
+            unsafe {
+                while (*events).kind != 0 && cues.len() < 8192 {
+                    let event = events;
+                    events = events.add(1);
+                    if (*event).kind != 7 || (*event).audio_ms < 0 {
+                        continue;
+                    }
+                    let mut bytes = [0; 8];
+                    let name = (&raw const (*event).id.string).cast::<u8>();
+                    for (i, b) in bytes.iter_mut().enumerate() {
+                        *b = name.add(i).read();
+                        if *b == 0 {
+                            break;
+                        }
+                    }
+                    let ipa = std::str::from_utf8(&bytes)
+                        .unwrap_or_default()
+                        .trim_end_matches('\0');
+                    let ms = PART_START.get() + (*event).audio_ms as u32;
+                    let shape = mouth_shape(ipa);
+                    if cues
+                        .last()
+                        .is_none_or(|last| last.ms <= ms && last.shape != shape)
+                    {
+                        cues.push(Viseme { ms, shape });
+                    }
+                }
+            }
+        });
+    }
     if samples.is_null() || count <= 0 {
         return 0;
     }
@@ -114,7 +173,7 @@ fn voice_data(data: &Path, cancel: &AtomicBool) -> Result<Vec<std::fs::File>> {
     Ok(locks)
 }
 
-pub fn speak(path: &Path, parts: Vec<(&str, &str)>, cancel: &AtomicBool) -> Result<Vec<u8>> {
+pub fn speak(path: &Path, parts: Vec<(&str, &str)>, cancel: &AtomicBool) -> Result<Speech> {
     static VOICE: Mutex<()> = Mutex::new(());
     let _guard = VOICE.try_lock().map_err(|_| "Speech synthesis is busy")?;
     let parent = path.parent().ok_or("Invalid eSpeak runtime path")?;
@@ -151,12 +210,14 @@ pub fn speak(path: &Path, parts: Vec<(&str, &str)>, cancel: &AtomicBool) -> Resu
     // SAFETY: mode 2 retrieves samples synchronously on this thread. Every input string
     // is NUL terminated for the duration of its call. Flag 1 is UTF-8 plain text, no SSML.
     unsafe {
-        let rate = initialize(2, 0, dir.as_ptr(), 0x8000);
+        // Preserve errors as return values and enable timed phoneme events in IPA.
+        let rate = initialize(2, 0, dir.as_ptr(), 0x8000 | 1 | 2);
         if rate <= 0 {
             return Err("eSpeak NG could not initialize voice data".into());
         }
         OVERFLOW.set(false);
         AUDIO.with(|cell| cell.borrow_mut().clear());
+        VISEMES.with(|cell| cell.borrow_mut().clear());
         callback(collect);
         let result = (|| -> Result<()> {
             for (lang, text) in parts {
@@ -166,6 +227,9 @@ pub fn speak(path: &Path, parts: Vec<(&str, &str)>, cancel: &AtomicBool) -> Resu
                 if voice(lang.as_ptr()) != 0 {
                     return Err("The requested local voice is missing".into());
                 }
+                // Each espeak_Synth starts its own clock. Anchor it in the
+                // combined PCM stream, avoiding accumulated rounding error.
+                PART_START.set(AUDIO.with(|pcm| (pcm.borrow().len() * 1000 / 22050) as u32));
                 if synth(
                     text.as_ptr().cast(),
                     text.as_bytes_with_nul().len(),
@@ -185,11 +249,13 @@ pub fn speak(path: &Path, parts: Vec<(&str, &str)>, cancel: &AtomicBool) -> Resu
         })();
         terminate();
         let pcm = AUDIO.with(|cell| cell.take());
+        let mut visemes = VISEMES.with(|cell| cell.take());
         result?;
         if rate != 22050 || !pcm.iter().any(|&n| n.unsigned_abs() > 100) {
             return Err("Unexpected or silent synthesis output".into());
         }
         let len = (pcm.len() * 2) as u32;
+        visemes.retain(|cue| u64::from(cue.ms) * 22050 < pcm.len() as u64 * 1000);
         let mut wav = Vec::with_capacity(44 + len as usize);
         wav.extend(b"RIFF");
         wav.extend((36 + len).to_le_bytes());
@@ -206,6 +272,46 @@ pub fn speak(path: &Path, parts: Vec<(&str, &str)>, cancel: &AtomicBool) -> Resu
         for sample in pcm {
             wav.extend(sample.to_le_bytes());
         }
-        Ok(wav)
+        Ok(Speech { wav, visemes })
     }
+}
+
+#[test]
+#[ignore = "requires pinned eSpeak NG DLL and voice data"]
+fn installed_visemes_follow_audio_across_language_changes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let registry = crate::Registry::discover(tmp.path());
+    let cancel = AtomicBool::new(false);
+    let first = registry
+        .synthesize_timed("Bee moon. ", "en", &cancel)
+        .unwrap();
+    let combined = registry
+        .synthesize_timed("Bee moon. नमस्ते! வணக்கம்.", "auto", &cancel)
+        .unwrap();
+    let duration = |s: &Speech| ((s.wav.len() - 44) * 1000 / (2 * 22050)) as u32;
+    println!(
+        "First {} ms, combined {} ms, cues {:?}",
+        duration(&first),
+        duration(&combined),
+        combined.visemes
+    );
+    use super::MouthShape::*;
+    assert_eq!(
+        first
+            .visemes
+            .iter()
+            .map(|cue| cue.shape)
+            .collect::<Vec<_>>(),
+        [Closed, Wide, Closed, Round, Narrow, Closed]
+    );
+    assert!(combined.visemes.starts_with(&first.visemes));
+    assert!(combined.visemes.iter().any(|cue| cue.ms > duration(&first)));
+    assert!(combined
+        .visemes
+        .windows(2)
+        .all(|pair| pair[0].ms <= pair[1].ms && pair[0].shape != pair[1].shape));
+    assert!(combined
+        .visemes
+        .iter()
+        .all(|cue| cue.ms <= duration(&combined)));
 }

@@ -7,7 +7,7 @@ The Tauri desktop uses [bean-models](../app/src-tauri/crates/bean-models/) for l
 | RIISHE | Qwen text completion and streamed UTF-8 output through llama.cpp | Compact Qwen and the older 9B lock have separate identities. Only the compact model has been exercised here. |
 | GIFTZ | Code assistance using compact Qwen and a syntax check for small Rust drafts | The adapter never compiles or runs generated code. |
 | LAXII | SD 1.5 text-to-image and optional image-to-image guidance through stable-diffusion.cpp | Every output is an unapproved concept. The user reviews it before adoption. |
-| GANZII | Whisper through FFmpeg for transcription and native eSpeak NG for speech | Short utterances, local playback and transcript review. Recognition quality varies significantly. No voice cloning. |
+| GANZII | Whisper through FFmpeg for transcription and native eSpeak NG for speech and phoneme timing | Dictation with review or an optional hands-free session. Recognition quality varies significantly. No voice cloning. |
 | JAZMII | An FFmpeg camera move over an existing still picture | Deterministic 72-frame H.264 export. No video diffusion model is registered. |
 | NIIKI | A 64 × 64 height field with OBJ triangles from pixel luminance | Deterministic relief. Hidden geometry, rigs and freeform 3D generation are unavailable. |
 
@@ -67,6 +67,14 @@ The original PNG, filename and embedded metadata stay out of the project. The ad
 
 Speech input is 0.1–30 seconds of mono little-endian 16-bit PCM at 16 kHz. Energy screening removes silence at the edges. Audio goes directly to the child process through stdin. The language must be `auto`, `en`, `ta`, `hi`, `ml`, `te` or `kn`. Speech output is a mono 22.05 kHz PCM WAV from up to 2,000 characters. Auto mode switches voices by script. This path performs utterance-level recognition and synthesis. Continuous streaming speech, reliable language detection and human speech accuracy remain unverified.
 
+### Conversation and mouth movement
+
+Choose **Voice → Record** on the floating companion to review a transcript before sending. **Hands-free conversation → Start hands-free** opts into automatic local replies for that session. It checks that the required runtimes are configured before asking for microphone access. Each turn uses the detected or chosen language. The microphone closes before transcription and reopens only after playback. RIISHE receives at most the two previous exchanges in memory. The conversation command cannot route text into desktop tools, change a project or save a conversation.
+
+The Rust detector receives 200 ms blocks, measures energy in 20 ms frames and requires sustained activity. About 900 ms of quiet ends an utterance. Recording ends at 30 seconds per turn. Ten seconds without detected speech, six replies or five minutes end the session. **Stop**, Escape, closing voice controls or hiding the companion interrupts the session. This is turn-taking with an energy detector. Background noise can trigger it and long pauses can split a sentence. Prefer reviewed dictation for important messages.
+
+The Windows synthesizer reads eSpeak NG phoneme events and aligns them with the combined WAV. A component avatar uses the playback clock to display five mouth shapes. Reduced-motion mode, starter illustrations and flat portraits skip mouth animation. The synthetic English, Hindi and Tamil test produced 19 cue changes in 1,642 ms. This verifies timestamp ordering and offsets across language changes. Visual quality still needs human evaluation.
+
 ## Rust draft checks
 
 The [GIFTZ draft validator](../app/src-tauri/crates/bean-models/src/draft.rs) accepts a single Rust function, either plain text or in one bare or Rust Markdown fence. It bounds input before parsing with `syn`. Limits are 2,048 ASCII bytes, 96 punctuation characters, 12 levels of nesting and eight arguments.
@@ -83,12 +91,12 @@ From the repository root after configuring the paths and caching Rust dependenci
 Set-Location app\src-tauri
 cargo test --offline --locked -p bean-models
 cargo clippy --offline --locked -p bean-models --all-targets -- -D warnings
-cargo test --offline --locked -p bean-models --test installed -- --ignored --test-threads=1 --nocapture
+cargo test --offline --locked -p bean-models -- --ignored --test-threads=1 --nocapture
 $env:BEAN_WHISPER_MODEL = Join-Path $assets '.models\ggml-large-v3-turbo-q5_0.bin'
 cargo test --offline --locked -p bean-models --test installed -- --ignored --test-threads=1 --nocapture multilingual_synthetic_speech
 ```
 
-The ordinary suite leaves five installed checks visibly ignored. The explicit suite creates temporary outputs, checks the complete streamed answer, cancels a running model, validates both image modes and companion metadata, verifies the MP4 by decoding it, counts OBJ faces and exercises speech with synthetic fixtures. No microphone, external API or executing generated code is required.
+The ordinary model suite leaves six installed checks visibly ignored. The explicit suite creates temporary outputs, checks the complete streamed answer, cancels a running model, validates both image modes and companion metadata, verifies the MP4 by decoding it, counts OBJ faces and exercises speech and phoneme timing with synthetic fixtures. No microphone or external API is required.
 
 
 ## Windows acceptance observations

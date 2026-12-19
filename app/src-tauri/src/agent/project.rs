@@ -6,6 +6,10 @@ use serde::Serialize;
 use std::time::Instant;
 use tauri::{Emitter, WebviewWindow};
 
+mod library;
+const CARGO_TEMPLATE: &[u8] = b"[package]\nname = \"bean_draft\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[lib]\npath = \"lib.rs\"\n[workspace]\n";
+const MAX_WAV: usize = 44 + 2 * 22_050 * 180;
+
 #[derive(Deserialize, Serialize, Clone, Copy)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Kind {
@@ -36,12 +40,24 @@ impl Request {
 }
 
 fn verify_audio(wav: &[u8]) -> Result<(), String> {
-    if wav.len() <= 44
+    // The pinned synthesizer emits one 22.05 kHz mono PCM16 chunk.
+    if !(46..=MAX_WAV).contains(&wav.len())
+        || !wav.len().is_multiple_of(2)
         || !wav.starts_with(b"RIFF")
-        || &wav[8..12] != b"WAVE"
+        || u32::from_le_bytes(wav[4..8].try_into().unwrap()) as usize != wav.len() - 8
+        || &wav[8..16] != b"WAVEfmt "
+        || wav[16..20] != 16u32.to_le_bytes()
+        || wav[20..24] != [1, 0, 1, 0]
+        || wav[24..28] != 22_050u32.to_le_bytes()
+        || wav[28..32] != 44_100u32.to_le_bytes()
+        || wav[32..36] != [2, 0, 16, 0]
         || &wav[36..40] != b"data"
         || u32::from_le_bytes(wav[40..44].try_into().unwrap()) as usize != wav.len() - 44
-        || wav[44..].iter().all(|b| *b == 0)
+        || !wav[44..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .any(|b| i16::from_le_bytes(*b).unsigned_abs() > 100)
     {
         return Err("The speech engine did not produce a complete recording.".into());
     }
@@ -151,9 +167,9 @@ fn create(
             Kind::Narration => "narration.wav",
         };
         let mut files = vec![(filename, bytes.as_slice())];
-        match request.kind{
-            Kind::Narration=>files.push(("script.txt",preview.as_bytes())),
-            Kind::RustFunction=>files.push(("Cargo.toml",b"[package]\nname = \"bean_draft\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[lib]\npath = \"lib.rs\"\n[workspace]\n")),
+        match request.kind {
+            Kind::Narration => files.push(("script.txt", preview.as_bytes())),
+            Kind::RustFunction => files.push(("Cargo.toml", CARGO_TEMPLATE)),
         }
         let mut hashes = serde_json::Map::new();
         for (name, data) in files {
@@ -225,6 +241,62 @@ pub(crate) async fn project_create(
 pub(crate) fn project_stop(state: State<'_, Runtime>) -> bool {
     media::stop(&state.engine.project)
 }
+async fn library_task(
+    window: WebviewWindow,
+    state: State<'_, Runtime>,
+    task: impl FnOnce(&Path, &AtomicBool) -> Result<Value, String> + Send + 'static,
+) -> Result<Value, String> {
+    if window.label() != "main" {
+        return Err("Open projects in the main window.".into());
+    }
+    let lease = Lease::new(state.engine.clone(), Lane::Project)?;
+    tauri::async_runtime::spawn_blocking(move || task(&lease.engine.root, &lease.cancel))
+        .await
+        .map_err(|_| "Project interrupted")?
+}
+
+#[tauri::command]
+pub(crate) async fn project_list(
+    window: WebviewWindow,
+    state: State<'_, Runtime>,
+    page: u32,
+) -> Result<Value, String> {
+    library_task(window, state, move |root, cancel| {
+        library::list(root, page, cancel)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn project_open(
+    window: WebviewWindow,
+    state: State<'_, Runtime>,
+    id: String,
+    digest: String,
+) -> Result<Value, String> {
+    library_task(window, state, move |root, cancel| {
+        library::access(root, &id, &digest, None, cancel)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn project_export(
+    window: WebviewWindow,
+    state: State<'_, Runtime>,
+    id: String,
+    digest: String,
+) -> Result<Value, String> {
+    use tauri::Manager;
+    let downloads = window
+        .path()
+        .download_dir()
+        .map_err(|_| "Downloads is unavailable.")?;
+    library_task(window, state, move |root, cancel| {
+        library::access(root, &id, &digest, Some(&downloads), cancel)
+    })
+    .await
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -282,6 +354,26 @@ mod tests {
                 bean_brain::digest(&bytes)
             );
             assert!(path.join("project.json").is_file());
+            let list = library::list(tmp.path(), 0, &AtomicBool::new(false)).unwrap();
+            let selected = list["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|item| item["id"] == output["manifest"]["id"])
+                .unwrap();
+            let export = library::access(
+                tmp.path(),
+                selected["id"].as_str().unwrap(),
+                selected["digest"].as_str().unwrap(),
+                Some(tmp.path()),
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+            assert_eq!(output["preview"], export["preview"]);
+            assert_eq!(
+                bytes,
+                fs::read(Path::new(export["path"].as_str().unwrap()).join(file)).unwrap()
+            );
             println!("Verified {file}, {} bytes.", bytes.len());
         }
     }

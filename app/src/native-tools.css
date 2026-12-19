@@ -87,6 +87,13 @@ body[data-surface="companion"] .agent-dock .companion-menu-items button { min-he
 .voice-sheet select { padding: 6px; }
 .voice-sheet div button { flex: 1; }
 .voice-sheet p { margin: 0; color: #c0c5b8; user-select: text; overflow-wrap: anywhere; }
+.voice-sheet [data-hands-free] { border-top: 1px solid #42483f; padding-top: 8px; }
+.voice-sheet [data-hands-free] summary { cursor: pointer; color: #e3d6bf; }
+.voice-sheet [data-hands-free] p { margin: 8px 0; }
+.voice-sheet [data-converse] { width: 100%; background: #263c31; border-color: #4a735b; }
+.voice-sheet[data-conversing] { padding: 8px 10px; max-height: 88px; }
+.voice-sheet[data-conversing] > :not([data-voice-status]) { display: none; }
+[data-task="speaking"] .voice-sheet { visibility: hidden; }
 .agent-dock :is(button, summary, select):focus-visible { outline: 2px solid #e4b776; outline-offset: 2px; }
 
 @media (max-width: 600px) {
@@ -101,6 +108,14 @@ body[data-surface="companion"] .agent-dock .companion-menu-items button { min-he
 }
 @media (prefers-reduced-motion: no-preference) {
   [data-task="speaking"] .creature-mouth { animation: lyf-speak .35s ease-in-out infinite alternate; transform-origin: center; }
+  #floating-creature .creature-mouth[data-viseme] {
+    animation: none; background: #512e29; border: 0; border-radius: 50%; rotate: none;
+    scale: .95 .46; transition: scale 36ms ease-out;
+  }
+  #floating-creature .creature-mouth[data-viseme="closed"] { scale: 1 .18; }
+  #floating-creature .creature-mouth[data-viseme="wide"] { scale: 1.38 .55; }
+  #floating-creature .creature-mouth[data-viseme="round"] { scale: .68 1.08; }
+  #floating-creature .creature-mouth[data-viseme="open"] { scale: 1.13 1.24; }
   [data-task="listening"] .floating-creature-button { rotate: -5deg; }
   [data-task="thinking"] .floating-creature-button { translate: 0 -3px; }
   [data-task="working"] .floating-creature-button { filter: drop-shadow(0 0 8px #cdb07455); }

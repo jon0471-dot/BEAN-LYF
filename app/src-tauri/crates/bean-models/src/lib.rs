@@ -11,7 +11,7 @@ mod text;
 pub use artwork::{Asset, ImageRequest};
 pub use draft::validate_rust_draft;
 pub use registry::{Registry, Route};
-pub use speech::Transcript;
+pub use speech::{MouthShape, Speech, Transcript, Viseme};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

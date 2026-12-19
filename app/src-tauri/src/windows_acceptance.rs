@@ -65,6 +65,25 @@ fn windows_webview_launch() {
                 "pet-ready",
             );
             let size = pet.outer_size().unwrap();
+            // Test the detector bridge with a synthetic silent block. Never
+            // request microphone access in the installed acceptance suite.
+            pet.eval(r#"(async () => {
+                const invoke = window.__TAURI_INTERNALS__.invoke;
+                const query = selector => document.querySelector(selector);
+                query('[data-voice]').click();
+                const sheet = query('#voice-sheet');
+                if (sheet.hidden || !query('[data-converse]') || query('[data-converse]').disabled) return;
+                const pcmBase64 = btoa(String.fromCharCode(...new Uint8Array(6400)));
+                const previous = await invoke('voice_activity', {pcmBase64, previous: null});
+                const next = await invoke('voice_activity', {pcmBase64, previous});
+                query('[data-voice-close]').click();
+                if (sheet.hidden && next.frames === 20 && !next.started && !next.done)
+                    await invoke('plugin:event|emit',{event:'bean-ui-check',payload:'voice-ready'});
+            })()"#).unwrap();
+            assert!(rx
+                .recv_timeout(Duration::from_secs(8))
+                .unwrap()
+                .contains("voice-ready"));
             companion_window::set_layout(&pet, true, "auto").unwrap();
             assert!(pet.outer_size().unwrap().width >= size.width);
             companion_window::set_layout(&pet, false, "auto").unwrap();
