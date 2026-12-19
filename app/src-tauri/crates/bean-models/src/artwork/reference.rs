@@ -66,7 +66,7 @@ impl Reference {
 
     pub(super) fn check_output(&self, image: &Image, hash: &str) -> Result<()> {
         if self.source_sha256 == hash
-            || self.rgb.data.chunks_exact(3).eq(image
+            || self.rgb.data.as_chunks::<3>().0.iter().eq(image
                 .data
                 .chunks_exact(image.channels)
                 .map(|pixel| &pixel[..3]))

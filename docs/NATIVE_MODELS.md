@@ -6,7 +6,7 @@ The Tauri desktop uses [bean-models](../app/src-tauri/crates/bean-models/) for l
 | --- | --- | --- |
 | RIISHE | Qwen text completion and streamed UTF-8 output through llama.cpp | Compact Qwen and the older 9B lock have separate identities. Only the compact model has been exercised here. |
 | GIFTZ | Code assistance using compact Qwen and a syntax check for small Rust drafts | The adapter never compiles or runs generated code. |
-| LAXII | SD 1.5 text-to-image through stable-diffusion.cpp | Every output is an unapproved concept. The user reviews it before adoption. |
+| LAXII | SD 1.5 text-to-image and optional image-to-image guidance through stable-diffusion.cpp | Every output is an unapproved concept. The user reviews it before adoption. |
 | GANZII | Whisper through FFmpeg for transcription and native eSpeak NG for speech | Short utterances, local playback and transcript review. Recognition quality varies significantly. No voice cloning. |
 | JAZMII | An FFmpeg camera move over an existing still picture | Deterministic 72-frame H.264 export. No video diffusion model is registered. |
 | NIIKI | A 64 × 64 height field with OBJ triangles from pixel luminance | Deterministic relief. Hidden geometry, rigs and freeform 3D generation are unavailable. |
@@ -57,6 +57,14 @@ The Windows completion adapter sends the prompt over a single-use local named pi
 
 Image prompts accompany the generated unapproved artwork in the existing `ai/platform/assets/generated/laxii` storage layout. The adapter decodes static RGB/RGBA, checks dimensions and contrast, re-encodes the pixels, and records a content hash, source model, runtime revision, seed, steps and companion ID. A repeated matching request reuses its original provenance. Different owners cannot overwrite it.
 
+### Reference guidance
+
+On the artwork page, select a PNG you have permission to use and confirm its use for this generation. The desktop accepts a static, non-interlaced, 8-bit RGB or RGBA image up to 4 MiB with each side between 64 and 1,024 pixels. Guidance requires at least two sampling steps. The main window sends the selected bytes once. Chat cannot attach a path or grant permission.
+
+The [reference adapter](../app/src-tauri/crates/bean-models/src/artwork/reference.rs) centers the image at the requested size, preserving aspect ratio. It composites transparency over a light gray background before bilinear interpolation. The pinned CLI reads those pixels from a temporary RGB PNG via `--init-img` with `--strength 0.55`. This parameter controls denoising. It gives no percentage guarantee of visual similarity or identity.
+
+The original PNG, filename and embedded metadata stay out of the project. The adapter removes the temporary image after success, cancellation or runtime failure. Abruptly terminating the entire application can leave a scratch directory behind. The generated sidecar records `reference_sha256` over the original bytes and `reference_strength` for a guided result. Treat the digest as identifying information when sharing a manifest. Text-only generation omits both fields.
+
 Speech input is 0.1–30 seconds of mono little-endian 16-bit PCM at 16 kHz. Energy screening removes silence at the edges. Audio goes directly to the child process through stdin. The language must be `auto`, `en`, `ta`, `hi`, `ml`, `te` or `kn`. Speech output is a mono 22.05 kHz PCM WAV from up to 2,000 characters. Auto mode switches voices by script. This path performs utterance-level recognition and synthesis. Continuous streaming speech, reliable language detection and human speech accuracy remain unverified.
 
 ## Rust draft checks
@@ -80,7 +88,7 @@ $env:BEAN_WHISPER_MODEL = Join-Path $assets '.models\ggml-large-v3-turbo-q5_0.bi
 cargo test --offline --locked -p bean-models --test installed -- --ignored --test-threads=1 --nocapture multilingual_synthetic_speech
 ```
 
-The ordinary suite leaves four installed checks visibly ignored. The explicit suite creates temporary outputs, checks the complete streamed answer, cancels a running model, validates the generated PNG and companion metadata, verifies the MP4 by decoding it, counts OBJ faces and exercises speech with synthetic fixtures. No microphone, external API or executing generated code is required.
+The ordinary suite leaves five installed checks visibly ignored. The explicit suite creates temporary outputs, checks the complete streamed answer, cancels a running model, validates both image modes and companion metadata, verifies the MP4 by decoding it, counts OBJ faces and exercises speech with synthetic fixtures. No microphone, external API or executing generated code is required.
 
 
 ## Windows acceptance observations
@@ -88,6 +96,8 @@ The ordinary suite leaves four installed checks visibly ignored. The explicit su
 With the pinned compact profile, RIISHE returned 4 and GIFTZ streamed a fenced Rust square function. The validator extracted the source and accepted its syntax. The test did not execute the draft. A separate turn stopped during real text generation. Format instructions can fail on the small model. In an earlier run RIISHE returned “Four.” after being asked for a digit. The arithmetic check now accepts either representation and compares the stream with the final output.
 
 The eight-step LAXII fixture generated a 512 × 512 PNG of 394,217 bytes. Luminance averaged 89.86 with a standard deviation of 49.29 on a 0–255 scale. An FFmpeg round trip decoded all 72 frames and the relief had 4,096 vertices and 7,938 triangles. Contrast measures pixel variation only. A person still needs to judge likeness and quality.
+
+In the ten-step guidance check, green and red synthetic silhouettes used identical text and seed. Mean green minus red in the central 72 × 72 pixels of the two 256 × 256 results was +168.1 and −98.0 respectively. The source digests matched the corresponding sidecars and the output folder contained only the two generated PNGs and two manifests. This checks basic color guidance on simple fixtures. It does not measure face or character identity preservation.
 
 The speech fixture synthesizes one short greeting per language through eSpeak NG and resamples to 16 kHz. Whisper is given the language. The scorer lowercases whitespace-separated words, trims edge punctuation and counts insertions, substitutions and deletions. Insertions can make the edit count exceed the reference length. A passing transport check means the recognizer returned readable text. These results show why transcripts must be reviewed.
 
