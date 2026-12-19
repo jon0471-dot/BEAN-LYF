@@ -33,7 +33,7 @@ Set up the [model files and pinned native runtimes](../docs/NATIVE_MODELS.md). P
 
 1. Adopt a starter companion or save a new identity. Open the floating companion for chat, microphone and speech controls. Voice offers reviewed dictation and an optional hands-free conversation with automatic replies. Click-through can be cleared by reopening the companion from the main window.
 2. Use the artwork page to generate a candidate with LAXII. Optionally authorize a PNG reference for one generation. The stored provenance includes its digest. Review it before adoption. Approved portraits can be exported as a motion clip or a relief mesh.
-3. Open Desktop actions for a single permission-gated Notepad operation or a preview of up to five steps. A separate local project form creates a Rust function draft or narrated WAV. In Saved projects, load the list and choose **Verify and open**. Export rechecks the files against the selected manifest and creates a fresh folder in Downloads. The original stays in app data.
+3. Open Desktop actions for a single permission-gated Notepad operation or a preview of up to five steps. A separate local project form creates a Rust function draft or narrated WAV. In Saved projects, load the list and choose **Verify and open**. Supported integer and Boolean drafts include [a local example checker](../docs/NATIVE_MODELS.md#checking-a-saved-draft). Export rechecks the files against the selected manifest and creates a fresh folder in Downloads. The original stays in app data.
 4. Use Library to search the local reviewed knowledge index. Use Settings for resource checks, snapshots and separate recovery copies.
 
 ## Acceptance

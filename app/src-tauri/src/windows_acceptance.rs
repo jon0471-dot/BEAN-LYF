@@ -16,6 +16,21 @@ fn windows_webview_launch() {
         activate_companion(&tx, &id).unwrap();
         tx.commit().unwrap();
     }
+    // Seed one inert project so the full IPC contract can run without weights.
+    {
+        let id = uuid::Uuid::new_v4().to_string();
+        let dir = folder.join("projects").join(&id);
+        let cargo = agent::project::CARGO_TEMPLATE;
+        let source = b"fn positive(x:i32) -> bool { x > 0 }";
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("lib.rs"), source).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), cargo).unwrap();
+        let manifest = serde_json::json!({
+            "schema":1,"id":id,"kind":"rust_function","created":timestamp(),"executed":false,
+            "sha256":{"Cargo.toml":bean_brain::digest(cargo),"lib.rs":bean_brain::digest(source)}
+        });
+        std::fs::write(dir.join("project.json"), manifest.to_string()).unwrap();
+    }
     let mut context = tauri::generate_context!();
     context.config_mut().identifier = "ai.bean.lyf.native-acceptance".into();
     context.config_mut().app.windows[0].visible = false;
@@ -53,6 +68,20 @@ fn windows_webview_launch() {
                 r#"if(document.querySelector('.sidebar')) window.__TAURI_INTERNALS__.invoke('plugin:event|emit',{event:'bean-ui-check',payload:'main-ready'});"#,
                 "main-ready",
             );
+            main.eval(r#"(async () => {
+                const invoke = window.__TAURI_INTERNALS__.invoke;
+                const projects = await invoke('project_list',{page:0});
+                const {id,digest} = projects.items[0];
+                const draft = await invoke('project_open',{id,digest});
+                if (draft.sandbox.returns !== 'bool') return;
+                const answer = await invoke('project_check',{id,digest,arguments:['-2'],expected:'false'});
+                if (answer.passed && answer.actual === 'false')
+                    await invoke('plugin:event|emit',{event:'bean-ui-check',payload:'project-checked'});
+            })()"#).unwrap();
+            assert!(rx
+                .recv_timeout(Duration::from_secs(8))
+                .unwrap()
+                .contains("project-checked"));
             tauri::async_runtime::block_on(open_companion_window(handle.clone(), handle.state()))
                 .unwrap();
             let pet = handle.get_webview_window("companion").unwrap();

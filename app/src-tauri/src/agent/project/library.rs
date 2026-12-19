@@ -204,7 +204,32 @@ pub(super) fn access(
         }
         fs::rename(staging.path(), &path).map_err(|_| "Could not publish the exported project.")?;
     }
-    Ok(json!({"path":path,"preview":preview,"manifest":{"sha256":m.sha256}}))
+    let sandbox = match m.kind {
+        Kind::RustFunction => bean_models::sandbox_signature(preview).ok(),
+        Kind::Narration => None,
+    };
+    Ok(json!({"path":path,"preview":preview,"manifest":{"sha256":m.sha256},"sandbox":sandbox}))
+}
+
+/// The UI may supply test values but never supplies executable source or paths.
+/// Recheck the selected manifest and project bytes for every example.
+pub(super) fn check(
+    root: &Path,
+    id: &str,
+    digest: &str,
+    arguments: &[String],
+    expected: &str,
+    cancel: &AtomicBool,
+) -> Result<Value, String> {
+    let project = access(root, id, digest, None, cancel)?;
+    if !project["sandbox"].is_object() {
+        return Err("This project does not support expression tests.".into());
+    }
+    let source = project["preview"].as_str().ok_or(INVALID)?;
+    checkpoint(cancel)?;
+    let result = bean_models::sandbox_check(source, arguments, expected)?;
+    checkpoint(cancel)?;
+    serde_json::to_value(result).map_err(|_| INVALID.into())
 }
 
 #[cfg(test)]
@@ -225,6 +250,37 @@ mod tests {
         fs::write(folder.join("lib.rs"), source).unwrap();
         fs::write(folder.join("Cargo.toml"), cargo).unwrap();
         (id, bean_brain::digest(manifest.as_bytes()), folder)
+    }
+
+    #[test]
+    fn expression_check_requires_the_original_verified_project_and_no_filesystem_output() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let cancel = AtomicBool::new(false);
+        let (id, digest, folder) = draft(root, SOURCE, CARGO_TEMPLATE);
+        let open = access(root, &id, &digest, None, &cancel).unwrap();
+        assert_eq!(
+            open["sandbox"],
+            json!({"parameters":["x: i32"],"returns":"i32"})
+        );
+        let run =
+            |n: &str, expected: &str| check(root, &id, &digest, &[n.into()], expected, &cancel);
+        assert_eq!(
+            run("-7", "49").unwrap(),
+            json!({"actual":"49","passed":true})
+        );
+        assert_eq!(run("3", "6").unwrap(), json!({"actual":"9","passed":false}));
+        assert!(run("true", "0").is_err());
+        assert!(run("99999", "0").is_err());
+        assert!(run("3; panic!()", "9").is_err());
+        assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 3);
+        fs::write(folder.join("lib.rs"), b"fn square(x:i32)->i32 { x+x }").unwrap();
+        assert!(run("2", "4").is_err());
+        let (id, digest, _) = draft(root, b"fn half(x:f32)->f32 { x/2.0 }", CARGO_TEMPLATE);
+        let reopened = access(root, &id, &digest, None, &cancel).unwrap();
+        assert!(reopened["sandbox"].is_null());
+        assert!(check(root, &id, &digest, &["6".into()], "3", &cancel).is_err());
     }
 
     #[test]

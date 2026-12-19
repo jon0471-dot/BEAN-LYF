@@ -1383,6 +1383,7 @@ fn desktop_builder(isolated: Option<PathBuf>) -> tauri::Builder<tauri::Wry> {
             agent::project::project_create,
             agent::project::project_list,
             agent::project::project_open,
+            agent::project::project_check,
             agent::project::project_export,
             agent::project::project_stop,
             agent::conversation::voice_activity,

@@ -9,7 +9,9 @@ mod speech;
 mod text;
 
 pub use artwork::{Asset, ImageRequest};
-pub use draft::validate_rust_draft;
+pub use draft::{
+    sandbox_check, sandbox_signature, validate_rust_draft, SandboxCheck, SandboxSignature,
+};
 pub use registry::{Registry, Route};
 pub use speech::{MouthShape, Speech, Transcript, Viseme};
 

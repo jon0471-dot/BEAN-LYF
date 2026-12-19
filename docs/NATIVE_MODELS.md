@@ -81,7 +81,15 @@ The [GIFTZ draft validator](../app/src-tauri/crates/bean-models/src/draft.rs) ac
 
 Each parameter and the return value must use a primitive integer, float or Boolean type. The body can use the parameters, numeric or Boolean literals, unary negation, arithmetic, bitwise and comparison operators, and conditional expressions with a complete alternative. A single return expression is also supported. Calls, method access, mutation, attributes, imports, macros, generic types, unsafe blocks, foreign functions, comments and extra declarations are rejected.
 
-The validator checks syntax and structure only. A draft can still contain a type mismatch, overflow, division by zero or a logic error. Keep it isolated as source for review. A successful parse grants no permission to build or execute the draft.
+The validator checks syntax and structure only. A draft can still contain a type mismatch, overflow, division by zero or a logic error. Keep it isolated as source for review. A successful parse grants no permission to build or launch a native executable.
+
+### Checking a saved draft
+
+In **Saved projects**, choose **Load projects**, select the Rust function and choose **Verify and open**. The app reads the selected project again before each check. A changed manifest, unexpected build configuration, missing file or checksum mismatch prevents evaluation. Both source and manifest stay in place.
+
+For functions supported by the [expression interpreter](../app/src-tauri/crates/bean-models/src/draft/sandbox.rs), **Test one example** shows the ordered argument types and result type. Enter comma-separated decimal signed 32-bit integers or lowercase booleans and an expected result. For a square function, try `-7` and expect `49`. The result includes the actual value even if it differs. Overflow, invalid shifts and division by zero report an error. Other valid draft types, such as floats, remain available for review and export.
+
+Only the bounded expression tree is evaluated. The interpreter checks both branches for compatible types and respects short-circuit operators. Its input language has no filesystem, network, call, allocation, mutation or loop primitives. No compiler, Cargo process or native draft binary runs. Passing an example makes no claim about arbitrary inputs or compiler acceptance.
 
 ## Reproduce the checks
 

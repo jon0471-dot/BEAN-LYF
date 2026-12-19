@@ -7,7 +7,7 @@ use std::time::Instant;
 use tauri::{Emitter, WebviewWindow};
 
 mod library;
-const CARGO_TEMPLATE: &[u8] = b"[package]\nname = \"bean_draft\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[lib]\npath = \"lib.rs\"\n[workspace]\n";
+pub(crate) const CARGO_TEMPLATE: &[u8] = b"[package]\nname = \"bean_draft\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[lib]\npath = \"lib.rs\"\n[workspace]\n";
 const MAX_WAV: usize = 44 + 2 * 22_050 * 180;
 
 #[derive(Deserialize, Serialize, Clone, Copy)]
@@ -281,6 +281,26 @@ pub(crate) async fn project_open(
 }
 
 #[tauri::command]
+pub(crate) async fn project_check(
+    window: WebviewWindow,
+    state: State<'_, Runtime>,
+    id: String,
+    digest: String,
+    arguments: Vec<String>,
+    expected: String,
+) -> Result<Value, String> {
+    if arguments.len() > 8 || arguments.iter().any(|arg| arg.len() > 16) || expected.len() > 16 {
+        return Err(
+            "Use at most eight signed 32-bit integers or booleans and one expected result.".into(),
+        );
+    }
+    library_task(window, state, move |root, cancel| {
+        library::check(root, &id, &digest, &arguments, &expected, cancel)
+    })
+    .await
+}
+
+#[tauri::command]
 pub(crate) async fn project_export(
     window: WebviewWindow,
     state: State<'_, Runtime>,
@@ -370,6 +390,21 @@ mod tests {
             )
             .unwrap();
             assert_eq!(output["preview"], export["preview"]);
+            if file == "lib.rs" {
+                let checked = library::check(
+                    tmp.path(),
+                    selected["id"].as_str().unwrap(),
+                    selected["digest"].as_str().unwrap(),
+                    &["-7".into()],
+                    "49",
+                    &AtomicBool::new(false),
+                )
+                .unwrap();
+                assert_eq!(checked, json!({"actual":"49","passed":true}));
+                println!("Verified GIFTZ draft in the expression interpreter, square(-7) = 49.");
+            } else {
+                assert!(export["sandbox"].is_null());
+            }
             assert_eq!(
                 bytes,
                 fs::read(Path::new(export["path"].as_str().unwrap()).join(file)).unwrap()

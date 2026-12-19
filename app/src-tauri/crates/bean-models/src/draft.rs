@@ -4,6 +4,9 @@
 use crate::Result;
 use syn::{BinOp, Block, Expr, FnArg, ItemFn, Lit, Pat, ReturnType, Stmt, Type, UnOp, Visibility};
 
+mod sandbox;
+pub use sandbox::{sandbox_check, sandbox_signature, SandboxCheck, SandboxSignature};
+
 const LIMIT: usize = 2048;
 const FORMAT: &str = "Provide a single function as plain Rust or one Rust code fence.";
 const SUBSET: &str = "Only a single scalar Rust function with arithmetic, comparisons and conditionals is supported.";
@@ -141,6 +144,10 @@ fn expr_ok(expr: &Expr, args: &[String]) -> bool {
 /// Extract and statically check one Rust draft. This is a source review gate.
 /// A successful check makes no claim about type correctness or runtime behaviour.
 pub fn validate_rust_draft(response: &str) -> Result<String> {
+    Ok(parse_validated(response)?.0.into())
+}
+
+fn parse_validated(response: &str) -> Result<(&str, ItemFn)> {
     let source = extract(response)?;
     let function: ItemFn = syn::parse_str(source).map_err(|_| FORMAT)?;
     let sig = &function.sig;
@@ -179,7 +186,7 @@ pub fn validate_rust_draft(response: &str) -> Result<String> {
     if !block_ok(&function.block, &names) {
         return Err(SUBSET.into());
     }
-    Ok(source.into())
+    Ok((source, function))
 }
 
 #[cfg(test)]

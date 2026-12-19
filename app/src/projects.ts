@@ -1,7 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
-interface Output { path: string; preview: string; manifest: { sha256: Record<string, string> } }
+interface Signature { parameters: string[]; returns: string }
+interface Output { path: string; preview: string; manifest: { sha256: Record<string, string> }; sandbox?: Signature | null }
+interface Check { actual: string; passed: boolean }
 interface Saved { id: string; digest: string; kind: "narration" | "rust_function"; created: string }
 interface Page { items: Saved[]; skipped: number; total: number; pageSize: number }
 let running: Promise<Output> | undefined;
@@ -36,6 +38,21 @@ export function projectsMarkup(): string {
       </div>
     </article>
     <p role="status"></p><pre aria-label="Project output" tabindex="0" hidden></pre>
+    <article data-sandbox hidden>
+      <h3>Test one example</h3>
+      <p>A limited in-memory interpreter checks this expression locally. It runs no native code or compiler.</p>
+      <p data-signature></p>
+      <div class="native-fields">
+        <label>Arguments in order, separated by commas
+          <input data-arguments type="text" maxlength="128" autocomplete="off" spellcheck="false" disabled>
+        </label>
+        <label>Expected result
+          <input data-expected type="text" maxlength="12" autocomplete="off" spellcheck="false" disabled>
+        </label>
+        <button type="button" class="secondary-button" data-check disabled>Check result</button>
+      </div>
+      <p role="status" data-verdict></p>
+    </article>
   </form>`;
 }
 export function bindProjects(root: HTMLElement, desktop: boolean): void {
@@ -56,6 +73,14 @@ export function bindProjects(root: HTMLElement, desktop: boolean): void {
   const next = library.querySelector<HTMLButtonElement>("[data-next]")!;
   const open = library.querySelector<HTMLButtonElement>("[data-open]")!;
   const copy = library.querySelector<HTMLButtonElement>("[data-copy]")!;
+  const panel = form.querySelector<HTMLElement>("[data-sandbox]")!;
+  const signature = panel.querySelector<HTMLElement>("[data-signature]")!;
+  const args = panel.querySelector<HTMLInputElement>("[data-arguments]")!;
+  const expected = panel.querySelector<HTMLInputElement>("[data-expected]")!;
+  const check = panel.querySelector<HTMLButtonElement>("[data-check]")!;
+  const verdict = panel.querySelector<HTMLElement>("[data-verdict]")!;
+  let sandbox: Signature | undefined;
+  let revision = 0;
   let items: Saved[] = [];
   let page = 0;
   let verified: Saved | undefined;
@@ -66,7 +91,7 @@ export function bindProjects(root: HTMLElement, desktop: boolean): void {
     language.parentElement!.hidden = rust;
     goal.placeholder = rust ? "Write a function that squares a signed 32-bit integer." : "Welcome visitors to a botanical garden in two sentences.";
     form.querySelector<HTMLElement>("[data-scope]")!.textContent = rust
-      ? "One arithmetic or comparison function. GIFTZ checks the syntax and permitted operations. Review the source before use. Code is never run here."
+      ? "GIFTZ checks the syntax and permitted operations of one function. Reopen a saved draft to test supported i32 and bool expressions. Review the source before use."
       : "Creates a short script and WAV recording with a local synthetic voice. Review the wording and pronunciation.";
     const active = busy || !!running;
     kind.disabled = language.disabled = goal.disabled = active;
@@ -74,9 +99,63 @@ export function bindProjects(root: HTMLElement, desktop: boolean): void {
     stop.disabled = progress.hidden = !active;
     load.disabled = prev.disabled = next.disabled = choice.disabled = open.disabled = active;
     copy.disabled = active || !verified || verified !== items[choice.selectedIndex];
+    panel.hidden = !desktop || !sandbox || !verified || verified !== items[choice.selectedIndex];
+    args.disabled = expected.disabled = check.disabled = active || panel.hidden;
     if (!desktop) status.textContent = "Use the desktop app to save local projects.";
   };
-  const reset = () => { verified = undefined; output.hidden = true; output.textContent = status.textContent = ""; sync(); };
+  const reset = () => {
+    revision++;
+    verified = sandbox = undefined;
+    output.hidden = true;
+    args.value = expected.value = signature.textContent = verdict.textContent = "";
+    output.textContent = status.textContent = "";
+    sync();
+  };
+  const configureCheck = (spec: Signature) => {
+    sandbox = spec;
+    signature.textContent = "(" + spec.parameters.join(", ") + ") → " + spec.returns;
+    args.parentElement!.hidden = !spec.parameters.length;
+    args.placeholder = spec.parameters.map(p => p.endsWith("bool") ? "true" : "3").join(", ");
+    expected.placeholder = spec.returns === "bool" ? "true or false" : "Signed 32-bit integer";
+  };
+  const evaluate = async () => {
+    const selected = verified;
+    if (!desktop || busy || running || !selected || selected !== items[choice.selectedIndex] || !sandbox) return;
+    const values = args.value.trim() ? args.value.split(",").map(s => s.trim()) : [];
+    const answer = expected.value.trim();
+    if (values.length !== sandbox.parameters.length || values.includes("") || !answer) {
+      verdict.textContent = "Enter one value per parameter and an expected result.";
+      return;
+    }
+    const current = revision;
+    busy = true;
+    sync();
+    verdict.textContent = "Verifying files and checking this example…";
+    try {
+      const result = await invoke<Check>("project_check", {
+        id: selected.id, digest: selected.digest, arguments: values, expected: answer,
+      });
+      if (current !== revision || selected !== items[choice.selectedIndex]) return;
+      verdict.textContent = result.passed
+        ? "Passed · Returned " + result.actual
+        : "Failed · Expected " + answer + ", received " + result.actual;
+    } catch (error) {
+      if (current === revision) verdict.textContent = String(error);
+    } finally {
+      busy = false;
+      sync();
+    }
+  };
+  check.addEventListener("click", () => void evaluate());
+  for (const input of [args, expected]) {
+    input.addEventListener("input", () => { verdict.textContent = ""; });
+    input.addEventListener("keydown", event => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        if (!event.isComposing) void evaluate();
+      }
+    });
+  }
   const show = (result: Output) => {
     status.textContent = "Verified " + Object.keys(result.manifest.sha256).join(", ") + " in " + result.path;
     output.textContent = result.preview;
@@ -88,6 +167,7 @@ export function bindProjects(root: HTMLElement, desktop: boolean): void {
     if (action !== "list" && (!selected || (action === "export" && selected !== verified))) return;
     busy = true;
     reset();
+    const current = revision;
     status.textContent = action === "list" ? "Reading project manifests…" : "Checking project files…";
     try {
       if (action === "list") {
@@ -107,11 +187,15 @@ export function bindProjects(root: HTMLElement, desktop: boolean): void {
       } else {
         const result = await invoke<Output>(action === "open" ? "project_open" : "project_export",
           { id: selected.id, digest: selected.digest });
+        if (current !== revision || selected !== items[choice.selectedIndex]) return;
         verified = selected;
         show(result);
+        if (action === "open" && selected.kind === "rust_function" && result.sandbox) {
+          configureCheck(result.sandbox);
+        }
       }
     } catch (error) {
-      status.textContent = String(error);
+      if (current === revision) status.textContent = String(error);
     } finally {
       busy = false;
       sync();
