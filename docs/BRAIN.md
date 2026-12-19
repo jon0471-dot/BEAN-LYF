@@ -26,6 +26,12 @@ The supported text format follows the existing record schema. New approved impor
 cargo run --locked -p bean-brain -- $db import reviewed-source.json approved-batch.jsonl
 ~~~
 
+For unattended local batches, the `acquire` operation takes a trusted JSON array of up to 128 source manifests and a staging folder. Place each approved JSONL file there under its lowercase SHA-256 digest followed by `.jsonl`. Files absent from the registry are ignored. Each batch commits separately, so rerunning after a damaged batch is corrected preserves prior admissions.
+
+~~~powershell
+cargo run --locked -p bean-brain -- $db acquire reviewed-registry.json incoming
+~~~
+
 The original Python connectors remain available as separate acquisition tools. Their output must pass review. The desktop does not automatically crawl the network. Curated drafts remain outside search and training.
 
 ## Router experiments
