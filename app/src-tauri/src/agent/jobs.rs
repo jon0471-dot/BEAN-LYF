@@ -16,7 +16,7 @@ struct Chat {
 }
 enum Input {
     Text(Chat),
-    Image(ImageRequest),
+    Image(ImageRequest, Option<Vec<u8>>),
 }
 pub(super) struct Work {
     pub id: String,
@@ -83,11 +83,17 @@ impl Engine {
         tx: &tokio::sync::mpsc::Sender<Work>,
         method: &str,
         p: Value,
+        reference: Option<Vec<u8>>,
     ) -> anyhow::Result<Value> {
         let (specialist, cid, proposal, input) = if method == "image.generate.start" {
             let request: ImageRequest = serde_json::from_value(p)?;
             request.validate().map_err(anyhow::Error::msg)?;
-            ("LAXII".to_owned(), None, None, Input::Image(request))
+            (
+                "LAXII".to_owned(),
+                None,
+                None,
+                Input::Image(request, reference),
+            )
         } else {
             identifier(&p, "conversation_id")?;
             let chat: Chat = serde_json::from_value(p)?;
@@ -225,12 +231,16 @@ impl Engine {
         }
         let outcome = match input {
             Input::Text(chat) => self.text(&id, chat, model_id, &cancel),
-            Input::Image(request) => {
+            Input::Image(request, reference) => {
                 self.event(
                     &id,
                     json!({"kind":"progress","stage":"running","elapsed_seconds":0}),
                 );
-                self.registry.image(&request, &cancel).map(|asset| {
+                let result = match reference {
+                    Some(png) => self.registry.image_from_reference(&request, &png, &cancel),
+                    None => self.registry.image(&request, &cancel),
+                };
+                result.map(|asset| {
                     self.event(
                         &id,
                         json!({"kind":"result","asset_id":asset.asset_id,"sha256":asset.sha256,

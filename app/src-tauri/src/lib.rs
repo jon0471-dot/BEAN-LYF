@@ -1377,6 +1377,7 @@ fn desktop_builder(isolated: Option<PathBuf>) -> tauri::Builder<tauri::Wry> {
             recovery::restore_backup,
             agent::riishe_request,
             agent::knowledge_search,
+            agent::reference::reference_generate,
             agent::project::project_create,
             agent::project::project_stop,
             agent::media::voice_transcribe,

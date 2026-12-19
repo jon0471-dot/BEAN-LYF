@@ -14,6 +14,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+mod reference;
+use reference::Reference;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct ImageRequest {
@@ -107,6 +110,8 @@ impl Image {
             return Err("PNG exceeds 16 MiB".into());
         }
         let mut decoder = png::Decoder::new(Cursor::new(bytes));
+        decoder.set_ignore_text_chunk(true);
+        decoder.set_ignore_iccp_chunk(true);
         decoder.set_limits(png::Limits {
             bytes: 16 * 1024 * 1024,
         });
@@ -250,14 +255,39 @@ impl Registry {
     pub fn image(&self, request: &ImageRequest, cancel: &AtomicBool) -> Result<Asset> {
         Laxii(self).infer(request, cancel)
     }
+
+    /// Only for an explicitly authorized, user-selected PNG. The adapter never
+    /// receives a user-supplied path. The result still requires owner review.
+    pub fn image_from_reference(
+        &self,
+        request: &ImageRequest,
+        png: &[u8],
+        cancel: &AtomicBool,
+    ) -> Result<Asset> {
+        Laxii(self).generate(request, Some(png), cancel)
+    }
 }
 impl Adapter<&ImageRequest> for Laxii<'_> {
     type Output = Asset;
     fn infer(&self, request: &ImageRequest, cancel: &AtomicBool) -> Result<Asset> {
+        self.generate(request, None, cancel)
+    }
+}
+
+impl Laxii<'_> {
+    fn generate(
+        &self,
+        request: &ImageRequest,
+        source: Option<&[u8]>,
+        cancel: &AtomicBool,
+    ) -> Result<Asset> {
         request.validate()?;
         let reg = self.0;
         let _slot = reserve(3_000_000_000, cancel)?;
         reg.proof("LAXII", false);
+        let reference = source
+            .map(|png| Reference::prepare(request, png, cancel))
+            .transpose()?;
         let _weights = reg.sd.verify(cancel)?;
         let _runtime = reg.sd_cli.verify(cancel)?;
         let output = reg.ai_dir.join("platform/assets/generated/laxii");
@@ -295,7 +325,16 @@ impl Adapter<&ImageRequest> for Laxii<'_> {
         if reg.low_memory {
             cmd.args(["--backend", "cpu", "-t", "2"]);
         }
-        run(cmd, Input::Empty, cancel, 420, |_| Ok(()))?;
+        let staged = reference
+            .as_ref()
+            .map(|guide| guide.attach(work.path(), &mut cmd))
+            .transpose()?;
+        let result = run(cmd, Input::Empty, cancel, 420, |_| Ok(()));
+        if let Some(file) = staged {
+            file.close()
+                .map_err(|_| "Could not remove temporary reference")?;
+        }
+        result?;
         check_path(&path)?;
         if !path
             .metadata()
@@ -309,6 +348,9 @@ impl Adapter<&ImageRequest> for Laxii<'_> {
         }
         let bytes = image.encode()?;
         let hash = format!("{:x}", Sha256::digest(&bytes));
+        if let Some(guide) = &reference {
+            guide.check_output(&image, &hash)?;
+        }
         let asset = Asset {
             asset_id: hash.clone(),
             sha256: hash.clone(),
@@ -329,6 +371,9 @@ impl Adapter<&ImageRequest> for Laxii<'_> {
             "seed": request.seed, "steps": request.steps, "generated_unix": when,
             "brief_companion_id": request.companion_id,
         });
+        if let Some(guide) = reference {
+            guide.record(&mut record["provenance"]);
+        }
         let sidecar = output.join(format!("{hash}.json"));
         let manifest = manifest_bytes(&sidecar, &record)?;
         if manifest.len() > 8192 {

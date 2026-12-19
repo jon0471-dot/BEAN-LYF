@@ -33,6 +33,7 @@ function running(pending = []) {
       case 'reject_artwork': pending = []; return {};
       case 'restore_previous_portrait': assert.equal(args.expectedRevision, revision);
         revision++; current = null; return {};
+      case 'reference_generate': return { status: 'accepted', request_id: 'guided-1' };
       case 'riishe_request':
         if (args.method === 'image.generate.start') return { status: 'accepted', request_id: 'image-request-1' };
         if (args.method === 'image.poll') {
@@ -41,7 +42,7 @@ function running(pending = []) {
         }
         if (args.method === 'image.close') return { status: 'closed' };
         if (args.method === 'image.cancel') return { status: 'cancelling' };
-        throw Error('unexpected private worker method ' + args.method);
+        throw Error('unexpected local method ' + args.method);
       default: throw Error(`unexpected mock IPC: ${method}`);
     }
   };
@@ -133,7 +134,7 @@ test('generation stores a pending artwork proposal and never auto-approves it', 
   panel.querySelector('#artwork-generate').click();
   for (let i = 0; i < 12; i++) await tick();
   const start = calls.find(c => c.method === 'riishe_request' && c.args.method === 'image.generate.start');
-  assert.ok(start, 'explicit create action must start the private LAXII worker route');
+  assert.ok(start, 'explicit create action must start the local LAXII route');
   assert.equal(start.args.params.companion_id, 'creature-1');
   assert.equal(start.args.params.name, 'Miso');
   assert.equal(start.args.params.appearance, 'A small silver cloud fox with amber eyes');
@@ -142,5 +143,104 @@ test('generation stores a pending artwork proposal and never auto-approves it', 
   assert.ok(dom.window.document.querySelector('#artwork-review').textContent.includes('Open pending artwork preview'));
   assert.equal(calls.some(c => c.method === 'approve_artwork'), false);
   assert.equal(calls.some(c => c.method === 'restore_previous_portrait'), false);
+  dom.window.close();
+});
+
+const referenceBytes = readFileSync(new URL('../public/branding/bean-lyf-logo-light.png', import.meta.url));
+
+async function openGenerator() {
+  const { dom, calls } = running();
+  const get = selector => dom.window.document.querySelector(selector);
+  await tick();
+  get('[data-page="companions"]').click();
+  await tick();
+  get('[data-review]').click();
+  await tick();
+  const input = get('#artwork-reference');
+  const select = (bytes, type = 'image/png') => {
+    const file = new dom.window.File([bytes], 'private.png', { type });
+    Object.defineProperty(input, 'files', { value: [file], configurable: true });
+    input.dispatchEvent(new dom.window.Event('change'));
+  };
+  return { dom, calls, get, select };
+}
+
+test('reference guidance requires fresh consent per selection and passes only the approved PNG to native inference', async () => {
+  const { dom, calls, get, select } = await openGenerator();
+  const consent = get('#reference-consent');
+  const generate = get('#artwork-generate');
+  let reads = 0;
+  const read = dom.window.FileReader.prototype.readAsArrayBuffer;
+  dom.window.FileReader.prototype.readAsArrayBuffer = function (file) { reads++; return read.call(this, file); };
+  select(referenceBytes);
+  generate.click();
+  assert.equal(generate.disabled, true);
+  assert.equal(reads, 0);
+  consent.click();
+  assert.equal(generate.disabled, false);
+  select(referenceBytes);
+  assert.equal(consent.checked, false);
+  assert.equal(generate.disabled, true);
+  consent.click();
+  generate.click();
+  generate.click();
+  for (let i = 0; i < 40 && !calls.some(c => c.args?.method === 'image.close'); i++) await tick();
+  assert.equal(reads, 1);
+  const starts = calls.filter(c => c.method === 'reference_generate');
+  assert.equal(starts.length, 1);
+  const payload = starts[0].args;
+  assert.deepEqual(Object.keys(payload).sort(), ['consent', 'pngBase64', 'request']);
+  assert.equal(payload.consent, true);
+  assert.equal(payload.request.companion_id, companion.id);
+  assert.equal(payload.request.appearance, companion.appearance);
+  assert.equal(payload.pngBase64, referenceBytes.toString('base64'));
+  assert.ok(calls.some(c => c.args?.method === 'image.poll' && c.args.params.request_id === 'guided-1'));
+  assert.ok(calls.some(c => c.args?.method === 'image.close' && c.args.params.request_id === 'guided-1'));
+  assert.equal(calls.some(c => c.args?.method === 'image.generate.start' || c.method === 'approve_artwork'), false);
+  assert.equal(get('#reference-consent').checked, false);
+  assert.equal(get('#artwork-reference').value, '');
+  assert.equal(dom.window.localStorage.length, 0);
+  dom.window.close();
+});
+
+test('reference selection blocks invalid sizes, types, headers and dimensions without falling back to generation', async () => {
+  const { dom, calls, get, select } = await openGenerator();
+  const consent = get('#reference-consent');
+  const generate = get('#artwork-generate');
+  for (const [bytes, type] of [[new Uint8Array(0)], [new Uint8Array(4 * 1024 * 1024 + 1)], [referenceBytes, 'image/jpeg']]) {
+    select(bytes, type);
+    assert.equal(consent.closest('label').hidden, true);
+    assert.equal(generate.disabled, true);
+  }
+  const small = Buffer.from(referenceBytes);
+  small.writeUInt32BE(63, 16);
+  const large = Buffer.from(referenceBytes);
+  large.writeUInt32BE(1025, 20);
+  const grayscale = Buffer.from(referenceBytes);
+  grayscale[25] = 0;
+  for (const bytes of [Buffer.from('invalid'), small, large, grayscale]) {
+    select(bytes);
+    consent.click();
+    generate.click();
+    for (let i = 0; i < 40 && consent.disabled; i++) await tick();
+    assert.equal(consent.checked, false);
+    assert.equal(generate.disabled, true);
+    assert.match(get('#artwork-generation-status').textContent, /Choose a/);
+  }
+  assert.equal(calls.some(c => c.method === 'reference_generate' || c.method === 'riishe_request'), false);
+  dom.window.close();
+});
+
+test('cancel during reference read discards permission and never starts a job', async () => {
+  const { dom, calls, get, select } = await openGenerator();
+  select(referenceBytes);
+  get('#reference-consent').click();
+  get('#artwork-generate').click();
+  get('#artwork-cancel').click();
+  await tick();
+  assert.equal(calls.some(c => c.method === 'reference_generate' || c.method === 'riishe_request'), false);
+  assert.equal(get('#reference-consent').checked, false);
+  assert.equal(get('#artwork-generate').disabled, true);
+  assert.match(get('#artwork-generation-status').textContent, /cancelled/);
   dom.window.close();
 });

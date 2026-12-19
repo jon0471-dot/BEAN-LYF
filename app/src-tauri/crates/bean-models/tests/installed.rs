@@ -84,6 +84,8 @@ fn generated_asset_and_media() {
         serde_json::from_slice(&fs::read(folder.join(format!("{}.json", image.asset_id))).unwrap())
             .unwrap();
     assert_eq!(meta["origin"], "generated-unapproved");
+    assert!(meta["provenance"].get("reference_sha256").is_none());
+    assert!(meta["provenance"].get("reference_strength").is_none());
     assert_eq!(meta["provenance"]["brief_companion_id"], "review-1");
     let mut reader = png::Decoder::new(std::io::Cursor::new(&bytes))
         .read_info()
@@ -121,6 +123,92 @@ fn generated_asset_and_media() {
         .status()
         .iter()
         .any(|s| matches!(s.id, "NIIKI" | "JAZMII") && s.operational));
+}
+
+#[test]
+#[ignore = "requires pinned SD 1.5 and sd-cli"]
+fn guided_portrait_uses_selected_pixels_without_retaining_the_reference() {
+    let (root, registry, cancel) = setup();
+    let request = ImageRequest {
+        name: "Moss".into(),
+        companion_id: "reference-review".into(),
+        appearance: "A round little frog, soft shaded watercolor".into(),
+        width: 256,
+        height: 256,
+        steps: 10,
+        ..Default::default()
+    };
+    let folder = root.path().join("platform/assets/generated/laxii");
+    let mut ids = vec![];
+    for foreground in [[35, 180, 40], [210, 50, 40]] {
+        // Draw our own colored silhouette. Same text, steps and seed for both.
+        let mut source = Vec::new();
+        let mut encoder = png::Encoder::new(&mut source, 128, 128);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder
+            .add_text_chunk("Comment".into(), "private-fixture".into())
+            .unwrap();
+        let pixels: Vec<u8> = (0i32..128 * 128)
+            .flat_map(|i| {
+                let (x, y) = (i % 128 - 64, i / 128 - 64);
+                if (x.abs() - 18).pow(2) + (y + 15).pow(2) < 25 {
+                    [20, 20, 20]
+                } else if x * x + y * y < 42 * 42 {
+                    foreground
+                } else {
+                    [190, 215, 240]
+                }
+            })
+            .collect();
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&pixels)
+            .unwrap();
+        let digest = format!("{:x}", Sha256::digest(&source));
+        let image = registry
+            .image_from_reference(&request, &source, &cancel)
+            .unwrap();
+        assert_ne!(digest, image.asset_id);
+        let meta: serde_json::Value = serde_json::from_slice(
+            &fs::read(folder.join(format!("{}.json", image.asset_id))).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(meta["origin"], "generated-unapproved");
+        assert_eq!(meta["provenance"]["reference_sha256"], digest);
+        assert_eq!(meta["provenance"]["reference_strength"], 0.55);
+        let bytes = fs::read(folder.join(format!("{}.png", image.asset_id))).unwrap();
+        assert_eq!(format!("{:x}", Sha256::digest(&bytes)), image.sha256);
+        assert!(!bytes.windows(15).any(|w| w == b"private-fixture"));
+        assert!(!meta.to_string().contains("private-fixture"));
+        let mut reader = png::Decoder::new(std::io::Cursor::new(&bytes))
+            .read_info()
+            .unwrap();
+        let mut out = vec![0; reader.output_buffer_size()];
+        let frame = reader.next_frame(&mut out).unwrap();
+        assert_eq!((frame.width, frame.height), (256, 256));
+        let stride = frame.color_type.samples();
+        let mut green_minus_red = 0i64;
+        for y in 92..164 {
+            for x in 92..164 {
+                let pos = (y * 256 + x) * stride;
+                green_minus_red += i64::from(out[pos + 1]) - i64::from(out[pos]);
+            }
+        }
+        let difference = green_minus_red as f64 / (72. * 72.);
+        println!(
+            "guided PNG {} center green minus red {difference:.1}",
+            image.asset_id
+        );
+        assert_eq!(difference.is_sign_positive(), foreground[1] > foreground[0]);
+        ids.push(image.asset_id);
+    }
+    assert_ne!(ids[0], ids[1]);
+    assert_eq!(
+        folder.read_dir().unwrap().count(),
+        4,
+        "expected two reviewed-ready PNGs and their manifests"
+    );
 }
 
 fn normalized_words(phrase: &str) -> Vec<String> {

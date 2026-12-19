@@ -1144,6 +1144,44 @@ async function renderApprovedPortraits(): Promise<void> {
   });
 }
 
+// Cheap local preflight after consent. The Rust adapter validates and decodes
+// the whole PNG before passing any image to the local model.
+function allowedReference(file: File): boolean {
+  return file.size > 0 && file.size <= 4 * 1024 * 1024 && (!file.type || file.type === "image/png");
+}
+
+function readReferencePng(file: File, reader: FileReader): Promise<string> {
+  return new Promise((resolve, reject) => {
+    reader.onerror = () => reject(new Error("Could not read this file."));
+    reader.onabort = () => reject(new Error("Reference read cancelled."));
+    reader.onload = () => {
+      const bytes = new Uint8Array(reader.result as ArrayBuffer);
+      const png = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82];
+      if (bytes.length < 33 || !png.every((value, i) => bytes[i] === value)) {
+        reject(new Error("Choose a PNG file with a valid header."));
+        return;
+      }
+      const header = new DataView(bytes.buffer);
+      const width = header.getUint32(16);
+      const height = header.getUint32(20);
+      if (width < 64 || width > 1024 || height < 64 || height > 1024) {
+        reject(new Error("Choose a PNG with 64–1024 pixels per side."));
+        return;
+      }
+      if (bytes[24] !== 8 || ![2, 6].includes(bytes[25])) {
+        reject(new Error("Choose a PNG with 8-bit RGB or RGBA colour."));
+        return;
+      }
+      const parts: string[] = [];
+      for (let i = 0; i < bytes.length; i += 8192) {
+        parts.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
+      }
+      resolve(btoa(parts.join("")));
+    };
+    reader.readAsArrayBuffer(file);
+  });
+}
+
 async function showArtworkReview(): Promise<void> {
   const panel = appRoot?.querySelector<HTMLElement>("#artwork-review");
   if (!panel) return;
@@ -1277,11 +1315,11 @@ async function showArtworkReview(): Promise<void> {
     }
 
     const generator = document.createElement("section");
-    generator.className = "artwork-generation";
+    generator.className = "artwork-generation native-tool";
     const generatorTitle = document.createElement("h3");
     generatorTitle.textContent = "Create a new artwork proposal";
     const generatorHelp = document.createElement("p");
-    generatorHelp.textContent = "Describe the appearance and style. The result is saved for review; your current portrait will not change.";
+    generatorHelp.textContent = "Describe the appearance and style. Your current portrait stays in place until you approve a proposal.";
     const appearanceLabel = document.createElement("label");
     appearanceLabel.textContent = "Appearance direction";
     appearanceLabel.htmlFor = "artwork-appearance";
@@ -1298,6 +1336,18 @@ async function showArtworkReview(): Promise<void> {
     styleInput.type = "text";
     styleInput.maxLength = 120;
     styleInput.value = "friendly illustrated creature portrait";
+    const reference = document.createElement("div");
+    reference.innerHTML = `<label>Optional reference image
+      <input id="artwork-reference" type="file" accept="image/png,.png" aria-describedby="reference-help">
+    </label>
+    <p id="reference-help">Choose a still 8-bit RGB or RGBA PNG, 64–1024 pixels per side, up to 4 MiB.
+      The image guides this proposal locally. The proposal records a file hash. BEAN LYF does not upload or keep a copy of your reference.</p>
+    <label hidden><span><input id="reference-consent" type="checkbox" autocomplete="off">
+      I have permission to use this image and authorize it for this generation only.</span></label>
+    <button id="reference-clear" type="button" class="secondary-button" hidden>Remove reference</button>`;
+    const fileInput = reference.querySelector<HTMLInputElement>("#artwork-reference")!;
+    const consent = reference.querySelector<HTMLInputElement>("#reference-consent")!;
+    const clear = reference.querySelector<HTMLButtonElement>("#reference-clear")!;
     const generate = document.createElement("button");
     generate.id = "artwork-generate";
     generate.type = "button";
@@ -1311,35 +1361,72 @@ async function showArtworkReview(): Promise<void> {
     cancel.hidden = true;
     const generationStatus = document.createElement("p");
     generationStatus.id = "artwork-generation-status";
+    generationStatus.setAttribute("role", "status");
+    const actions = document.createElement("div");
+    actions.className = "chat-actions";
+    actions.append(generate, cancel);
     generator.append(generatorTitle, generatorHelp, appearanceLabel, appearanceInput,
-      styleLabel, styleInput, generate, cancel, generationStatus);
+      styleLabel, styleInput, reference, actions, generationStatus);
     panel.append(generator);
 
     let imageRequestId = "";
     let cancelRequested = false;
+    let authorized: File | undefined;
+    let reader: FileReader | undefined;
+    const selected = () => fileInput.files?.[0];
+    const refreshReference = () => {
+      const file = selected();
+      const invalid = file && !allowedReference(file);
+      consent.checked = false;
+      authorized = undefined;
+      consent.closest("label")!.hidden = !file || !!invalid;
+      clear.hidden = !file;
+      generate.disabled = !!file;
+      generationStatus.textContent = invalid ? "Choose a nonempty PNG up to 4 MiB." : "";
+    };
+    fileInput.addEventListener("change", refreshReference);
+    clear.addEventListener("click", () => { fileInput.value = ""; refreshReference(); });
+    consent.addEventListener("change", () => {
+      authorized = consent.checked ? selected() : undefined;
+      generate.disabled = !!selected() && !authorized;
+    });
     cancel.addEventListener("click", () => {
       cancelRequested = true;
       cancel.disabled = true;
       generationStatus.textContent = "Stopping artwork generation…";
+      if (reader?.readyState === FileReader.LOADING) reader.abort();
       if (imageRequestId) void invoke("riishe_request", {
         method: "image.cancel", params: { request_id: imageRequestId },
       }).catch(() => undefined);
     });
     generate.addEventListener("click", () => void (async () => {
-      generate.disabled = true;
+      const file = selected();
+      if (generate.disabled || (file && (!allowedReference(file) || !consent.checked || authorized !== file))) return;
+      generate.disabled = fileInput.disabled = consent.disabled = clear.disabled = true;
+      appearanceInput.disabled = styleInput.disabled = true;
       cancel.hidden = false;
       cancel.disabled = false;
       cancelRequested = false;
       let completed = false;
       try {
-        const accepted = await invoke<{status: string; request_id?: string; error?: string}>("riishe_request", {
-          method: "image.generate.start",
-          params: {
-            companion_id: companion.id, name: companion.name,
-            appearance: appearanceInput.value, style: styleInput.value,
-            width: 512, height: 512, steps: 20, seed: 42,
-          },
-        });
+        const request = {
+          companion_id: companion.id, name: companion.name,
+          appearance: appearanceInput.value, style: styleInput.value,
+          width: 512, height: 512, steps: 20, seed: 42,
+        };
+        type Accepted = {status: string; request_id?: string; error?: string};
+        let accepted: Accepted;
+        if (file) {
+          generationStatus.textContent = "Checking your reference locally…";
+          reader = new FileReader();
+          const pngBase64 = await readReferencePng(file, reader);
+          reader = undefined;
+          if (cancelRequested || token !== reviewRequest || !panel.isConnected
+            || selected() !== file || authorized !== file || !consent.checked) return;
+          accepted = await invoke<Accepted>("reference_generate", { request, pngBase64, consent: true });
+        } else {
+          accepted = await invoke<Accepted>("riishe_request", { method: "image.generate.start", params: request });
+        }
         if (accepted.status !== "accepted" || !accepted.request_id) {
           throw new Error(accepted.error || "Local artwork creation is not configured.");
         }
@@ -1382,10 +1469,17 @@ async function showArtworkReview(): Promise<void> {
       } finally {
         if (imageRequestId) {
           try { await invoke("riishe_request", { method: "image.close", params: { request_id: imageRequestId } }); }
-          catch { /* Worker may already have closed after a disconnect. */ }
+          catch { /* Local job may already have closed after a disconnect. */ }
         }
-        generate.disabled = false;
+        imageRequestId = "";
+        reader = undefined;
+        authorized = undefined;
+        consent.checked = false;
+        fileInput.disabled = consent.disabled = clear.disabled = false;
+        appearanceInput.disabled = styleInput.disabled = false;
+        generate.disabled = !!selected();
         cancel.hidden = true;
+        if (cancelRequested && !completed) generationStatus.textContent = "Artwork generation was cancelled.";
         if (completed && token === reviewRequest && panel.isConnected) await showArtworkReview();
       }
     })());

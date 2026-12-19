@@ -85,7 +85,7 @@ fn legacy_conversations_need_consent_and_explicit_delete() {
     );
     assert!(reopened.context("id", true).unwrap().is_empty());
 }
-fn wait(runtime: &Runtime, kind: &str, id: Value) -> Vec<Value> {
+pub(super) fn wait(runtime: &Runtime, kind: &str, id: Value) -> Vec<Value> {
     let limit = Instant::now() + Duration::from_secs(350);
     let mut events = vec![];
     let p = json!({"request_id":id});

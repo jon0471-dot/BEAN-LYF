@@ -20,6 +20,7 @@ mod jobs;
 pub(crate) mod media;
 mod memory;
 pub(crate) mod project;
+pub(crate) mod reference;
 #[cfg(test)]
 mod tests;
 
@@ -177,7 +178,7 @@ impl Engine {
         match method {
             "status" | "specialists.list" if p == json!({}) => Ok(self.status()),
             "chat.start" | "specialist.chat.start" | "image.generate.start" => {
-                self.submit(tx, method, p)
+                self.submit(tx, method, p, None)
             }
             "chat.poll" | "chat.cancel" | "chat.close" | "image.poll" | "image.cancel"
             | "image.close" | "creation.propose" => self.inspect(method, p),

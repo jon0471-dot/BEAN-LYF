@@ -33,6 +33,8 @@ struct Provenance {
     steps: i64,
     generated_unix: f64,
     brief_companion_id: Option<String>,
+    reference_sha256: Option<String>,
+    reference_strength: Option<f64>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -59,6 +61,8 @@ fn hash(bytes: &[u8]) -> String {
 }
 
 fn asset_folder(root: &Path) -> Result<PathBuf, String> {
+    crate::agent::safe_path(&root.join("ai/platform/assets/generated/laxii"))
+        .map_err(|_| "Unsafe artwork path")?;
     let mut path = root.to_path_buf();
     for part in ["ai", "platform", "assets", "generated", "laxii"] {
         path.push(part);
@@ -69,6 +73,7 @@ fn asset_folder(root: &Path) -> Result<PathBuf, String> {
     Ok(path)
 }
 fn regular_bytes(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
+    crate::agent::safe_path(path).map_err(|_| "Unsafe artwork path")?;
     let meta = fs::symlink_metadata(path).map_err(|_| "Artwork file is missing".to_string())?;
     if !meta.file_type().is_file() || meta.len() > limit {
         return Err("Artwork is not a bounded regular file".into());
@@ -107,6 +112,11 @@ fn validate(root: &Path, id: &str, companion: &str) -> Result<Validated, String>
     let provenance = record
         .provenance
         .ok_or("Artwork has no verified generation provenance")?;
+    match (&provenance.reference_sha256, provenance.reference_strength) {
+        (None, None) => (),
+        (Some(digest), Some(0.55)) if hex64(digest) => (),
+        _ => return Err("Invalid reference image provenance".into()),
+    }
     if provenance.brief_companion_id.as_deref() != Some(companion)
         || !hex64(&provenance.model_sha256)
         || !hex40(&provenance.runtime_revision)
@@ -128,6 +138,18 @@ fn validate(root: &Path, id: &str, companion: &str) -> Result<Validated, String>
     if bytes.len() as u64 != record.size_bytes || hash(&bytes) != id {
         return Err("Artwork checksum or size changed".into());
     }
+    validate_png(&bytes, Some((record.width, record.height)))?;
+    Ok(Validated {
+        bytes,
+        metadata_hash: hash(&metadata),
+        width: record.width,
+        height: record.height,
+        prompt: provenance.prompt,
+        generated_unix: provenance.generated_unix,
+    })
+}
+
+pub(crate) fn validate_png(bytes: &[u8], expected: Option<(u32, u32)>) -> Result<(), String> {
     // Enforce complete PNG structure, exact EOF and RGB/RGBA 8-bit pixels.
     if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Err("Artwork is not PNG".into());
@@ -176,13 +198,15 @@ fn validate(root: &Path, id: &str, companion: &str) -> Result<Validated, String>
     if !ended {
         return Err("PNG has no end marker".into());
     }
-    let decoder = png::Decoder::new(Cursor::new(&bytes));
+    let decoder = png::Decoder::new(Cursor::new(bytes));
     let mut reader = decoder
         .read_info()
         .map_err(|_| "PNG header failed decoding")?;
     let info = reader.info();
-    if info.width != record.width
-        || info.height != record.height
+    if !(64..=1024).contains(&info.width)
+        || !(64..=1024).contains(&info.height)
+        || info.animation_control.is_some()
+        || expected.is_some_and(|dims| dims != (info.width, info.height))
         || info.bit_depth != png::BitDepth::Eight
         || !matches!(info.color_type, png::ColorType::Rgb | png::ColorType::Rgba)
         || info.interlaced
@@ -197,14 +221,7 @@ fn validate(root: &Path, id: &str, companion: &str) -> Result<Validated, String>
     reader
         .next_frame(&mut pixels)
         .map_err(|_| "PNG pixels failed decoding")?;
-    Ok(Validated {
-        bytes,
-        metadata_hash: hash(&metadata),
-        width: record.width,
-        height: record.height,
-        prompt: provenance.prompt,
-        generated_unix: provenance.generated_unix,
-    })
+    Ok(())
 }
 
 pub fn migrate(conn: &Connection) -> Result<(), String> {
