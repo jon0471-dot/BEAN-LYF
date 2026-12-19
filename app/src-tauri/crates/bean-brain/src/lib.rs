@@ -5,6 +5,7 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::Path;
+pub mod ngram;
 mod retrieval;
 pub mod training;
 pub use retrieval::{Hit, Mode};
@@ -73,6 +74,28 @@ pub struct Source {
     pub reviewer: String,
     pub sha256: String,
 }
+impl Source {
+    fn validate(&self, bytes: &[u8]) -> Result<()> {
+        ensure!(
+            bytes.len() <= 16 * 1024 * 1024 && digest(bytes) == self.sha256,
+            "invalid source digest or size"
+        );
+        ensure!(
+            matches!(
+                self.license.as_str(),
+                "CC0-1.0" | "CC-BY-4.0" | "MIT" | "Apache-2.0"
+            ),
+            "unapproved license"
+        );
+        for item in [&self.dataset, &self.version, &self.host, &self.reviewer] {
+            ensure!(
+                !item.trim().is_empty() && item.len() <= 200,
+                "missing source information"
+            );
+        }
+        Ok(())
+    }
+}
 pub struct Brain {
     db: Connection,
 }
@@ -120,28 +143,7 @@ impl Brain {
     /// The registry is supplied separately by the operator, never by a retrieved
     /// document or model. The digest covers every byte of the approved batch.
     pub fn import(&mut self, source: &Source, bytes: &[u8]) -> Result<usize> {
-        ensure!(
-            bytes.len() <= 16 * 1024 * 1024 && digest(bytes) == source.sha256,
-            "invalid source digest or size"
-        );
-        ensure!(
-            matches!(
-                source.license.as_str(),
-                "CC0-1.0" | "CC-BY-4.0" | "MIT" | "Apache-2.0"
-            ),
-            "unapproved license"
-        );
-        for item in [
-            &source.dataset,
-            &source.version,
-            &source.host,
-            &source.reviewer,
-        ] {
-            ensure!(
-                !item.trim().is_empty() && item.len() <= 200,
-                "missing source information"
-            );
-        }
+        source.validate(bytes)?;
         let tx = self.db.transaction()?;
         let n = ingest(
             &tx,

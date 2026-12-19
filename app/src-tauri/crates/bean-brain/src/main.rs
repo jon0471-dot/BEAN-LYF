@@ -1,6 +1,6 @@
 //! Offline operator CLI. No network access, shell commands or automatic promotion.
 use anyhow::{bail, ensure, Result};
-use bean_brain::{Brain, Mode, Purpose};
+use bean_brain::{ngram, Brain, Mode, Purpose};
 use std::{env, fs, io::Read, path::Path, sync::atomic::AtomicBool};
 fn bounded(path: &str, max: u64) -> Result<Vec<u8>> {
     let p = Path::new(path);
@@ -15,6 +15,26 @@ fn purpose(s: &str) -> Result<Purpose> {
 }
 fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
+    let cancel = AtomicBool::new(false);
+    match args.as_slice() {
+        [op, manifest,dataset,output,order,tag] if op=="train-ngram"=>{
+            let source=ngram::read_manifest(Path::new(manifest))?;
+            println!("{}",ngram::train(&source,Path::new(dataset),Path::new(output),order.parse()?,purpose(tag)?,&cancel)?);
+            return Ok(());
+        }
+        [op,dataset,checkpoint] if op=="evaluate-ngram"=>{
+            let model=ngram::Model::load(Path::new(checkpoint))?;
+            println!("{}",serde_json::to_string(&model.evaluate(Path::new(dataset),&cancel)?)?);
+            return Ok(());
+        }
+        [op,checkpoint,prompt,limit,seed] if op=="generate-ngram"=>{
+            let model=ngram::Model::load(Path::new(checkpoint))?;
+            println!("{}",model.generate(prompt,limit.parse()?,seed.parse()?,&cancel)?);
+            return Ok(());
+        }
+        [op,..] if op.ends_with("-ngram")=>bail!("train-ngram MANIFEST DATASET OUTPUT ORDER PURPOSE | evaluate-ngram DATASET CHECKPOINT | generate-ngram CHECKPOINT PROMPT LIMIT SEED"),
+        _=>()
+    }
     let [db, op, rest @ ..] = args.as_slice() else {
         bail!("bean-brain DB stats|search|import|train-router|promote|rollback")
     };

@@ -38,3 +38,5 @@ cargo run --locked -p bean-brain -- $db train-router autonomous_user_work
 This fits a small multinomial Naive Bayes classifier on reviewed specialist text. It records the tokenizer, training and validation identities, content hashes, weights, accuracy and candidate digest. On the initial data both purpose filters selected the same shared examples. Each run trained on 24 records and classified 3 of 12 held-out records correctly. This is insufficient evidence of purpose-specific improvement. Neither candidate was promoted.
 
 The explicit `promote PURPOSE CANDIDATE_ID MIN_ACCURACY` operation checks the digest and score against the current release before publishing a local classifier. `rollback PURPOSE EXPECTED_ACTIVE_ID` restores its predecessor. The CLI records both actions. A classifier can only suggest a specialist. Chat and project commands enforce their own model and permission constraints. Indexing does not change model weights. These experiments do not train Qwen, Stable Diffusion or Whisper.
+
+See [local n-gram training](NGRAM_TRAINING.md) for the separate statistical text model, checkpoint format and parity checks.
