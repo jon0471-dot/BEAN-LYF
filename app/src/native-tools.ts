@@ -7,46 +7,88 @@ let runningAction: Promise<ActionReport> | null = null;
 export function desktopPageMarkup(): string {
   return `<div class="page-intro"><div class="eyebrow">RIISHE 0611 · WINDOWS</div>
     <h1>Desktop <em>actions.</em></h1>
-    <p class="lead">Choose one step in Notepad. Windows will ask for permission each time. Press Escape to interrupt.</p></div>
-  <form class="native-tool" id="desktop-tool">
-    <div class="native-fields"><label>Application<select name="app"><option value="notepad">Notepad</option></select></label>
-    <label>Action<select name="action">
-      <option value="open">Open Notepad</option><option value="focus">Bring to front</option>
-      <option value="fileMenu">Open File menu</option><option value="observe">Read visible text</option><option value="append">Append text</option>
-      <option value="scrollUp">Scroll up</option><option value="scrollDown">Scroll down</option>
-      <option value="saveCopy">Save a local copy</option><option value="close">Close if saved</option>
-    </select></label></div>
+    <p class="lead">Run a single Notepad action or preview a sequence. Windows will ask for permission before each step. Press Escape to interrupt.</p></div>
+  <section class="native-tool" id="desktop-workspace">
+    <h2>Single action</h2>
+    <form id="desktop-tool">
+      <div class="native-fields"><label>Application<select name="app"><option value="notepad">Notepad</option></select></label>
+      <label>Action<select name="action">
+        <option value="open">Open Notepad</option><option value="focus">Bring to front</option>
+        <option value="fileMenu">Open File menu</option><option value="observe">Read visible text</option><option value="append">Append text</option>
+        <option value="scrollUp">Scroll up</option><option value="scrollDown">Scroll down</option>
+        <option value="saveCopy">Save a local copy</option><option value="close">Close if saved</option>
+      </select></label></div>
+      <label hidden>Text to append<textarea rows="4" name="text" maxlength="512" disabled></textarea></label>
+      <div class="chat-actions"><button type="submit" class="primary-button">Run once</button></div>
+    </form>
     <p>Keep one visible Notepad window with one document. Reading and verifying actions can expose document text here. Saved copies stay in local app data.</p>
-    <label hidden>Text to append<textarea rows="4" name="text" maxlength="512" disabled></textarea></label>
-    <div class="chat-actions">
-      <button type="submit" class="primary-button">Run once</button>
+    <article>
+      <h2>Plan a sequence</h2>
+      <p id="plan-help">Write up to five supported actions in English, joined with “then”. Previewing only checks the words on this device.</p>
+      <form id="desktop-plan">
+        <label>Notepad instructions<textarea rows="2" name="goal" maxlength="3072" required
+          aria-describedby="plan-help" autocomplete="off" spellcheck="false"
+          placeholder='Open Notepad then append "Hello" then save a copy'></textarea></label>
+        <details><summary>Supported actions</summary>
+          <p>Open Notepad, focus Notepad, read visible text, append "your text", scroll up, scroll down or save a copy.</p>
+          <p>Put “open Notepad” first and use “save a copy” once at most. Keep text to append inside straight double quotes.</p>
+          <p>Use “open File menu” or “close Notepad if saved” only as the final step. A plan that appends text must leave the document open.</p>
+        </details>
+        <div class="chat-actions"><button type="submit" class="secondary-button" data-preview>Preview steps</button></div>
+        <div data-preview-panel hidden>
+          <ol aria-label="Planned Notepad actions" data-steps></ol>
+          <p>Review the steps above. You can decline each action in the Windows permission prompt.</p>
+          <div class="chat-actions"><button type="button" class="primary-button" data-run-plan disabled>Run plan</button></div>
+        </div>
+      </form>
+    </article>
+    <div class="chat-actions" data-busy hidden>
       <button type="button" class="secondary-button" data-stop disabled>Stop</button>
-      <progress aria-label="Desktop action" hidden></progress>
+      <progress aria-label="Desktop action"></progress>
     </div>
     <p role="status"></p><pre hidden tabindex="0" aria-label="Local result"></pre>
     <button type="button" class="secondary-button" data-clear hidden>Clear result</button>
-  </form>`;
+  </section>`;
 }
 
 export function bindDesktop(root: HTMLElement, desktop: boolean): void {
-  const form = root.querySelector<HTMLFormElement>("#desktop-tool")!;
+  const workspace = root.querySelector<HTMLElement>("#desktop-workspace")!;
+  const form = workspace.querySelector<HTMLFormElement>("#desktop-tool")!;
   const app = form.querySelector<HTMLSelectElement>('[name="app"]')!;
   const action = form.querySelector<HTMLSelectElement>('[name="action"]')!;
   const input = form.querySelector<HTMLTextAreaElement>('[name="text"]')!;
   const run = form.querySelector<HTMLButtonElement>('[type="submit"]')!;
-  const stop = form.querySelector<HTMLButtonElement>("[data-stop]")!;
-  const clear = form.querySelector<HTMLButtonElement>("[data-clear]")!;
-  const progress = form.querySelector<HTMLProgressElement>("progress")!;
-  const output = form.querySelector<HTMLElement>("pre")!;
-  const status = form.querySelector<HTMLElement>('[role="status"]')!;
+  const plan = workspace.querySelector<HTMLFormElement>("#desktop-plan")!;
+  const goal = plan.querySelector<HTMLTextAreaElement>('[name="goal"]')!;
+  const preview = plan.querySelector<HTMLButtonElement>("[data-preview]")!;
+  const panel = plan.querySelector<HTMLElement>("[data-preview-panel]")!;
+  const steps = plan.querySelector<HTMLOListElement>("[data-steps]")!;
+  const runPlan = plan.querySelector<HTMLButtonElement>("[data-run-plan]")!;
+  const stop = workspace.querySelector<HTMLButtonElement>("[data-stop]")!;
+  const clear = workspace.querySelector<HTMLButtonElement>("[data-clear]")!;
+  const busy = workspace.querySelector<HTMLElement>("[data-busy]")!;
+  const output = workspace.querySelector<HTMLElement>("pre")!;
+  const status = workspace.querySelector<HTMLElement>('[role="status"]')!;
+  let revision = 0;
+  let reviewed = "";
+  let checking = false;
+  const invalidate = () => {
+    ++revision;
+    reviewed = "";
+    panel.hidden = true;
+    steps.replaceChildren();
+  };
   const sync = () => {
     const pending = !!runningAction;
-    run.disabled = pending || !desktop;
+    run.disabled = pending || checking || !desktop;
+    goal.disabled = pending || !desktop;
+    preview.disabled = pending || checking || !desktop || !goal.value.trim();
+    runPlan.disabled = pending || checking || !desktop || !reviewed || reviewed !== goal.value;
     app.disabled = action.disabled = pending;
     input.parentElement!.hidden = action.value !== "append";
     input.required = action.value === "append";
     input.disabled = pending || !input.required;
-    stop.disabled = progress.hidden = !pending;
+    stop.disabled = busy.hidden = !pending;
     if (!desktop) status.textContent = "Install the Windows app to use desktop actions.";
   };
   const reset = () => {
@@ -57,6 +99,7 @@ export function bindDesktop(root: HTMLElement, desktop: boolean): void {
     reset();
     sync();
     status.textContent = "Desktop request active · check the permission prompt.";
+    busy.scrollIntoView?.({ block: "nearest" });
     try {
       const result = await task;
       if (!form.isConnected) return;
@@ -74,9 +117,55 @@ export function bindDesktop(root: HTMLElement, desktop: boolean): void {
   }
   clear.addEventListener("click", reset);
   action.addEventListener("change", () => { reset(); sync(); });
+  goal.addEventListener("input", () => {
+    if (reviewed || checking) reset();
+    invalidate();
+    sync();
+  });
+  plan.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (preview.disabled || runningAction || !desktop || checking) return;
+    invalidate();
+    reset();
+    const instruction = goal.value;
+    const ticket = revision;
+    checking = true;
+    sync();
+    status.textContent = "Checking instructions locally…";
+    try {
+      const result = await invoke<{ steps: string[] }>("desktop_plan", { goal: instruction });
+      if (!plan.isConnected || ticket !== revision || instruction !== goal.value) return;
+      if (!Array.isArray(result.steps) || !result.steps.length || result.steps.length > 5
+        || !result.steps.every(step => typeof step === "string" && step.trim())) {
+        throw new Error("Expected one to five supported steps.");
+      }
+      for (const step of result.steps) {
+        const item = document.createElement("li");
+        item.textContent = step;
+        item.style.overflowWrap = "anywhere";
+        item.style.whiteSpace = "pre-wrap";
+        steps.append(item);
+      }
+      reviewed = instruction;
+      panel.hidden = false;
+      status.textContent = "Preview ready. No desktop action has started.";
+    } catch (error) {
+      if (ticket === revision) status.textContent = "Could not preview the plan. " + String(error);
+    } finally {
+      checking = false;
+      sync();
+    }
+  });
+  runPlan.addEventListener("click", () => {
+    if (runPlan.disabled || !desktop || runningAction || checking || !reviewed || reviewed !== goal.value) return;
+    runningAction = invoke<ActionReport>("desktop_run_plan", { goal: reviewed });
+    invalidate();
+    void show(runningAction);
+  });
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    if (!desktop || runningAction) return;
+    if (!desktop || runningAction || checking) return;
+    invalidate();
     const request = { app: app.value, action: action.value,
       ...(action.value === "append" ? { text: input.value } : {}) };
     runningAction = invoke<ActionReport>("desktop_action", { request });

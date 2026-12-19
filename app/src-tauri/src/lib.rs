@@ -1367,6 +1367,8 @@ fn desktop_builder(isolated: Option<PathBuf>) -> tauri::Builder<tauri::Wry> {
             set_companion_layout,
             set_companion_click_through,
             desktop_control::desktop_action,
+            desktop_control::plan::desktop_plan,
+            desktop_control::plan::desktop_run_plan,
             desktop_control::desktop_stop,
             pet_life_state,
             pet_life_action,

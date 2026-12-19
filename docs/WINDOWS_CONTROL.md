@@ -1,5 +1,9 @@
 # Windows controls and local recovery
 
+## Preview a Notepad plan
+
+Use the plan field on Desktop actions to preview up to five English steps. Try `Open Notepad then append "Hello" then save a copy`. The parser recognizes a fixed set of phrases, and the quoted text stays literal. Reviewing the plan grants no access. Starting it brings up one native prompt per action. The app holds the original process handle and checks the target window and process again at every step. A denial, changed target, verification failure or interruption stops the sequence. Previous edits remain in place. Close is restricted to a final step on a saved document and is excluded after Append.
+
 ## Approve one Notepad action
 
 Open **Desktop actions** in the installed app. Choose an operation and select **Run once**. The native Windows permission dialog shows the operation and, for Append, the exact text with escaped control characters. **No** is the default. **Yes** authorizes that one request. Cancel or Escape declines it. The app remembers no desktop access grant.

@@ -1,4 +1,4 @@
-//! One user request, one native permission prompt, one bounded desktop operation.
+//! Each bounded desktop operation requires a separate native permission prompt.
 //! The AI bridge cannot authorize actions or provide window handles, paths or key codes.
 
 use crate::AppState;
@@ -7,7 +7,8 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
-use tauri::{Emitter, State, WebviewWindow};
+use tauri::{Emitter, WebviewWindow};
+pub(crate) mod plan;
 
 #[cfg(windows)]
 mod native;
@@ -116,7 +117,12 @@ impl Operation {
 impl Drop for Operation {
     fn drop(&mut self) {
         if let Ok(mut active) = ACTIVE.lock() {
-            *active = None;
+            if active
+                .as_ref()
+                .is_some_and(|stop| Arc::ptr_eq(stop, &self.0))
+            {
+                *active = None;
+            }
         }
     }
 }
@@ -150,51 +156,8 @@ fn audit(state: &AppState, action: Action, outcome: &str) -> Result<(), String> 
 pub(super) async fn desktop_action(
     window: WebviewWindow,
     request: Request,
-    state: State<'_, AppState>,
 ) -> Result<Report, String> {
-    let action = request.action;
-    if window.label() != "main" {
-        audit(&state, action, "rejected")?;
-        return Err("Desktop requests can only start in the main window.".into());
-    }
-    let operation = request
-        .validate()
-        .and_then(|_| Operation::begin())
-        .inspect_err(|_| {
-            let _ = audit(&state, action, "rejected");
-        })?;
-    audit(&state, action, "requested")?;
-    window
-        .emit("desktop-progress", true)
-        .map_err(|_| "Can't announce desktop request.")?;
-    let data_dir = state.data_dir.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        let result = operation.check().and_then(|_| {
-            #[cfg(windows)]
-            return native::run(request, &operation, &data_dir);
-            #[cfg(not(windows))]
-            {
-                let _ = (request, data_dir);
-                Err("Desktop control is only available on Windows.".to_owned())
-            }
-        });
-        let _ = window.emit("desktop-progress", false);
-        result
-    })
-    .await
-    .map_err(|_| "Desktop control was interrupted.".to_owned())
-    .and_then(|v| v);
-    audit(
-        &state,
-        action,
-        if result.is_ok() {
-            "verified"
-        } else {
-            "not verified"
-        },
-    )
-    .map_err(|_| "Desktop history unavailable. Check Notepad before trying again.")?;
-    result
+    plan::execute(window, vec![request]).await
 }
 
 #[cfg(test)]

@@ -71,10 +71,24 @@ impl Session<'_> {
     }
 }
 
+/// Hold the original process handle across prompts to prevent PID reuse.
+#[derive(Default)]
+pub(super) struct Continuity(Option<Target>);
+impl Continuity {
+    fn bind(&mut self, next: Target) -> Result<&Target, String> {
+        if let Some(old) = &self.0 {
+            if old.hwnd != next.hwnd || old.pid != next.pid {
+                return Err("The target Notepad window changed.".into());
+            }
+        }
+        Ok(self.0.get_or_insert(next))
+    }
+}
 pub(super) fn run(
     request: Request,
     operation: &Operation,
     data_dir: &Path,
+    continuity: &mut Continuity,
 ) -> Result<Report, String> {
     // Consent comes from native Windows UI, never a boolean supplied by AI or the webview.
     let answer = unsafe {
@@ -97,15 +111,15 @@ pub(super) fn run(
     };
     session.check()?;
     if request.action == Action::Open {
-        return launch(&session);
+        return launch(&session, continuity);
     }
 
-    let target = Target::find()?.ok_or("Open one Notepad window first.")?;
+    let target = continuity.bind(Target::find()?.ok_or("Open one Notepad window first.")?)?;
     target.focus(&session)?;
     if request.action == Action::Focus {
         return Ok(Report::verified("Verified Notepad is in the foreground."));
     }
-    let editor = editor::Editor::locate(&target, &session)?;
+    let editor = editor::Editor::locate(target, &session)?;
     let guard = || target.check(&session);
     let report = match request.action {
         Action::FileMenu => {
@@ -146,7 +160,7 @@ pub(super) fn run(
     Ok(report)
 }
 
-fn launch(session: &Session<'_>) -> Result<Report, String> {
+fn launch(session: &Session<'_>, continuity: &mut Continuity) -> Result<Report, String> {
     if Target::find()?.is_some() {
         return Err("Notepad is already open. Choose Focus instead.".into());
     }
@@ -159,7 +173,7 @@ fn launch(session: &Session<'_>) -> Result<Report, String> {
     loop {
         session.check()?;
         if let Some(window) = Target::find()? {
-            window.focus(session)?;
+            continuity.bind(window)?.focus(session)?;
             return Ok(Report::verified(
                 "Verified a new Notepad window is in the foreground.",
             ));
