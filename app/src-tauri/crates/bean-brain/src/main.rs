@@ -30,7 +30,7 @@ fn main() -> Result<()> {
         _=>()
     }
     let [db, op, rest @ ..] = args.as_slice() else {
-        bail!("bean-brain DB stats|search|import|acquire|train-router|promote|rollback")
+        bail!("bean-brain DB stats|search|import|acquire|train-router|tune-router|promote|rollback")
     };
     let mut brain = Brain::open(Path::new(db))?;
     match (op.as_str(), rest) {
@@ -56,6 +56,10 @@ fn main() -> Result<()> {
         ("train-router", [p]) => println!(
             "{}",
             serde_json::to_string(&brain.train_router(purpose(p)?, &AtomicBool::new(false))?)?
+        ),
+        ("tune-router", [p, parent]) => println!(
+            "{}",
+            serde_json::to_string(&brain.tune_router(purpose(p)?, parent, &cancel)?)?
         ),
         ("promote", [p, id, min]) => brain.promote(purpose(p)?, id, min.parse()?)?,
         ("rollback", [p, id]) => brain.rollback(purpose(p)?, id)?,

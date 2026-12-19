@@ -43,6 +43,22 @@ cargo run --locked -p bean-brain -- $db train-router autonomous_user_work
 
 This fits a small multinomial Naive Bayes classifier on reviewed specialist text. It records the tokenizer, training and validation identities, content hashes, weights, accuracy and candidate digest. On the initial data both purpose filters selected the same shared examples. Each run trained on 24 records and classified 3 of 12 held-out records correctly. This is insufficient evidence of purpose-specific improvement. Neither candidate was promoted.
 
-The explicit `promote PURPOSE CANDIDATE_ID MIN_ACCURACY` operation checks the digest and score against the current release before publishing a local classifier. `rollback PURPOSE EXPECTED_ACTIVE_ID` restores its predecessor. The CLI records both actions. A classifier can only suggest a specialist. Chat and project commands enforce their own model and permission constraints. Indexing does not change model weights. These experiments do not train Qwen, Stable Diffusion or Whisper.
+### Continue a supervised router
+
+Choose a parent checkpoint from the same purpose and review its evaluation. Import the next batch only after checking its labels, rights and suitability for training. This example uses a separate experiment database and the two reviewed input files described above.
+
+~~~powershell
+$parent = cargo run --locked --offline -p bean-brain -- $db train-router lifeform_creation | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw "Parent training failed" }
+cargo run --locked --offline -p bean-brain -- $db import reviewed-source.json approved-batch.jsonl
+if ($LASTEXITCODE -ne 0) { throw "Import failed" }
+cargo run --locked --offline -p bean-brain -- $db tune-router lifeform_creation $parent.id
+~~~
+
+`tune-router PURPOSE PARENT_ID` starts with the saved class counts. It adds **all** newly eligible specialist examples for the selected purpose and shared capability, using each specialist as the supervised label. The parent and its validation split stay fixed. The child records the parent ID, prior score, number of additions, labels, source and row digests, and accuracy on that same validation set. Repeated use of a small validation set can bias selection. Evaluate broader claims on independent data.
+
+Existing checkpoints bind record IDs and normalized content hashes. Each incremental checkpoint also pins the raw row and source digests for its whole corpus. The command rejects missing parent examples, duplicate content, changed pinned provenance, cancellation, wrong-purpose parents and empty updates. New checkpoints remain isolated until explicit release. Tests use temporary fixture records and establish count changes and split isolation. They provide no evidence of improved real-world accuracy.
+
+The explicit `promote PURPOSE CANDIDATE_ID MIN_ACCURACY` operation verifies the digest and score. When replacing an active release, the candidate must use the same validation identities and hashes and score at least as well. `rollback PURPOSE EXPECTED_ACTIVE_ID` restores its predecessor. The CLI records both actions. A classifier can only suggest a specialist. Chat and project commands enforce their own model and permission constraints. Indexing does not change model weights. These experiments do not train Qwen, Stable Diffusion or Whisper.
 
 See [local n-gram training](NGRAM_TRAINING.md) for the separate statistical text model, checkpoint format and parity checks.
