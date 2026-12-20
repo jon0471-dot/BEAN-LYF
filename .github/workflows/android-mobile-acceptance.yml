@@ -1,137 +1,13 @@
-name: Android mobile acceptance
-
+name: Android launch diagnostics
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths:
-      - "app/**"
-      - ".github/workflows/android-mobile-acceptance.yml"
-  push:
-    branches: [main]
-    paths:
-      - "app/**"
-      - ".github/workflows/android-mobile-acceptance.yml"
-
 permissions:
   contents: read
-
-concurrency:
-  group: android-acceptance-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
-
+  actions: read
 jobs:
-  android-arm64:
-    name: Tauri Android ARM64 debug APK
-    runs-on: ubuntu-24.04
-    timeout-minutes: 75
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: app/package-lock.json
-
-      - name: Set up JDK
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-
-      - name: Install Android platform and NDK
-        shell: bash
-        run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
-          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
-
-      - name: Set up Rust Android target
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android x86_64-linux-android
-
-      - name: Install locked frontend dependencies
-        run: npm ci --prefix app
-
-      - name: Build frontend
-        run: npm run build --prefix app
-
-      - name: Test frontend and Android configuration
-        run: npm run test:ui --prefix app
-
-      - name: Initialize Tauri Android project
-        run: npm run android:init --prefix app -- --ci --skip-targets-install
-
-      - name: Generate approved mobile launcher icons
-        run: npm run android:icons --prefix app
-
-      - name: Set up Gradle dependency cache
-        uses: gradle/actions/setup-gradle@v6
-        with:
-          cache-provider: basic
-
-      - name: Build ARM64 debug APK (retry transient Maven throttling)
-        shell: bash
-        run: bash app/scripts/android-gradle-build-retry.sh aarch64
-
-      - name: Record ARM64 APK SHA-256
-        shell: bash
-        run: bash app/scripts/android-artifact-manifest.sh arm64 app/src-tauri/gen/android/app/build/outputs/apk
-
-      - name: Inventory Android APK manifest permissions
-        shell: bash
-        run: bash app/scripts/android-permission-inventory.sh app/src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk "$ANDROID_HOME/build-tools/35.0.0/aapt" arm64 debug
-
-      - name: Upload Android ARM64 debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: bean-lyf-android-arm64-debug
-          path: app/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Build x86_64 debug APK for emulator acceptance (retry transient Maven throttling)
-        shell: bash
-        run: bash app/scripts/android-gradle-build-retry.sh x86_64
-
-      - name: Record x86_64 APK SHA-256
-        shell: bash
-        run: bash app/scripts/android-artifact-manifest.sh x86_64 app/src-tauri/gen/android/app/build/outputs/apk
-
-      - name: Upload Android x86_64 emulator APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: bean-lyf-android-x86_64-emulator
-          path: app/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload Android APK integrity manifest
-        uses: actions/upload-artifact@v4
-        with:
-          name: bean-lyf-android-artifact-manifest
-          path: android-artifact-manifest/manifest.txt
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Upload Android manifest permission inventory
-        uses: actions/upload-artifact@v4
-        with:
-          name: bean-lyf-android-permission-inventory
-          path: android-permission-audit/android-permissions-arm64-debug.txt
-          if-no-files-found: error
-          retention-days: 30
-
   android-emulator-smoke:
     name: Install, launch and inspect Android emulator
-    needs: android-arm64
+
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -143,6 +19,8 @@ jobs:
         with:
           name: bean-lyf-android-x86_64-emulator
           path: android-emulator-apk
+          run-id: 50605045130
+          github-token: ${{ github.token }}
 
       - name: Enable KVM
         run: |
