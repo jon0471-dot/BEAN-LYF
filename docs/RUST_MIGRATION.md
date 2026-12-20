@@ -20,3 +20,7 @@ Baseline 58d5ba990f1e1c34fe199ab6c46f8c200981a490 on main. The [per-file registe
 | regression | Node, Python and embedded Rust tests | Keep coverage. Require equivalent assertions before replacing a test |
 
 Every retirement also requires absence of active runtime, storage and asset dependencies, preservation of user data and a recoverable Git revision. No curated record or platform implementation is a deletion candidate based on age. The initial Windows run found one Internet Archive parser error in 241 Python cases (three skipped) and one memory pinboard failure among 552 UI cases. The baseline Vite build passed.
+
+## Earlier standalone runtime
+
+The [archived Windows runtime](https://github.com/jon0471-dot/BEAN-LYF/tree/codex/archive-bean-lyf-runtimes) preserves the separate two-commit development history through 1d5d2bd. It contains the Godot rig and object generator, private Python workers, Windows adapter, tests and the Pip example. These files can be consulted for behavior and asset compatibility. The Rust workspace on main builds independently. Local models, private libraries, tool installations and temporary files are excluded from the archive.
