@@ -24,3 +24,7 @@ Every retirement also requires absence of active runtime, storage and asset depe
 ## Earlier standalone runtime
 
 The [archived Windows runtime](https://github.com/jon0471-dot/BEAN-LYF/tree/codex/archive-bean-lyf-runtimes) preserves the separate two-commit development history through 1d5d2bd. It contains the Godot rig and object generator, private Python workers, Windows adapter, tests and the Pip example. These files can be consulted for behavior and asset compatibility. The Rust workspace on main builds independently. Local models, private libraries, tool installations and temporary files are excluded from the archive.
+
+## Cleanup after validation
+
+The baseline register retains the original paths for traceability. The two desktop verification documents had identical contents at revision 58d5ba9. The complete [desktop testing strategy](../TESTING_STRATEGY.md) remains at the repository root. The duplicate in this folder had no live references. Three empty tracking files were also removed from populated branding, anime and human asset folders. The assets remain tracked.
