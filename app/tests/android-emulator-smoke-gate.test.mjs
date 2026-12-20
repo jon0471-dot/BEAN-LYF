@@ -22,6 +22,10 @@ test("Android emulator failures preserve diagnostics for inspection", () => {
   assert.ok(script.includes("capture_failure_evidence"));
   assert.ok(script.includes("trap 'status=$?"));
   assert.ok(script.includes('adb logcat -d -t 3000'));
+  assert.ok(script.includes('adb logcat -b crash -d > "$evidence_dir/logcat-crash.txt"'));
+  const start = script.indexOf("adb shell am start -W");
+  const startup = script.indexOf('> "$evidence_dir/logcat-startup.txt"');
+  assert.ok(start >= 0 && startup > start && startup < script.indexOf("wait_for_app_foreground()"));
   assert.ok(script.includes('dumpsys window windows'));
   assert.ok(script.includes('bean-lyf-failure.png'));
   assert.ok(script.includes('hierarchy-failure.xml'));

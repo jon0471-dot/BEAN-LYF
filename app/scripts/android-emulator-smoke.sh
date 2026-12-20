@@ -22,6 +22,7 @@ capture_failure_evidence() {
 
   set +e
   printf 'Capturing Android failure diagnostics (exit %s).\n' "$status" >&2
+  adb logcat -b crash -d > "$evidence_dir/logcat-crash.txt" 2>&1
   adb logcat -d -t 3000 > "$evidence_dir/logcat-failure.txt" 2>&1
   adb shell dumpsys activity activities > "$evidence_dir/activity-failure.txt" 2>&1
   adb shell dumpsys window windows > "$evidence_dir/window-manager-failure.txt" 2>&1
@@ -56,6 +57,10 @@ adb shell svc data disable
 # Let Android finish settling its launcher after install before starting the app directly.
 sleep 10
 adb shell am start -W -n ai.bean.lyf/.MainActivity
+# Preserve the first seconds of launch before emulator services rotate the
+# general log buffer during the foreground and WebView readiness checks.
+sleep 3
+adb logcat -b main -b system -b crash -d -t 3000 > "$evidence_dir/logcat-startup.txt"
 
 wait_for_app_foreground() {
   local app_pid activity_state foreground_activity
