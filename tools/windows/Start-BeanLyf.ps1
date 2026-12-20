@@ -7,10 +7,15 @@ param(
     [switch]$CheckOnly
 )
 $ErrorActionPreference = 'Stop'
-$repository = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
-$executable = Join-Path $repository 'app\src-tauri\target\release\bean-lyf-desktop.exe'
+if ($MyInvocation.MyCommand.Name -eq 'Start-Local.ps1') {
+    # The portable artifact puts this launcher beside the desktop binary.
+    $executable = Join-Path $PSScriptRoot 'bean-lyf-desktop.exe'
+} else {
+    $repository = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
+    $executable = Join-Path $repository 'app\src-tauri\target\release\bean-lyf-desktop.exe'
+}
 if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
-    throw 'Build the Windows application from app with npm run tauri -- build first.'
+    throw 'Missing desktop executable. Extract the complete portable package or build the Windows application from app with npm run tauri -- build.'
 }
 $start = [System.Diagnostics.ProcessStartInfo]::new()
 $start.FileName = $executable

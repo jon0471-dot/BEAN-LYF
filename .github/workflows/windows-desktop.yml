@@ -175,6 +175,21 @@ jobs:
       - name: Build Tauri NSIS installer with native RIISHE
         run: npm run tauri --prefix app -- build
 
+      - name: Build standalone knowledge and recovery utilities
+        run: cargo build --release --locked --manifest-path app/src-tauri/Cargo.toml -p bean-brain -p bean-profile
+
+      - name: Assemble and verify the portable Windows folder
+        shell: pwsh
+        run: ./tools/windows/New-PortablePackage.ps1 -Destination ./target/windows-portable
+
+      - name: Upload portable desktop and command-line tools
+        uses: actions/upload-artifact@v4
+        with:
+          name: bean-lyf-windows-x64-portable
+          path: target/windows-portable/
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4
         with:

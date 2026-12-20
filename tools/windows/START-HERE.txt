@@ -1,0 +1,30 @@
+BEAN LYF for Windows x64
+
+Extract the complete folder before launching bean-lyf-desktop.exe. This
+unsigned build requires Microsoft Edge WebView2. Model weights and external
+inference programs are separate downloads. See NATIVE_MODELS.md for the
+supported local files and the checks applied before inference.
+
+If you already have a BEAN Lyf asset folder, open PowerShell in the extracted
+folder and use the actual path to your earlier files in these commands.
+
+.\Start-Local.ps1 -AssetRoot 'D:\BEAN Lyf' -CheckOnly
+.\Start-Local.ps1 -AssetRoot 'D:\BEAN Lyf'
+
+The launcher sets model paths for the child process. Add -LowMemory to request
+CPU execution from supported adapters. No models are downloaded at launch.
+
+Choose a companion or create an identity in the main window. Open the floating
+companion for chat and voice. Record lets you review speech before sending.
+Hands-free conversation automatically replies aloud. Stop or Escape ends it.
+
+Desktop actions includes permission-gated Notepad operations and local
+projects. Verify and open a supported Rust draft to check a sample result.
+
+The standalone bean-profile.exe and bean-brain.exe tools are included here.
+Read PROFILE_BACKUP.md before copying private data. Backups are unencrypted.
+Read BRAIN.md for knowledge import and training instructions.
+
+Windows acceptance results and limitations are in WINDOWS_NATIVE_ACCEPTANCE.md.
+Source files and the linked build guides are available at
+https://github.com/jon0471-dot/BEAN-LYF

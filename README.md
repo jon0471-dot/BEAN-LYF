@@ -61,6 +61,8 @@ The x64 installer expects WebView2 to be present. It omits model weights and ext
 
 ## Native runtime and current scope
 
+The [Windows desktop workflow](https://github.com/jon0471-dot/BEAN-LYF/actions/workflows/windows-desktop.yml) builds two artifacts. Choose `bean-lyf-windows-x64-nsis` for the installer or `bean-lyf-windows-x64-portable` for the desktop, launcher, knowledge and recovery utilities, documentation and SHA-256 checksums. Extract the portable folder before opening `START-HERE.txt`. Both require WebView2 and separately configured inference files.
+
 See [Windows acceptance results](docs/WINDOWS_NATIVE_ACCEPTANCE.md) for measured results and remaining release gates. Use [the Windows setup guide](app/README.md), [migration inventory](docs/RUST_MIGRATION.md), [knowledge guide](docs/BRAIN.md) and [desktop permissions and recovery](docs/WINDOWS_CONTROL.md). The installed app talks to Rust through Tauri IPC. The earlier Python JSONL worker is retained for compatibility testing only. No Python interpreter is needed to launch the application.
 
 The compact Qwen profile serves both RIISHE and GIFTZ. LAXII uses SD 1.5. GANZII uses Whisper and eSpeak NG. JAZMII's camera motion and NIIKI's relief export are deterministic tools. Full video diffusion, general-purpose 3D generation, human speech accuracy and unrestricted desktop autonomy are outside this build's verified capabilities.
