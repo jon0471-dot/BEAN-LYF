@@ -1,7 +1,6 @@
 //! Local, persistent companion life simulation: needs, routines, memories, friendships and rewards.
 use std::collections::HashSet;
 
-use chrono::{DateTime, Local, SecondsFormat, Timelike, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -141,7 +140,7 @@ pub fn migrate(db: &Connection) -> Result<(), String> {
 }
 
 fn now() -> String {
-    Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
+    crate::timestamp()
 }
 
 fn clamp(value: i32) -> u8 {
@@ -380,9 +379,11 @@ pub fn snapshot(db: &Connection, id: &str) -> Result<PetLifeSnapshot, String> {
     normalize_snapshot(db, id, &mut state)?;
 
     // A short bounded offline simulation keeps needs alive without punishing long absences.
-    if let Ok(last) = DateTime::parse_from_rfc3339(&updated_at) {
-        let elapsed_hours = (Utc::now() - last.with_timezone(&Utc))
-            .num_minutes()
+    if let Ok(last) =
+        time::OffsetDateTime::parse(&updated_at, &time::format_description::well_known::Rfc3339)
+    {
+        let elapsed_hours = (time::OffsetDateTime::now_utc() - last)
+            .whole_minutes()
             .clamp(0, 720) as f32
             / 60.0;
         if elapsed_hours >= 0.05 {
@@ -808,7 +809,9 @@ pub fn routine_phase(routine: &Routine) -> &'static str {
     } else {
         (defaults.wake_hour, defaults.sleep_hour)
     };
-    let hour = Local::now().hour() as u8;
+    let hour = time::OffsetDateTime::now_local()
+        .unwrap_or_else(|_| time::OffsetDateTime::now_utc())
+        .hour();
     let awake = if wake_hour < sleep_hour {
         hour >= wake_hour && hour < sleep_hour
     } else {

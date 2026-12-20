@@ -2,7 +2,7 @@
 
 BEAN LYF is a Windows-first, local-first personal desktop companion platform. Users imagine a creature, give it an identity and personality, and keep it as a living 2D companion on the desktop.
 
-**BEAN LYF is not a game, game engine, 3D editor, or modelling application.** The user experience is a normal desktop application. Creative AI systems work behind the scenes and never require the user to operate separate creative software.
+The floating companion provides access to chat, speech and local creative tools. The main window handles identity review, projects, resources and permissions.
 
 ## Active application
 
@@ -10,9 +10,9 @@ The standalone desktop app is built in `app/` with:
 
 - Tauri 2 for the native Windows desktop shell and floating companion window.
 - TypeScript, Vite, HTML and CSS for the application interface.
-- Rust for native desktop controls and bounded commands.
+- Rust for RIISHE 0611, local inference, desktop controls, data validation, knowledge retrieval and project exports.
 - SQLite for local companion identities and activity.
-- The existing `bean_ai/` Python package as an independent local AI platform foundation.
+- The Rust workspace in [app/src-tauri](app/src-tauri/) contains the desktop, bean-models, bean-brain and bean-profile crates. Python remains available for the existing data connectors and legacy tools.
 
 The old Godot/game-engine application, scenes, scripts, engine-specific test suite, feasibility project and Godot CI workflow have been removed from the active repository tree. The previous versions remain recoverable from Git history; they are not application dependencies.
 
@@ -42,8 +42,8 @@ From the repository root:
 
 ```powershell
 cd app
-npm install
-npm run tauri -- dev
+npm ci
+npm run dev:desktop
 ```
 
 Build the Windows NSIS installer:
@@ -52,24 +52,24 @@ Build the Windows NSIS installer:
 npm run build:windows
 ```
 
-The NSIS installer is configured to use the installed WebView2 runtime rather than downloading one during installation. Windows build, graphical launch, floating-window behaviour and restart acceptance must still be run on a real Windows environment.
+The x64 installer expects WebView2 to be present. It omits model weights and external inference binaries. Configure those separately as described in [Local Windows inference](docs/NATIVE_MODELS.md). On a workstation with the earlier asset layout, the following launcher reuses the local files. Run from the repository root.
 
-## Existing local AI platform
+~~~powershell
+.\tools\windows\Start-BeanLyf.ps1 -AssetRoot '..\BEAN Lyf' -CheckOnly
+.\tools\windows\Start-BeanLyf.ps1 -AssetRoot '..\BEAN Lyf'
+~~~
 
-`bean_ai/` remains a separately testable Python 3.11+ local AI platform. It contains model registry, runtime contracts, specialist routing, memory, resource management and bounded tool foundations. Production RIISHE, LAXII, GIFTZ, JAZMII, NIIKI and GANGZII inference is not yet claimed by the desktop application. Integration must use a private bounded process protocol rather than a public network listener.
+## Native runtime and current scope
+
+The [Windows desktop workflow](https://github.com/jon0471-dot/BEAN-LYF/actions/workflows/windows-desktop.yml) builds two artifacts. Choose `bean-lyf-windows-x64-nsis` for the installer or `bean-lyf-windows-x64-portable` for the desktop, launcher, knowledge and recovery utilities, documentation and SHA-256 checksums. Extract the portable folder before opening `START-HERE.txt`. Both require WebView2 and separately configured inference files.
+
+See [Windows acceptance results](docs/WINDOWS_NATIVE_ACCEPTANCE.md) for measured results and remaining release gates. Use [the Windows setup guide](app/README.md), [migration inventory](docs/RUST_MIGRATION.md), [knowledge guide](docs/BRAIN.md) and [desktop permissions and recovery](docs/WINDOWS_CONTROL.md). The installed app talks to Rust through Tauri IPC. The earlier Python JSONL worker is retained for compatibility testing only. No Python interpreter is needed to launch the application.
+
+The compact Qwen profile serves both RIISHE and GIFTZ. LAXII uses SD 1.5. GANZII uses Whisper and eSpeak NG. JAZMII's camera motion and NIIKI's relief export are deterministic tools. Full video diffusion, general-purpose 3D generation, human speech accuracy and unrestricted desktop autonomy are outside this build's verified capabilities.
 
 ## Data safety
 
-The desktop database is stored in the operating-system application data directory, separate from the application binary. Companion backups are exported as versioned JSON packages. No migration should delete or overwrite existing owner data. Historical Godot data, if the owner chooses to import it later, requires a separate explicit and verified import tool.
-
-## Status
-
-Active desktop migration foundation; not yet a release. TypeScript and native build checks, Windows launch, floating-window testing, restart persistence, installer validation, security review and real local AI inference evidence remain acceptance requirements.
-
-## M6 RIISHE desktop bridge (candidate)
-
-The active Tauri app now has a private JSON Lines Python child bridge and a chat page. The bridge uses the existing `LocalAIPlatform` and consent-gated conversation service; it does not start an application HTTP listener. Model-backed inference remains unproven without a verified local GGUF model and llama-cli runtime. Windows worker/installer packaging is described in [app/README.md](app/README.md); it has not been run here. The UI never labels missing model responses as generated text.
-
+The application stores SQLite databases and media outside its binary directory. Local history requires explicit opt-in. Database recovery creates a separate copy. The in-app companion snapshot covers only the main database. The [offline profile tool](docs/PROFILE_BACKUP.md) can also preserve saved conversations, knowledge, generated portraits, projects and local exports. Its backups are unencrypted and may contain private documents.
 
 ## Universal Creation System 1.0
 

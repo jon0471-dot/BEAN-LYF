@@ -1,6 +1,10 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { downloadJsonFile } from "./browser-download";
 import "./styles.css";
+import "./native-tools.css";
+import { bindProjects, projectsMarkup } from "./projects";
+import { bindDesktop, bindHardware, bindKnowledge, bindRecovery, desktopPageMarkup, hardwareMarkup, knowledgeMarkup, recoveryMarkup } from "./native-tools";
+import { bindCompanionControls } from "./companion-controls";
 import { analyzePersonality } from "./behavior";
 import { createLatestElementRequestGuard } from "./latest-element-request";
 import { normalizeBrowserCompanionRuntimeState } from "./browser-companion-state";
@@ -14,7 +18,7 @@ const beanLyfDarkLogo = "/branding/bean-lyf-logo-dark.png";
 const beanLyfLightLogo = "/branding/bean-lyf-logo-light.png";
 const beanLyfAppIcon = "/branding/bean-lyf-app-icon.png";
 
-type Page = "home" | "riishe" | "create" | "creator-studio" | "my-characters" | "gallery" | "companions" | "pet-life" | "pet-home" | "collection" | "ai-team" | "library" | "settings";
+type Page = "home" | "riishe" | "desktop" | "create" | "creator-studio" | "my-characters" | "gallery" | "companions" | "pet-life" | "pet-home" | "collection" | "ai-team" | "library" | "settings";
 
 interface Companion {
   id: string;
@@ -69,7 +73,8 @@ const navItems: Array<{ id: Page; label: string; icon: string }> = [
   { id: "creator-studio", label: "Create Studio", icon: "✧" },
   { id: "my-characters", label: "My Characters", icon: "◈" },
   { id: "gallery", label: "Gallery", icon: "▧" },
-  { id: "riishe", label: "Pet Creation", icon: "✧" },
+  { id: "riishe", label: "RIISHE 0611", icon: "✧" },
+  { id: "desktop", label: "Desktop actions", icon: "⌘" },
   { id: "companions", label: "My companions", icon: "◉" },
   { id: "pet-life", label: "Pet Life", icon: "♡" },
   { id: "pet-home", label: "Pet Home", icon: "⌂" },
@@ -253,6 +258,7 @@ function pageMarkup(active: Companion | undefined): string {
     case "my-characters": return myCharactersPageMarkup();
     case "gallery": return creatorGalleryPageMarkup();
     case "riishe": return chatPageMarkup();
+    case "desktop": return desktopPageMarkup() + projectsMarkup();
     case "companions": return companionsPageMarkup();
     case "pet-life": return petLifePageMarkup();
     case "pet-home": return petHomePageMarkup();
@@ -680,24 +686,27 @@ function aiTeamPageMarkup(): string {
   const team = [
     ["RIISHE", "Conversation and orchestration", "Understands your idea and coordinates the creation journey.", "✧"],
     ["LAXII", "Creature artwork and image assets", "Creates the visual artwork and portrait assets for your companion.", "◈"],
-    ["GIFTZ", "Behaviour and coding", "Builds validated companion behaviour within permission boundaries.", "⌘"],
-    ["JAZMII", "Animation and motion", "Creates expressive animation and motion assets.", "〰"],
-    ["NIIKI", "VFX and compositing", "Creates visual effects and compositing assets.", "✦"],
-    ["GANGZII", "Sound and voice", "Creates speech, sound effects and audio assets.", "♫"],
+    ["GIFTZ", "Behaviour and coding", "Drafts and reviews code using the compact local text model.", "⌘"],
+    ["JAZMII", "Animation and motion", "Exports a short camera move over an approved portrait as an MP4.", "〰"],
+    ["NIIKI", "3D design", "Exports an OBJ relief mesh from the light and dark areas of your portrait.", "✦"],
+    ["GANZII", "Sound and voice", "Transcribes short recordings and reads text aloud in six languages.", "♫"],
   ];
   return `<div class="page-intro"><div class="eyebrow">THE CREATIVE TEAM</div><h1>Meet the <em>AI team.</em></h1><p class="lead">Each specialist has a focused role in bringing your companion to life.</p></div><div class="team-grid">${team.map(([name, role, description, icon]) => `<article class="team-card"><div class="team-icon">${icon}</div><div class="team-card-top"><span class="eyebrow">BEAN SPECIALIST</span><span class="team-state">ROLE DEFINED</span></div><h2>${name}</h2><h3>${role}</h3><p>${description}</p></article>`).join("")}</div><div class="honesty-note"><span>✧</span><p>AI-generated artwork, behaviour and audio are only presented as completed when a compatible local model has actually produced and validated the result. This screen does not simulate specialist output.</p></div>`;
 }
 
 interface ChatReply { status: string; error?: string; reason?: string; available?: boolean; provider_remote?: boolean;
+  specialists?: Array<{ id: string; chat_available: boolean; reason?: string; operational?: boolean }>;
   operational?: boolean; request_id?: string; model_setup?: {model_id: string; model_file: string;
     model_sha256: string; model_directories: string[]; runtime_file: string; runtime_configured: boolean};
   events?: Array<{kind: string; text: string; model_id?: string; memory_persisted?: boolean}>;
   has_more?: boolean; messages?: Array<{role: string; content: string}>;
-  conversations?: Array<{conversation_id: string; message_count: number}>;
+  conversations?: Array<{conversation_id: string; message_count: number; updated_unix?: number; latest_content?: string}>;
   draft?: CompanionDraft; }
 let conversationId: string = crypto.randomUUID();
 let activeChatId = "";
-let chatMessages: Array<{role: string; content: string}> = [];
+let chatRunning = false;
+let stopRequested = false;
+let chatMessages: Array<{role: string; content: string; speaker?: string}> = [];
 let chatConsent = false;
 let creationMode = false;
 let proposedDraft: CompanionDraft | null = null;
@@ -709,23 +718,23 @@ async function riishe(method: string, params: Record<string, unknown>): Promise<
 }
 
 function chatPageMarkup(): string {
-  return `<div class="page-intro"><div class="eyebrow">PET CREATION STUDIO</div><h1>Imagine with <em>RIISHE.</em></h1><p class="lead">Describe the companion you imagine, refine its identity and review the proposal before saving.</p></div>
+  return `<div class="page-intro"><div class="eyebrow">RIISHE 0611</div><h1>Work with <em>RIISHE.</em></h1><p class="lead">Chat with a local specialist or switch to companion creation to refine an identity before saving.</p></div>
     <div class="chat-panel"><p id="chat-readiness" role="status">Checking local AI…</p>
     <section id="chat-model-setup" aria-label="Local RIISHE model setup" hidden></section>
     <label><input type="checkbox" id="chat-consent" ${chatConsent ? "checked" : ""}> Save and read this conversation on this device</label>
     <div><button class="secondary-button" id="chat-history">Read saved conversation</button> <button class="secondary-button" id="chat-list">Saved conversations</button> <button class="secondary-button" id="chat-new">New conversation</button></div>
     <label for="chat-specialist">AI team</label><select id="chat-specialist" aria-describedby="chat-specialist-status">
       <option value="RIISHE">RIISHE · local conversation and coordination</option>
-      <option value="GIFTZ">GIFTZ · coding (runtime not installed)</option>
-      <option value="LAXII">LAXII · images (runtime not verified)</option>
-      <option value="JAZMII">JAZMII · motion (runtime not installed)</option>
-      <option value="NIIKI">NIIKI · effects (runtime not installed)</option>
-      <option value="GANGZII">GANGZII · audio (runtime not installed)</option>
-    </select><p id="chat-specialist-status" role="status">RIISHE handles local conversation when its approved model is installed. Other specialists cannot run until their verified local runtimes are integrated.</p>
+      <option value="GIFTZ">GIFTZ · coding</option>
+      <option value="LAXII">LAXII · images</option>
+      <option value="JAZMII">JAZMII · motion</option>
+      <option value="NIIKI">NIIKI · 3D</option>
+      <option value="GANGZII">GANZII · audio</option>
+    </select><p id="chat-specialist-status" role="status">Checking available local routes…</p>
     <div id="chat-saved" aria-label="Saved local conversations"></div>
-    ${creationMode ? `<section class="creation-brief"><span class="eyebrow">EVOLVING BRIEF · IN THIS SESSION</span><p id="creation-brief-text"></p><div class="chat-actions"><button type="button" class="secondary-button" id="chat-propose">Prepare identity for review</button><button type="button" class="secondary-button" id="chat-reject">Reject proposal</button></div><div id="chat-proposal"></div></section>` : `<button class="secondary-button" type="button" id="chat-create">Create with RIISHE</button>`}
+    ${creationMode ? `<section class="creation-brief"><span class="eyebrow">EVOLVING BRIEF · IN THIS SESSION</span><p id="creation-brief-text"></p><div class="chat-actions"><button type="button" class="secondary-button" id="chat-propose">Prepare identity for review</button><button type="button" class="secondary-button" id="chat-reject">Reject proposal</button><button type="button" class="secondary-button" id="chat-return">Return to chat</button></div><div id="chat-proposal"></div></section>` : `<button class="secondary-button" type="button" id="chat-create">Create with RIISHE</button>`}
     <div class="chat-messages" id="chat-messages" aria-live="polite"></div>
-    <form id="chat-form"><label for="chat-prompt">Your message</label><textarea id="chat-prompt" maxlength="60000" required placeholder="Tell RIISHE about your companion…"></textarea><div class="chat-actions"><button class="primary-button" type="submit" id="chat-send">Send</button><button class="secondary-button" type="button" id="chat-stop">Stop</button></div></form></div>`;
+    <form id="chat-form"><label for="chat-prompt">Your message</label><textarea id="chat-prompt" maxlength="14000" required placeholder="Write a message…"></textarea><div class="chat-actions"><button class="primary-button" type="submit" id="chat-send" disabled>Send</button><button class="secondary-button" type="button" id="chat-stop" disabled>Stop</button></div></form></div>`;
 }
 
 function renderChatMessages(): void {
@@ -735,7 +744,7 @@ function renderChatMessages(): void {
   for (const item of chatMessages) {
     const message = document.createElement("p");
     message.className = `chat-message ${item.role === "user" ? "user" : "assistant"}`;
-    message.textContent = `${item.role === "user" ? "You" : "RIISHE"}: ${item.content}`;
+    message.textContent = `${item.role === "user" ? "You" : item.speaker ?? "Assistant"}: ${item.content}`;
     panel.append(message);
   }
   panel.scrollTop = panel.scrollHeight;
@@ -795,14 +804,18 @@ function bindChat(): void {
   if (!panel) return;
   renderChatMessages();
   appRoot?.querySelector<HTMLElement>("#chat-create")?.addEventListener("click", () => {
-    if (activeChatId) return;
+    if (chatRunning) return;
     creationMode = true; proposedDraft = null; renderShell();
+  });
+  appRoot?.querySelector<HTMLElement>("#chat-return")?.addEventListener("click", () => {
+    if (chatRunning) return;
+    creationMode = false; proposedDraft = null; renderShell();
   });
   appRoot?.querySelector<HTMLElement>("#chat-reject")?.addEventListener("click", () => {
     proposedDraft = null; renderCreationReview(); toast("Proposal rejected; nothing saved.");
   });
   appRoot?.querySelector<HTMLElement>("#chat-propose")?.addEventListener("click", () => {
-    if (activeChatId) { toast("Wait for the current turn to finish."); return; }
+    if (chatRunning) { toast("Wait for the current turn to finish."); return; }
     if (!chatMessages.some((m) => m.role === "user")) { toast("Describe your companion first."); return; }
     const input = appRoot?.querySelector<HTMLTextAreaElement>("#chat-prompt");
     if (!input) return;
@@ -810,95 +823,163 @@ function bindChat(): void {
     panel.requestSubmit();
   });
   const indicator = appRoot?.querySelector<HTMLElement>("#chat-readiness");
+  const specialist = appRoot?.querySelector<HTMLSelectElement>("#chat-specialist");
+  const send = panel.querySelector<HTMLButtonElement>("#chat-send")!;
+  const stop = panel.querySelector<HTMLButtonElement>("#chat-stop")!;
+  const info = appRoot?.querySelector<HTMLElement>("#chat-specialist-status");
+  const promptInput = panel.querySelector<HTMLTextAreaElement>("#chat-prompt")!;
+  let routes: NonNullable<ChatReply["specialists"]> = [];
+  const sync = () => {
+    const route = routes.find((item) => item.id === specialist?.value);
+    if (specialist) specialist.disabled = chatRunning || creationMode;
+    promptInput.disabled = chatRunning;
+    const consent = appRoot?.querySelector<HTMLInputElement>("#chat-consent");
+    if (consent) consent.disabled = chatRunning;
+    send.disabled = !route?.chat_available || chatRunning;
+    stop.disabled = !chatRunning || stopRequested;
+    if (info) info.textContent = chatRunning ? (stopRequested ? "Stopping…" : "Thinking…")
+      : route?.chat_available ? route.operational ? "Ready for local chat." : "Configured locally. First reply pending."
+      : (route?.reason || "No local text route for this specialist.").replaceAll("GANGZII", "GANZII");
+  };
+  sync();
+  specialist?.addEventListener("change", sync);
+  panel.addEventListener("chat-state", sync);
   void riishe("status", {}).then((result) => {
+    if (!panel.isConnected) return;
+    if (!result.provider_remote) routes = result.specialists ?? [{ id: "RIISHE", chat_available: !!result.available, operational: result.operational }];
+    sync();
     if (indicator) indicator.textContent = result.provider_remote
-      ? "This desktop journey requires a local model; remote inference is not used."
+      ? "This desktop journey requires a local model."
       : result.available
-      ? result.operational ? "Local model verified by a successful generation." : "Local model configured; inference not yet proven."
+      ? result.operational ? "Local model verified by a successful generation." : "Local model configured. First reply pending."
       : result.reason ?? result.error ?? "Local AI is unavailable.";
     const setup = appRoot?.querySelector<HTMLElement>("#chat-model-setup");
     if (setup && result.model_setup && !result.available) {
       const info = result.model_setup;
       setup.hidden = false;
-      setup.innerHTML = `<h3>Set up local RIISHE</h3><p>The installer includes the worker, not the model or inference runtime. No model is downloaded automatically. The reviewed Resolve-Model.ps1 and Install-Model.ps1 tools in the trusted source checkout require separate owner approval before a large download; an existing verified installation can be reused.</p>
+      setup.innerHTML = `<h3>Set up local RIISHE</h3><p>No model is downloaded automatically. An existing verified local installation can be reused.</p>
         <p>Install only the reviewed <strong>${escapeHtml(info.model_id)}</strong> model. Keep its original <code>${escapeHtml(info.model_file)}</code> and <code>model.bean-model.json</code> together in one of these folders:</p>
         <ul>${info.model_directories.map(path => `<li><code>${escapeHtml(path)}</code></li>`).join("")}</ul>
-        <p>Install the pinned, verified <code>llama-server.exe</code> and its required libraries at <code>${escapeHtml(info.runtime_file)}</code>, or use the existing verified Windows runtime build location. After installation, restart BEAN LYF to verify the model and runtime. A model is not considered operational until real local generation succeeds.</p>`;
+        <p>Install the approved inference runtime and required libraries at <code>${escapeHtml(info.runtime_file)}</code>, or use the existing verified Windows runtime build location. After installation, restart BEAN LYF to verify the model and runtime. A model is not considered operational until real local generation succeeds.</p>`;
     }
   }).catch((error: unknown) => { if (indicator) indicator.textContent = String(error); });
+  const saved = appRoot?.querySelector<HTMLElement>("#chat-saved");
+  let historyVersion = 0;
+  const invalidateHistory = () => {
+    ++historyVersion;
+    saved?.replaceChildren();
+  };
   appRoot?.querySelector<HTMLInputElement>("#chat-consent")?.addEventListener("change", (event) => {
     chatConsent = (event.target as HTMLInputElement).checked;
+    invalidateHistory();
   });
+  const newConversation = () => {
+    conversationId = crypto.randomUUID();
+    chatMessages = [];
+    proposedDraft = null;
+    renderChatMessages();
+  };
   appRoot?.querySelector<HTMLElement>("#chat-new")?.addEventListener("click", () => {
-    if (activeChatId) { toast("Stop this generation before starting another conversation."); return; }
+    if (chatRunning) { toast("Stop this generation before starting another conversation."); return; }
+    invalidateHistory();
     const previous = conversationId;
-    conversationId = crypto.randomUUID(); chatMessages = []; proposedDraft = null; renderChatMessages();
+    newConversation();
     void riishe("context.clear", {conversation_id: previous}).catch(() => {});
   });
-  appRoot?.querySelector<HTMLElement>("#chat-list")?.addEventListener("click", async () => {
+  async function openSaved(id: string): Promise<void> {
+    if (chatRunning) return;
     if (!chatConsent) { toast("Enable local history consent first."); return; }
+    const version = ++historyVersion;
     try {
-      const result = await riishe("history.list", {history_consent: true});
+      const result = await riishe("history.get", { conversation_id: id, history_consent: true });
+      if (!panel?.isConnected || version !== historyVersion || chatRunning || !chatConsent) return;
       if (result.status !== "success") { toast(result.error ?? "History unavailable"); return; }
-      const saved = appRoot?.querySelector<HTMLElement>("#chat-saved");
-      if (!saved) return;
-      saved.replaceChildren();
-      for (const entry of result.conversations ?? []) {
-        const button = document.createElement("button");
-        button.className = "secondary-button";
-        button.textContent = `Conversation · ${entry.message_count} messages`;
-        button.addEventListener("click", async () => {
-          if (activeChatId) return;
-          conversationId = entry.conversation_id; proposedDraft = null;
-          const history = await riishe("history.get", {conversation_id: conversationId, history_consent: true});
-          if (history.status === "success") {
-            chatMessages = (history.messages ?? []).filter((m) => m.role === "user" || m.role === "assistant");
-            renderChatMessages();
-          } else toast(history.error ?? "History unavailable");
-        });
-        saved.append(button);
-      }
-    } catch (error) { toast(`History unavailable: ${String(error)}`); }
-  });
-  appRoot?.querySelector<HTMLElement>("#chat-history")?.addEventListener("click", async () => {
-    if (!chatConsent) { toast("Enable local history consent first."); return; }
-    try {
-      const result = await riishe("history.get", { conversation_id: conversationId, history_consent: true });
-      if (result.status !== "success") { toast(result.error ?? "History unavailable"); return; }
+      conversationId = id;
       proposedDraft = null;
       chatMessages = (result.messages ?? []).filter((m) => m.role === "user" || m.role === "assistant");
       renderChatMessages();
-    } catch (error) { toast(`History unavailable: ${String(error)}`); }
+      invalidateHistory();
+    } catch (error) { toast(`History unavailable. ${String(error)}`); }
+  }
+  appRoot?.querySelector<HTMLElement>("#chat-history")?.addEventListener("click", () => void openSaved(conversationId));
+  appRoot?.querySelector<HTMLElement>("#chat-list")?.addEventListener("click", async () => {
+    if (!saved || chatRunning) return;
+    if (!chatConsent) { toast("Enable local history consent first."); return; }
+    invalidateHistory();
+    const version = historyVersion;
+    try {
+      const result = await riishe("history.list", {history_consent: true});
+      if (!saved.isConnected || version !== historyVersion || !chatConsent || chatRunning) return;
+      if (result.status !== "success") { toast(result.error ?? "History unavailable"); return; }
+      if (!result.conversations?.length) saved.textContent = "No saved conversations yet.";
+      for (const entry of result.conversations ?? []) {
+        const row = document.createElement("div");
+        const open = document.createElement("button");
+        open.className = "secondary-button";
+        const date = entry.updated_unix ? new Date(entry.updated_unix * 1000).toLocaleString() : "Conversation";
+        open.textContent = `${date} · ${entry.message_count} messages`;
+        if (entry.latest_content) {
+          const summary = document.createElement("small");
+          summary.textContent = entry.latest_content;
+          open.append(summary);
+        }
+        open.addEventListener("click", () => void openSaved(entry.conversation_id));
+        const disclosure = document.createElement("details");
+        const heading = document.createElement("summary");
+        heading.textContent = "Delete…";
+        const warning = document.createElement("p");
+        warning.textContent = "Permanently delete all saved messages in this conversation?";
+        const remove = document.createElement("button");
+        remove.className = "secondary-button";
+        remove.textContent = "Confirm deletion";
+        remove.addEventListener("click", async () => {
+          if (!disclosure.open || !row.isConnected || !chatConsent || chatRunning || remove.disabled) return;
+          remove.disabled = open.disabled = true;
+          try {
+            const deleted = await riishe("history.delete", {
+              conversation_id: entry.conversation_id, history_consent: true, confirmed: true,
+            });
+            if (deleted.status !== "success") { toast(deleted.error ?? "Could not delete conversation."); return; }
+            if (conversationId === entry.conversation_id && !chatRunning) newConversation();
+            invalidateHistory();
+            toast("Saved conversation deleted.");
+          } catch (error) { toast("Deletion failed. " + String(error)); }
+          finally { remove.disabled = open.disabled = false; }
+        });
+        disclosure.append(heading, warning, remove);
+        row.append(open, disclosure);
+        saved.append(row);
+      }
+    } catch (error) { toast(`History unavailable. ${String(error)}`); }
   });
-  appRoot?.querySelector<HTMLElement>("#chat-stop")?.addEventListener("click", async () => {
-    if (activeChatId) await riishe("chat.cancel", { request_id: activeChatId });
-  });
-  const specialist = appRoot?.querySelector<HTMLSelectElement>("#chat-specialist");
-  specialist?.addEventListener("change", () => {
-    const enabled = specialist.value === "RIISHE";
-    const info = appRoot?.querySelector<HTMLElement>("#chat-specialist-status");
-    if (info) info.textContent = enabled
-      ? "RIISHE handles local conversation when its approved model is installed."
-      : `${specialist.value} is not connected to a verified local runtime. No request will be sent.`;
-    const send = appRoot?.querySelector<HTMLButtonElement>("#chat-send");
-    if (send) send.disabled = !enabled;
+  stop.addEventListener("click", async () => {
+    if (!chatRunning) return;
+    stopRequested = true;
+    sync();
+    if (activeChatId) {
+      try { await riishe("chat.cancel", { request_id: activeChatId }); }
+      catch (error) { stopRequested = false; sync(); toast("Could not stop. " + String(error)); }
+    }
   });
   panel.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (activeChatId || specialist?.value !== "RIISHE") return;
-    const promptInput = appRoot?.querySelector<HTMLTextAreaElement>("#chat-prompt");
-    const prompt = promptInput?.value.trim() ?? "";
-    if (!prompt || prompt.length > 60000) return;
+    if (chatRunning || send.disabled || !specialist) return;
+    const prompt = promptInput.value.trim();
+    if (!prompt) return;
+    if (new Blob([prompt]).size > 14000) { toast("Please shorten your message. The local limit is 14,000 UTF-8 bytes."); return; }
     const proposalMode = creationMode && prompt.startsWith("Please propose the companion identity based on our conversation.");
     if (creationMode) proposedDraft = null;
-    const send = appRoot?.querySelector<HTMLButtonElement>("#chat-send");
-    if (send) send.disabled = true;
+    invalidateHistory();
+    chatRunning = true;
+    stopRequested = false;
+    sync();
     try {
-      const started = await riishe("specialist.chat.start", { specialist_id: "RIISHE", conversation_id: conversationId,
+      const started = await riishe("specialist.chat.start", { specialist_id: specialist.value, conversation_id: conversationId,
         prompt, history_consent: chatConsent, creation_mode: creationMode, proposal_mode: proposalMode });
       if (started.status !== "accepted" || !started.request_id) { toast(started.error ?? "Local model is unavailable"); return; }
       activeChatId = started.request_id;
-      chatMessages.push({role: "user", content: prompt}, {role: "assistant", content: ""});
+      if (stopRequested) { await riishe("chat.cancel", {request_id: activeChatId}); return; }
+      chatMessages.push({role: "user", content: prompt}, {role: "assistant", content: "", speaker: specialist.value === "GANGZII" ? "GANZII" : specialist.value});
       if (chatMessages.length > 32) chatMessages = chatMessages.slice(-32);
       if (promptInput) promptInput.value = "";
       renderChatMessages();
@@ -927,17 +1008,19 @@ function bindChat(): void {
         try { await riishe("chat.close", {request_id: activeChatId}); } catch { /* worker may have exited */ }
         activeChatId = "";
       }
-      if (send) send.disabled = false;
+      chatRunning = false;
+      stopRequested = false;
+      appRoot?.querySelector("#chat-form")?.dispatchEvent(new Event("chat-state"));
     }
   });
 }
 
 function libraryPageMarkup(): string {
-  return `<div class="page-intro"><div class="eyebrow">YOUR COLLECTION</div><h1>The <em>library.</em></h1><p class="lead">Companion identities and portable packages stay on this device.</p></div><div class="library-card"><div class="library-icon">▤</div><div><h2>Companion identity packages</h2><p>${companions.length} saved identity record(s). A package backup contains companion profiles and their appearance notes.</p></div><button class="secondary-button" data-action="backup">Create backup</button></div><div class="library-footnote">Artwork, animation and audio assets will appear here as real local generation and import pipelines are connected.</div>`;
+  return `<div class="page-intro"><div class="eyebrow">YOUR COLLECTION</div><h1>The <em>library.</em></h1><p class="lead">Companion identities and portable packages stay on this device.</p></div><div class="library-card"><div class="library-icon">▤</div><div><h2>Companion identity packages</h2><p>${companions.length} saved identity record(s). A package backup contains companion profiles and their appearance notes.</p></div><button class="secondary-button" data-action="backup">Create backup</button></div><div class="library-footnote">Review artwork and export approved portraits from My companions.</div>${knowledgeMarkup()}`;
 }
 
 function settingsPageMarkup(): string {
-  return `<div class="page-intro"><div class="eyebrow">YOUR SPACE, YOUR RULES</div><h1>Settings & <em>privacy.</em></h1><p class="lead">Your companion identity database lives in your local application data folder.</p></div><div class="settings-grid"><article class="settings-card"><div class="card-kicker">LOCAL STORAGE</div><h2>On this device</h2><dl><dt>App version</dt><dd>${escapeHtml(localStatus?.appVersion ?? "—")}</dd><dt>Database</dt><dd>${escapeHtml(localStatus?.databaseFile ?? "—")}</dd><dt>Local data folder</dt><dd>${escapeHtml(localStatus?.dataDirectory ?? "—")}</dd><dt>Saved companions</dt><dd>${localStatus?.companionCount ?? companions.length}</dd></dl></article><article class="settings-card"><div class="card-kicker">PRIVACY</div><h2>Private by default</h2><p>There is no account requirement and this desktop shell does not start a network listener. Local AI components are connected through a separate integration boundary.</p><span class="status-line"><span class="privacy-dot"></span> Local application data</span></article><article class="settings-card"><div class="card-kicker">BACKUPS</div><h2>Keep a copy</h2><p>Export a portable JSON package of your companion identities.</p><button class="secondary-button" data-action="backup">Create companion backup</button><p>Save a consistent, integrity-checked snapshot of the local SQLite database, including companion, creator-profile and Pet Life records. Separate model and media files are not included.</p><button class="secondary-button" data-action="database-backup">Create local database snapshot</button></article></div>`;
+  return `<div class="page-intro"><div class="eyebrow">YOUR SPACE, YOUR RULES</div><h1>Settings & <em>privacy.</em></h1><p class="lead">Your companion identity database lives in your local application data folder.</p></div><div class="settings-grid"><article class="settings-card"><div class="card-kicker">LOCAL STORAGE</div><h2>On this device</h2><dl><dt>App version</dt><dd>${escapeHtml(localStatus?.appVersion ?? "—")}</dd><dt>Database</dt><dd>${escapeHtml(localStatus?.databaseFile ?? "—")}</dd><dt>Local data folder</dt><dd>${escapeHtml(localStatus?.dataDirectory ?? "—")}</dd><dt>Saved companions</dt><dd>${localStatus?.companionCount ?? companions.length}</dd></dl></article><article class="settings-card"><div class="card-kicker">PRIVACY</div><h2>Private by default</h2><p>Local AI requests stay on this device. Microphone capture starts only when you select Record. Desktop actions require one-time permission.</p><p>To turn off click-through, reopen your floating companion here.</p><button class="secondary-button" data-action="open-companion">Show companion</button><span class="status-line"><span class="privacy-dot"></span> Local application data</span></article><article class="settings-card"><div class="card-kicker">BACKUPS</div><h2>Keep a copy</h2><p>Export a portable JSON package of your companion identities.</p><button class="secondary-button" data-action="backup">Create companion backup</button><p>Save a consistent, integrity-checked snapshot of the local SQLite database, including companion, creator-profile and Pet Life records. Separate model and media files are not included.</p><button class="secondary-button" data-action="database-backup">Create local database snapshot</button></article></div>${hardwareMarkup()}${recoveryMarkup()}`;
 }
 
 function bindShellEvents(): void {
@@ -972,7 +1055,7 @@ function bindShellEvents(): void {
   appRoot?.querySelectorAll<HTMLElement>("[data-go]").forEach((element) => {
     element.addEventListener("click", () => navigate(element.dataset.go as Page));
   });
-  appRoot?.querySelector<HTMLElement>("[data-action='open-companion']")?.addEventListener("click", openCompanion);
+  appRoot?.querySelectorAll<HTMLElement>("[data-action='open-companion']").forEach((button) => button.addEventListener("click", openCompanion));
   appRoot?.querySelectorAll<HTMLButtonElement>("[data-activate]").forEach((button) => {
     button.addEventListener("click", async () => {
       const id = button.dataset.activate;
@@ -1055,7 +1138,47 @@ async function renderApprovedPortraits(): Promise<void> {
       img.alt = `Approved portrait of ${companions.find((c) => c.id === companionId)?.name ?? "companion"}`;
       img.src = portrait.dataUri;
       host.replaceChildren(img);
+      const source = host.closest(".companion-presence")?.querySelector<HTMLElement>("[data-art-source]");
+      if (source) source.textContent = "Approved portrait";
     }).catch(() => { /* Missing or invalid asset: retain starter avatar, never show unsafe bytes. */ });
+  });
+}
+
+// Cheap local preflight after consent. The Rust adapter validates and decodes
+// the whole PNG before passing any image to the local model.
+function allowedReference(file: File): boolean {
+  return file.size > 0 && file.size <= 4 * 1024 * 1024 && (!file.type || file.type === "image/png");
+}
+
+function readReferencePng(file: File, reader: FileReader): Promise<string> {
+  return new Promise((resolve, reject) => {
+    reader.onerror = () => reject(new Error("Could not read this file."));
+    reader.onabort = () => reject(new Error("Reference read cancelled."));
+    reader.onload = () => {
+      const bytes = new Uint8Array(reader.result as ArrayBuffer);
+      const png = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82];
+      if (bytes.length < 33 || !png.every((value, i) => bytes[i] === value)) {
+        reject(new Error("Choose a PNG file with a valid header."));
+        return;
+      }
+      const header = new DataView(bytes.buffer);
+      const width = header.getUint32(16);
+      const height = header.getUint32(20);
+      if (width < 64 || width > 1024 || height < 64 || height > 1024) {
+        reject(new Error("Choose a PNG with 64–1024 pixels per side."));
+        return;
+      }
+      if (bytes[24] !== 8 || ![2, 6].includes(bytes[25])) {
+        reject(new Error("Choose a PNG with 8-bit RGB or RGBA colour."));
+        return;
+      }
+      const parts: string[] = [];
+      for (let i = 0; i < bytes.length; i += 8192) {
+        parts.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
+      }
+      resolve(btoa(parts.join("")));
+    };
+    reader.readAsArrayBuffer(file);
   });
 }
 
@@ -1086,6 +1209,51 @@ async function showArtworkReview(): Promise<void> {
       const current = document.createElement("p");
       current.textContent = "An approved portrait is currently in use. It will remain until you explicitly approve a replacement.";
       panel.append(current);
+      const exports = document.createElement("div");
+      exports.className = "chat-actions";
+      const feedback = document.createElement("p");
+      feedback.setAttribute("role", "status");
+      const stop = document.createElement("button");
+      stop.type = "button";
+      stop.className = "secondary-button";
+      stop.textContent = "Stop export";
+      stop.hidden = true;
+      stop.addEventListener("click", async () => {
+        stop.disabled = true;
+        try {
+          const requested = await invoke<boolean>("export_stop");
+          if (requested && !stop.hidden) feedback.textContent = "Stopping export…";
+        } catch (error) {
+          feedback.textContent = "Could not stop export. " + String(error);
+        } finally {
+          stop.disabled = false;
+        }
+      });
+      for (const [format, label] of [["mp4", "Portrait motion · MP4"], ["obj", "Relief mesh · OBJ"]]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "secondary-button";
+        button.dataset.export = format;
+        button.textContent = label;
+        button.addEventListener("click", async () => {
+          const buttons = exports.querySelectorAll<HTMLButtonElement>("[data-export]");
+          buttons.forEach((node) => node.disabled = true);
+          stop.hidden = false;
+          feedback.textContent = "Exporting your approved portrait…";
+          try {
+            const path = await invoke<string>("portrait_export", { companionId: companion.id, format });
+            feedback.textContent = "Saved to " + path;
+          } catch (error) {
+            feedback.textContent = "Export failed. " + String(error);
+          } finally {
+            stop.hidden = true;
+            buttons.forEach((node) => node.disabled = false);
+          }
+        });
+        exports.append(button);
+      }
+      exports.append(stop);
+      panel.append(exports, feedback);
     }
     for (const item of state.pending) {
       const select = document.createElement("button");
@@ -1147,11 +1315,11 @@ async function showArtworkReview(): Promise<void> {
     }
 
     const generator = document.createElement("section");
-    generator.className = "artwork-generation";
+    generator.className = "artwork-generation native-tool";
     const generatorTitle = document.createElement("h3");
     generatorTitle.textContent = "Create a new artwork proposal";
     const generatorHelp = document.createElement("p");
-    generatorHelp.textContent = "Describe the appearance and style. The result is saved for review; your current portrait will not change.";
+    generatorHelp.textContent = "Describe the appearance and style. Your current portrait stays in place until you approve a proposal.";
     const appearanceLabel = document.createElement("label");
     appearanceLabel.textContent = "Appearance direction";
     appearanceLabel.htmlFor = "artwork-appearance";
@@ -1168,6 +1336,18 @@ async function showArtworkReview(): Promise<void> {
     styleInput.type = "text";
     styleInput.maxLength = 120;
     styleInput.value = "friendly illustrated creature portrait";
+    const reference = document.createElement("div");
+    reference.innerHTML = `<label>Optional reference image
+      <input id="artwork-reference" type="file" accept="image/png,.png" aria-describedby="reference-help">
+    </label>
+    <p id="reference-help">Choose a still 8-bit RGB or RGBA PNG, 64–1024 pixels per side, up to 4 MiB.
+      The image guides this proposal locally. The proposal records a file hash. BEAN LYF does not upload or keep a copy of your reference.</p>
+    <label hidden><span><input id="reference-consent" type="checkbox" autocomplete="off">
+      I have permission to use this image and authorize it for this generation only.</span></label>
+    <button id="reference-clear" type="button" class="secondary-button" hidden>Remove reference</button>`;
+    const fileInput = reference.querySelector<HTMLInputElement>("#artwork-reference")!;
+    const consent = reference.querySelector<HTMLInputElement>("#reference-consent")!;
+    const clear = reference.querySelector<HTMLButtonElement>("#reference-clear")!;
     const generate = document.createElement("button");
     generate.id = "artwork-generate";
     generate.type = "button";
@@ -1181,35 +1361,72 @@ async function showArtworkReview(): Promise<void> {
     cancel.hidden = true;
     const generationStatus = document.createElement("p");
     generationStatus.id = "artwork-generation-status";
+    generationStatus.setAttribute("role", "status");
+    const actions = document.createElement("div");
+    actions.className = "chat-actions";
+    actions.append(generate, cancel);
     generator.append(generatorTitle, generatorHelp, appearanceLabel, appearanceInput,
-      styleLabel, styleInput, generate, cancel, generationStatus);
+      styleLabel, styleInput, reference, actions, generationStatus);
     panel.append(generator);
 
     let imageRequestId = "";
     let cancelRequested = false;
+    let authorized: File | undefined;
+    let reader: FileReader | undefined;
+    const selected = () => fileInput.files?.[0];
+    const refreshReference = () => {
+      const file = selected();
+      const invalid = file && !allowedReference(file);
+      consent.checked = false;
+      authorized = undefined;
+      consent.closest("label")!.hidden = !file || !!invalid;
+      clear.hidden = !file;
+      generate.disabled = !!file;
+      generationStatus.textContent = invalid ? "Choose a nonempty PNG up to 4 MiB." : "";
+    };
+    fileInput.addEventListener("change", refreshReference);
+    clear.addEventListener("click", () => { fileInput.value = ""; refreshReference(); });
+    consent.addEventListener("change", () => {
+      authorized = consent.checked ? selected() : undefined;
+      generate.disabled = !!selected() && !authorized;
+    });
     cancel.addEventListener("click", () => {
       cancelRequested = true;
       cancel.disabled = true;
       generationStatus.textContent = "Stopping artwork generation…";
+      if (reader?.readyState === FileReader.LOADING) reader.abort();
       if (imageRequestId) void invoke("riishe_request", {
         method: "image.cancel", params: { request_id: imageRequestId },
       }).catch(() => undefined);
     });
     generate.addEventListener("click", () => void (async () => {
-      generate.disabled = true;
+      const file = selected();
+      if (generate.disabled || (file && (!allowedReference(file) || !consent.checked || authorized !== file))) return;
+      generate.disabled = fileInput.disabled = consent.disabled = clear.disabled = true;
+      appearanceInput.disabled = styleInput.disabled = true;
       cancel.hidden = false;
       cancel.disabled = false;
       cancelRequested = false;
       let completed = false;
       try {
-        const accepted = await invoke<{status: string; request_id?: string; error?: string}>("riishe_request", {
-          method: "image.generate.start",
-          params: {
-            companion_id: companion.id, name: companion.name,
-            appearance: appearanceInput.value, style: styleInput.value,
-            width: 512, height: 512, steps: 20, seed: 42,
-          },
-        });
+        const request = {
+          companion_id: companion.id, name: companion.name,
+          appearance: appearanceInput.value, style: styleInput.value,
+          width: 512, height: 512, steps: 20, seed: 42,
+        };
+        type Accepted = {status: string; request_id?: string; error?: string};
+        let accepted: Accepted;
+        if (file) {
+          generationStatus.textContent = "Checking your reference locally…";
+          reader = new FileReader();
+          const pngBase64 = await readReferencePng(file, reader);
+          reader = undefined;
+          if (cancelRequested || token !== reviewRequest || !panel.isConnected
+            || selected() !== file || authorized !== file || !consent.checked) return;
+          accepted = await invoke<Accepted>("reference_generate", { request, pngBase64, consent: true });
+        } else {
+          accepted = await invoke<Accepted>("riishe_request", { method: "image.generate.start", params: request });
+        }
         if (accepted.status !== "accepted" || !accepted.request_id) {
           throw new Error(accepted.error || "Local artwork creation is not configured.");
         }
@@ -1252,10 +1469,17 @@ async function showArtworkReview(): Promise<void> {
       } finally {
         if (imageRequestId) {
           try { await invoke("riishe_request", { method: "image.close", params: { request_id: imageRequestId } }); }
-          catch { /* Worker may already have closed after a disconnect. */ }
+          catch { /* Local job may already have closed after a disconnect. */ }
         }
-        generate.disabled = false;
+        imageRequestId = "";
+        reader = undefined;
+        authorized = undefined;
+        consent.checked = false;
+        fileInput.disabled = consent.disabled = clear.disabled = false;
+        appearanceInput.disabled = styleInput.disabled = false;
+        generate.disabled = !!selected();
         cancel.hidden = true;
+        if (cancelRequested && !completed) generationStatus.textContent = "Artwork generation was cancelled.";
         if (completed && token === reviewRequest && panel.isConnected) await showArtworkReview();
       }
     })());
@@ -1349,6 +1573,12 @@ function renderShell(): void {
   appRoot.innerHTML = shellMarkup();
   bindShellEvents();
   if (currentPage === "collection") bindFreeCollection();
+  if (currentPage === "desktop") { bindDesktop(appRoot, isDesktop); bindProjects(appRoot, isDesktop); }
+  if (currentPage === "library") bindKnowledge(appRoot, isDesktop);
+  if (currentPage === "settings") {
+    bindHardware(appRoot, isDesktop);
+    bindRecovery(appRoot, isDesktop);
+  }
   if (currentPage === "pet-life") bindPetLife();
   if (currentPage === "pet-home") bindPetHome();
   if (currentPage === "creator-studio") {
@@ -1380,26 +1610,56 @@ function companionWindowMarkup(active: Companion | undefined): string {
   if (!active) return `<div class="companion-window empty-companion"><div class="companion-window-top"><span>BEAN LYF</span><button data-close aria-label="Close">×</button></div><div class="empty-symbol">✳</div><h2>Your companion is waiting.</h2><button class="companion-pill" data-open-main>Create a companion</button></div>`;
   return `<div class="companion-window" data-companion-id="${escapeHtml(active.id)}" data-name="${escapeHtml(active.name)}" data-personality="${escapeHtml(active.personality)}" data-resting="${active.resting ? "true" : "false"}" data-interaction-count="${active.interactionCount}" style="--creature-accent:${safeAccent(active.accent)}">
     <section class="companion-presence">
-      <div class="companion-window-top" data-tauri-drag-region>
-        <span data-tauri-drag-region>BEAN <b>LYF</b></span>
-        <div class="window-controls">
+      <div class="companion-bubble" id="companion-bubble" aria-live="polite">I am happy to be here with you.</div>
+      <button class="floating-creature-button" id="floating-creature" data-portrait="${escapeHtml(active.id)}" aria-label="Open chat with ${escapeHtml(active.name)}" aria-describedby="companion-bubble">${avatarMarkup(active.accent, "floating", active.id, active.name)}</button>
+      <div class="agent-dock">
+        <div class="agent-drag" data-tauri-drag-region title="Drag to move">
+          <span data-tauri-drag-region>${escapeHtml(active.name)}</span>
+          <small data-art-source data-tauri-drag-region>Starter art</small>
+          <span data-task-label role="status" data-tauri-drag-region></span>
+        </div>
+        <progress data-task-progress aria-label="Task progress" hidden></progress>
+        <div class="agent-actions" role="group" aria-label="Companion controls">
+          <button type="button" data-chat aria-controls="imagination-cloud" aria-expanded="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9l-6 4v-4a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2Z"/><path d="M8 9h8M8 13h5"/></svg>Chat</button>
+          <button type="button" data-voice aria-controls="voice-sheet" aria-expanded="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M9 22h6"/></svg>Voice</button>
+          <button type="button" data-stop disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="3" fill="currentColor"/></svg>Stop</button>
+          <div class="window-controls">
           <details class="companion-menu">
             <summary aria-label="More pet actions" title="More">⋯</summary>
             <div class="companion-menu-items">
               <button class="companion-pill" type="button" data-pet>♡ Say hello</button>
+              <label class="cue-preview" hidden><select data-expression aria-label="Preview an expression"></select></label>
               <button type="button" data-cloud-toggle aria-label="Open Imagination Cloud" aria-controls="imagination-cloud" aria-expanded="false">Open Imagination Cloud</button>
+              <button type="button" data-open-section="desktop">Desktop actions</button>
               <button type="button" data-open-section="settings">Settings</button>
+              <button type="button" data-through>Click through · restore in Settings</button>
               <button type="button" data-top-toggle aria-pressed="${localStatus?.companionAlwaysOnTop !== false}">Stay on top: ${localStatus?.companionAlwaysOnTop !== false ? "On" : "Off"}</button>
               <button type="button" data-open-main>Open BEAN LYF</button>
               <button type="button" data-close>Hide companion</button>
             </div>
           </details>
+          </div>
         </div>
+        <section class="voice-sheet" id="voice-sheet" hidden aria-label="GANZII voice">
+          <header><strong>GANZII · Voice</strong><button type="button" data-voice-close aria-label="Close voice controls">×</button></header>
+          <label>Language<select data-language>
+            <option value="auto">Detect language</option><option value="en">English</option><option value="ta">தமிழ் · Tamil</option>
+            <option value="hi">हिन्दी · Hindi</option><option value="ml">മലയാളം · Malayalam</option>
+            <option value="te">తెలుగు · Telugu</option><option value="kn">ಕನ್ನಡ · Kannada</option>
+          </select></label>
+          <p data-voice-status role="status">Record up to 30 seconds on this device. Review the text before sending.</p>
+          <div><button type="button" data-record>Record</button><button type="button" data-speak>Read last reply</button></div>
+          <details data-hands-free>
+            <summary>Hands-free conversation</summary>
+            <p>RIISHE answers each recording aloud without review. The mic restarts after each reply. Local chat only, with no saved history or desktop actions.</p>
+            <p>Ends after six replies, five minutes or ten seconds of silence. Use Stop or Escape at any time.</p>
+            <button type="button" data-converse>Start hands-free</button>
+          </details>
+        </section>
       </div>
-      <div class="companion-bubble" id="companion-bubble" aria-live="polite">I am happy to be here with you.</div>
-      <button class="floating-creature-button" id="floating-creature" data-portrait="${escapeHtml(active.id)}" aria-label="Open chat with ${escapeHtml(active.name)}" aria-describedby="companion-bubble">${avatarMarkup(active.accent, "floating", active.id, active.name)}</button>
-      <div class="companion-window-name">${escapeHtml(active.name)}</div>
-      <div class="companion-window-caption">${escapeHtml(active.personality)}</div>
     </section>
     <section class="imagination-cloud" id="imagination-cloud" aria-label="Imagination Cloud personal assistant" hidden>
       <header class="imagination-cloud-header">
@@ -1427,7 +1687,7 @@ function companionWindowMarkup(active: Companion | undefined): string {
       <div class="cloud-messages" id="cloud-messages" aria-live="polite" aria-relevant="additions text"><div class="cloud-empty">A little cloud for big ideas. Choose an assistant and ask away.</div></div>
       <form class="cloud-compose" id="cloud-form">
         <label class="visually-hidden" for="cloud-prompt">Message your personal assistant</label>
-        <textarea id="cloud-prompt" rows="2" maxlength="60000" required placeholder="Ask anything, imagine something, or tell me what you need…"></textarea>
+        <textarea id="cloud-prompt" rows="2" maxlength="14000" required placeholder="Ask anything, imagine something, or tell me what you need…"></textarea>
         <div class="cloud-compose-footer"><small>Private local conversation</small><div><button class="cloud-stop" id="cloud-stop" type="button" disabled>Stop</button><button class="cloud-send" id="cloud-send" type="submit">Send <span>→</span></button></div></div>
       </form>
     </section>
@@ -1468,6 +1728,7 @@ async function renderCompanionWindow(): Promise<void> {
   });
   if (active) {
     document.title = `${active.name} · BEAN LYF`;
+    bindCompanionControls(appRoot.querySelector<HTMLElement>(".companion-window")!, isDesktop);
   }
 }
 
@@ -1493,6 +1754,7 @@ async function start(): Promise<void> {
   renderShell();
 }
 
+window.addEventListener("bean-open-desktop", () => { if (!companionSurface) navigate("desktop"); });
 window.addEventListener("bean-open-riishe", () => { if (!companionSurface) navigate("riishe"); });
 window.addEventListener("bean-open-settings", () => { if (!companionSurface) navigate("settings"); });
 void start();

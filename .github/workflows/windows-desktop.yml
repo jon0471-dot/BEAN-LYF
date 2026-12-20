@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - "app/**"
+      - "knowledge/**"
       - "bean_ai/**"
       - "tests/**"
       - "tools/**"
@@ -15,6 +16,7 @@ on:
     branches: [main]
     paths:
       - "app/**"
+      - "knowledge/**"
       - "bean_ai/**"
       - "tests/**"
       - "tools/**"
@@ -30,7 +32,7 @@ permissions:
 
 jobs:
   windows-x64:
-    name: Rust, Python worker and NSIS package (Windows)
+    name: Rust, local AI and NSIS package (Windows)
     # Only run trusted same-repository PRs authored by the repository owner.
     if: github.event_name != 'pull_request' || (github.event.pull_request.user.login == 'jon0471-dot' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: windows-2025
@@ -67,26 +69,17 @@ jobs:
             }
           }
 
-      - name: Install Python worker packager
-        run: python -m pip install --upgrade pip "pyinstaller==6.16.0"
-
       - name: Compile Python sources
         run: python -m compileall -q bean_ai tools
 
-      - name: Package genuine Windows worker before Tauri compilation
-        run: npm run build:worker --prefix app
-
-      - name: Verify packaged worker resource
-        shell: pwsh
+      - name: Audit pinned dependencies
+        working-directory: app/src-tauri
         run: |
-          $worker = Get-Item "app/src-tauri/resources/riishe-worker.exe" -ErrorAction SilentlyContinue
-          if ($null -eq $worker -or $worker.PSIsContainer -or
-              ($worker.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -or $worker.Length -le 0) {
-            throw "A nonempty, regular packaged RIISHE worker is required before compiling Tauri."
-          }
+          cargo install cargo-audit --version 0.23.0 --locked
+          cargo audit
 
       - name: Check Rust formatting
-        run: cargo fmt --manifest-path app/src-tauri/Cargo.toml --check
+        run: cargo fmt --all --manifest-path app/src-tauri/Cargo.toml --check
 
       - name: Test Rust application
         if: ${{ !cancelled() }}
@@ -97,7 +90,7 @@ jobs:
           import subprocess
           import sys
 
-          result = subprocess.run(['cargo', 'test', '--manifest-path', 'app/src-tauri/Cargo.toml'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+          result = subprocess.run(['cargo', 'test', '--workspace', '--locked', '--manifest-path', 'app/src-tauri/Cargo.toml'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
           print(result.stdout, end="", flush=True)
           if result.returncode:
               lines = [line for line in result.stdout.splitlines()
@@ -110,7 +103,7 @@ jobs:
 
       - name: Check Rust application
         if: ${{ !cancelled() }}
-        run: cargo check --manifest-path app/src-tauri/Cargo.toml
+        run: cargo check --locked --workspace --manifest-path app/src-tauri/Cargo.toml
 
       - name: Lint Rust application
         if: ${{ !cancelled() }}
@@ -121,7 +114,7 @@ jobs:
           import subprocess
           import sys
 
-          result = subprocess.run(['cargo', 'clippy', '--manifest-path', 'app/src-tauri/Cargo.toml', '--all-targets', '--', '-D', 'warnings'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+          result = subprocess.run(['cargo', 'clippy', '--workspace', '--locked', '--manifest-path', 'app/src-tauri/Cargo.toml', '--all-targets', '--', '-D', 'warnings'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
           print(result.stdout, end="", flush=True)
           if result.returncode:
               lines = [line for line in result.stdout.splitlines()
@@ -179,11 +172,23 @@ jobs:
       - name: Generate official Windows icons from the supplied master
         run: npm run tauri --prefix app -- icon public/branding/bean-lyf-app-icon.png --output src-tauri/icons
 
-      - name: Build Tauri NSIS installer with packaged worker
+      - name: Build Tauri NSIS installer with native RIISHE
         run: npm run tauri --prefix app -- build
 
-      - name: Smoke-test packaged worker protocol without a model
-        run: python tools/smoke_riishe_worker.py app/src-tauri/resources/riishe-worker.exe
+      - name: Build standalone knowledge and recovery utilities
+        run: cargo build --release --locked --manifest-path app/src-tauri/Cargo.toml -p bean-brain -p bean-profile
+
+      - name: Assemble and verify the portable Windows folder
+        shell: pwsh
+        run: ./tools/windows/New-PortablePackage.ps1 -Destination ./target/windows-portable
+
+      - name: Upload portable desktop and command-line tools
+        uses: actions/upload-artifact@v4
+        with:
+          name: bean-lyf-windows-x64-portable
+          path: target/windows-portable/
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4

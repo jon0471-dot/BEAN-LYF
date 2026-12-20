@@ -42,20 +42,18 @@ test("pet click opens the adjacent Imagination Cloud, routes to the selected loc
     '<button data-cloud-close type="button">Close</button></section></div></div></body>',
     { url: "http://localhost/", runScripts: "outside-only", pretendToBeVisual: true });
   const calls = [];
-  const sizing = { size: null, position: null };
+  const layouts = [];
   let focusCallback;
   const windowApi = {
-    outerPosition: async () => ({ x: 1200, y: 160 }),
-    outerSize: async () => ({ width: 340, height: 390 }),
-    scaleFactor: async () => 1,
-    currentMonitor: async () => ({ position: { x: 0, y: 0 }, size: { width: 1920, height: 1080 } }),
-    setSize: async value => { sizing.size = value; },
-    setPosition: async value => { sizing.position = value; },
     onFocusChanged: async callback => { focusCallback = callback; return () => {}; },
   };
   dom.window.__cloudSettings = helperModule.exports;
   dom.window.__invoke = async (command, args) => {
     calls.push({ command, args });
+    if (command === "set_companion_layout") {
+      layouts.push(JSON.parse(JSON.stringify(args)));
+      return args.side === "right" ? "right" : "left";
+    }
     if (command !== "riishe_request") throw Error("unexpected command " + command);
     if (args.method === "specialists.list") return { status: "success", specialists: [
       { id: "RIISHE", responsibility: "conversation and reasoning", modalities: ["text"],
@@ -63,6 +61,8 @@ test("pet click opens the adjacent Imagination Cloud, routes to the selected loc
         chat_available: true, reason: "" },
       { id: "GIFTZ", responsibility: "coding", modalities: ["text"], status: "configured_unverified",
         operational: false, route_available: true, chat_supported: true, chat_available: true, reason: "" },
+      { id: "GANGZII", responsibility: "speech", modalities: ["audio"], status: "unavailable",
+        operational: false, route_available: false, chat_supported: false, chat_available: false, reason: "No speech route" },
       { id: "LAXII", responsibility: "image creation", modalities: ["image"], status: "unavailable",
         operational: false, route_available: false, chat_supported: false, chat_available: false, reason: "No image route" }
     ] };
@@ -72,15 +72,10 @@ test("pet click opens the adjacent Imagination Cloud, routes to the selected loc
   };
   dom.window.__isTauri = () => true;
   dom.window.__getCurrentWindow = () => windowApi;
-  dom.window.__currentMonitor = async () => ({ position: { x: 0, y: 0 }, size: { width: 1920, height: 1080 } });
-  dom.window.__LogicalSize = class { constructor(width, height) { this.width = width; this.height = height; } };
-  dom.window.__LogicalPosition = class { constructor(x, y) { this.x = x; this.y = y; } };
   dom.window.crypto.randomUUID = () => "cloud-conversation";
   dom.window.__cloudSettings = helperModule.exports;
   dom.window.eval("const invoke = window.__invoke; const isTauri = window.__isTauri;" +
-    "const getCurrentWindow = window.__getCurrentWindow; const currentMonitor = window.__currentMonitor;" +
-    "const LogicalSize = window.__LogicalSize;" +
-    "const LogicalPosition = window.__LogicalPosition;" +
+    "const getCurrentWindow = window.__getCurrentWindow;" +
     "const { readCloudSettings, writeCloudSettings } = window.__cloudSettings;\n" + js);
   await tick();
   dom.window.document.querySelector("#floating-creature").click();
@@ -89,7 +84,8 @@ test("pet click opens the adjacent Imagination Cloud, routes to the selected loc
   const cloud = dom.window.document.querySelector("#imagination-cloud");
   assert.equal(surface.classList.contains("cloud-open"), true);
   assert.equal(cloud.hidden, false);
-  assert.equal(sizing.size.width, 740);
+  assert.deepEqual(layouts, [{ expanded: true, side: "auto" }]);
+  assert.equal(surface.dataset.cloudSide, "left");
   assert.equal(dom.window.document.querySelector("[data-cloud-toggle]").getAttribute("aria-expanded"), "true");
 
   dom.window.document.querySelector("[data-cloud-settings-toggle]").click();
@@ -101,6 +97,7 @@ test("pet click opens the adjacent Imagination Cloud, routes to the selected loc
 
   const specialist = dom.window.document.querySelector("#cloud-specialist");
   assert.equal(specialist.querySelector('option[value="LAXII"]').disabled, true);
+  assert.match(specialist.querySelector('option[value="GANGZII"]').textContent, /^GANZII/);
   specialist.value = "GIFTZ";
   specialist.dispatchEvent(new dom.window.Event("change"));
   const prompt = dom.window.document.querySelector("#cloud-prompt");
@@ -117,7 +114,7 @@ test("pet click opens the adjacent Imagination Cloud, routes to the selected loc
   await tick();
   assert.equal(surface.classList.contains("cloud-open"), false);
   assert.equal(cloud.hidden, true);
-  assert.equal(sizing.size.width, 340);
+  assert.deepEqual(layouts.at(-1), { expanded: false, side: "left" });
   if (focusCallback) focusCallback({ payload: false });
   dom.window.close();
 });

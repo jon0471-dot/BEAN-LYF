@@ -7,4 +7,4 @@ class KnowledgeDomainParserTests(unittest.TestCase):
      assert r is not None and r.status=="draft"
      assert "https://creativecommons.org/publicdomain/mark/1.0/" in r.content
      assert r.canonical_url.endswith("/example-item")
-
+     self.assertEqual(r.published_at, "1930-01-01")

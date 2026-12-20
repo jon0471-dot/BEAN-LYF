@@ -1,0 +1,18 @@
+[package]
+name = "bean-brain"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.90"
+publish = false
+
+[dependencies]
+anyhow = "1"
+time = { version = "0.3", features = ["formatting","parsing","local-offset","macros"] }
+rusqlite = { version = "=0.44.0", features = ["fallible_uint","bundled", "backup"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+url = "2"
+
+[dev-dependencies]
+tempfile = "3"

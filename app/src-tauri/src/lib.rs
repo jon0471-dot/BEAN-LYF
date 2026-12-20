@@ -1,13 +1,10 @@
 use std::{
     fs,
-    io::{BufRead, BufReader, Read, Write},
+    io::Write,
     path::{Path, PathBuf},
-    process::{Child, ChildStdin, Command, Stdio},
-    sync::{mpsc, Arc, Mutex},
-    time::Duration,
+    sync::Mutex,
 };
 
-use chrono::{SecondsFormat, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 #[cfg(desktop)]
@@ -18,13 +15,16 @@ mod artwork;
 mod collection;
 mod creator;
 mod creator_store;
+mod desktop_control;
+mod expressions;
 mod pet_life;
 
-// The only bridge is a private child pipe. Never bind a desktop HTTP listener.
-const AI_MAX_LINE: u64 = 65536;
-const AI_STDERR_LOG_MAX_BYTES: u64 = 4 * 1024 * 1024;
-// Keep this allowlist synchronized with DesktopProtocol's bounded JSONL methods.
-// Method names are forwarded unchanged; the Python worker validates every request.
+mod agent;
+mod hardware;
+#[cfg(test)]
+mod legacy_protocol;
+mod recovery;
+
 const AI_ALLOWED_METHODS: &[&str] = &[
     "status",
     "specialists.list",
@@ -43,413 +43,6 @@ const AI_ALLOWED_METHODS: &[&str] = &[
     "image.cancel",
     "image.close",
 ];
-struct AiChild {
-    child: Child,
-    input: Option<ChildStdin>,
-    output: mpsc::Receiver<Vec<u8>>,
-    first_response: bool,
-}
-
-impl AiChild {
-    fn is_running(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
-    }
-}
-
-fn discard_exited_worker(worker: &mut Option<AiChild>) -> bool {
-    let exited = worker.as_mut().is_some_and(|current| !current.is_running());
-    if exited {
-        worker.take();
-    }
-    exited
-}
-
-fn ensure_worker<F>(worker: &mut Option<AiChild>, launch: F) -> Result<&mut AiChild, String>
-where
-    F: FnOnce() -> Result<AiChild, String>,
-{
-    discard_exited_worker(worker);
-    if worker.is_none() {
-        *worker = Some(launch()?);
-    }
-    worker
-        .as_mut()
-        .ok_or_else(|| "Local RIISHE worker could not be started".to_string())
-}
-
-fn exchange_worker_request(
-    current: &mut AiChild,
-    id: &str,
-    encoded: &[u8],
-) -> Result<serde_json::Value, String> {
-    let input = current
-        .input
-        .as_mut()
-        .ok_or_else(|| "Worker input closed".to_string())?;
-    input
-        .write_all(encoded)
-        .and_then(|_| input.write_all(b"\n"))
-        .and_then(|_| input.flush())
-        .map_err(|_| "Worker disconnected".to_string())?;
-
-    let wait = if current.first_response {
-        Duration::from_secs(120)
-    } else {
-        Duration::from_secs(15)
-    };
-    let line = current
-        .output
-        .recv_timeout(wait)
-        .map_err(|_| "Worker timed out or disconnected".to_string())?;
-    current.first_response = false;
-    parse_worker_response(&line, id)
-}
-
-fn exchange_worker_slot(
-    worker: &mut Option<AiChild>,
-    id: &str,
-    encoded: &[u8],
-) -> Result<serde_json::Value, String> {
-    let result = match worker.as_mut() {
-        Some(current) => exchange_worker_request(current, id, encoded),
-        None => return Err("Local RIISHE worker is not installed".to_string()),
-    };
-    if result.is_err() {
-        worker.take();
-    }
-    result
-}
-
-fn parse_worker_response(line: &[u8], expected_id: &str) -> Result<serde_json::Value, String> {
-    if line.len() as u64 > AI_MAX_LINE || line.last() != Some(&b'\n') {
-        return Err("Worker protocol limit or disconnect".to_string());
-    }
-    let reply: serde_json::Value =
-        serde_json::from_slice(line).map_err(|_| "Worker response was invalid".to_string())?;
-    if reply.get("id").and_then(|value| value.as_str()) != Some(expected_id) {
-        return Err("Worker response ID mismatch".to_string());
-    }
-    reply
-        .get("result")
-        .cloned()
-        .ok_or_else(|| "Worker response missing result".to_string())
-}
-
-fn copy_bounded_stderr<R: Read, W: Write>(
-    reader: &mut R,
-    writer: &mut W,
-    maximum_bytes: u64,
-) -> u64 {
-    let mut buffer = [0_u8; 8192];
-    let mut written = 0_u64;
-    let mut writer_open = true;
-
-    loop {
-        let read = match reader.read(&mut buffer) {
-            Ok(0) | Err(_) => break,
-            Ok(read) => read,
-        };
-        if !writer_open || written >= maximum_bytes {
-            continue;
-        }
-        let count = read.min((maximum_bytes - written) as usize);
-        if count == 0 {
-            continue;
-        }
-        if writer.write_all(&buffer[..count]).is_ok() {
-            written += count as u64;
-        } else {
-            // Keep draining the child's pipe even when the log file becomes unwritable.
-            writer_open = false;
-        }
-    }
-
-    if writer_open {
-        let _ = writer.flush();
-    }
-    written
-}
-
-fn open_worker_stderr_log(path: &Path) -> Option<fs::File> {
-    // Never open a pre-existing path with truncate: a symlink can be swapped in
-    // after symlink_metadata and before open. Remove only the directory entry,
-    // then use create_new so the final open itself refuses symlinks and races.
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if !metadata.file_type().is_file() => return None,
-        Ok(_) => fs::remove_file(path).ok()?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return None,
-    }
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .ok()
-}
-
-impl Drop for AiChild {
-    fn drop(&mut self) {
-        // EOF asks Python to cancel inference and close the shared runtime.
-        self.input.take();
-        for _ in 0..50 {
-            if matches!(self.child.try_wait(), Ok(Some(_))) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-struct AiState {
-    worker: Arc<Mutex<Option<AiChild>>>,
-}
-
-fn launch_ai_worker(app: &AppHandle, data_dir: &Path) -> Result<AiChild, String> {
-    let ai_dir = data_dir.join("ai");
-    fs::create_dir_all(ai_dir.join("models")).map_err(|e| e.to_string())?;
-    let resource_dir = app.path().resource_dir().map_err(|e| e.to_string())?;
-    let bundled = resource_dir.join("riishe-worker.exe");
-    // Development override is deliberately unavailable in release builds.
-    #[cfg(debug_assertions)]
-    let executable = std::env::var_os("BEAN_RIISHE_DEV_PYTHON")
-        .map(PathBuf::from)
-        .unwrap_or(bundled);
-    #[cfg(not(debug_assertions))]
-    let executable = bundled;
-    if !executable.is_file() {
-        return Err("Install the local RIISHE worker before enabling chat".to_string());
-    }
-    let log_path = ai_dir.join("worker-stderr.log");
-    // A new launch starts a fresh log. Failure to open it never disables the worker:
-    // the stderr pipe is still drained and discarded so the child cannot block.
-    let stderr_log = open_worker_stderr_log(&log_path);
-    let mut cmd = Command::new(executable);
-    // Do not leak cloud keys, API credentials or arbitrary Python startup hooks.
-    cmd.env_clear();
-    for key in [
-        "PATH",
-        "SYSTEMROOT",
-        "WINDIR",
-        "TEMP",
-        "TMP",
-        "USERPROFILE",
-        "LOCALAPPDATA",
-        "APPDATA",
-        "HOME",
-        "LANG",
-    ] {
-        if let Some(value) = std::env::var_os(key) {
-            cmd.env(key, value);
-        }
-    }
-    cmd.env("PYTHONNOUSERSITE", "1");
-    #[cfg(debug_assertions)]
-    if std::env::var_os("BEAN_RIISHE_DEV_PYTHON").is_some() {
-        cmd.arg("-m").arg("bean_ai.desktop_ipc");
-        cmd.current_dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
-    }
-    cmd.arg("--data-dir")
-        .arg(ai_dir.join("platform"))
-        .arg("--model-dir")
-        .arg(ai_dir.join("models"));
-    // The reviewed Windows installer uses LOCALAPPDATA/BEAN-LYF/models,
-    // whereas Tauri's app_data_dir is a different directory. Discover both;
-    // never move or delete the owner's existing model or companion data.
-    #[cfg(windows)]
-    let legacy_root = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .map(|path| path.join("BEAN-LYF"));
-    #[cfg(not(windows))]
-    let legacy_root: Option<PathBuf> = None;
-    if let Some(models) = legacy_root.as_ref().map(|root| root.join("models")) {
-        if models.is_dir() && !models.is_symlink() {
-            cmd.arg("--model-dir").arg(models);
-        }
-    }
-    // LAXII is opt-in: require separately installed local files and exact executable hash.
-    // Missing or invalid image setup is ignored and must not affect RIISHE worker startup.
-    let image_cli = ai_dir.join("runtime").join("sd-cli.exe");
-    let image_lock = ai_dir.join("laxii").join("image-model-lock.json");
-    let image_hash = ai_dir.join("laxii").join("sd-cli.sha256");
-    let image_files_valid = [
-        (&image_cli, 512 * 1024 * 1024),
-        (&image_lock, 8192),
-        (&image_hash, 128),
-    ]
-    .iter()
-    .all(|(path, limit)| {
-        fs::symlink_metadata(path)
-            .map(|meta| meta.file_type().is_file() && meta.len() <= *limit)
-            .unwrap_or(false)
-    });
-    if image_files_valid {
-        if let Ok(digest) = fs::read_to_string(&image_hash) {
-            let digest = digest.trim();
-            if digest.len() == 64
-                && digest
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            {
-                cmd.arg("--image-cli")
-                    .arg(&image_cli)
-                    .arg("--image-cli-sha256")
-                    .arg(digest)
-                    .arg("--image-lock")
-                    .arg(&image_lock)
-                    .arg("--image-mode")
-                    .arg("cpu");
-            }
-        }
-    }
-    let runtime = ai_dir.join("runtime").join("llama-server.exe");
-    let legacy_runtime = legacy_root.map(|root| {
-        root.join("runtime-source/llama.cpp-b12854/build/bin/Release/llama-server.exe")
-    });
-    if runtime.is_file() && !runtime.is_symlink() {
-        cmd.arg("--llama-server").arg(runtime);
-    } else if let Some(path) = legacy_runtime.filter(|path| path.is_file() && !path.is_symlink()) {
-        cmd.arg("--llama-server").arg(path);
-    } else {
-        let cli = ai_dir.join("runtime").join("llama-cli.exe");
-        if cli.is_file() && !cli.is_symlink() {
-            cmd.arg("--llama-cli").arg(cli);
-        }
-    }
-    cmd.env("BEAN_RIISHE_PROVIDER", "local")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = cmd
-        .spawn()
-        .map_err(|_| "Could not start the local RIISHE worker".to_string())?;
-    let input = match child.stdin.take() {
-        Some(input) => input,
-        None => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("Worker stdin unavailable".to_string());
-        }
-    };
-    let stdout = match child.stdout.take() {
-        Some(stdout) => stdout,
-        None => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("Worker stdout unavailable".to_string());
-        }
-    };
-    let stderr = match child.stderr.take() {
-        Some(stderr) => stderr,
-        None => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("Worker stderr unavailable".to_string());
-        }
-    };
-
-    if std::thread::Builder::new()
-        .name("bean-lyf-riishe-stderr".to_string())
-        .spawn(move || {
-            if let Some(mut log) = stderr_log {
-                let _ = copy_bounded_stderr(
-                    &mut std::io::BufReader::new(stderr),
-                    &mut log,
-                    AI_STDERR_LOG_MAX_BYTES,
-                );
-            } else {
-                let mut sink = std::io::sink();
-                let _ = copy_bounded_stderr(
-                    &mut std::io::BufReader::new(stderr),
-                    &mut sink,
-                    AI_STDERR_LOG_MAX_BYTES,
-                );
-            }
-        })
-        .is_err()
-    {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err("Could not start worker stderr capture".to_string());
-    }
-
-    let (sender, output) = mpsc::sync_channel(2);
-    if std::thread::Builder::new()
-        .name("bean-lyf-riishe-stdout".to_string())
-        .spawn(move || {
-            let mut reader = BufReader::new(stdout);
-            loop {
-                let mut line = Vec::new();
-                let read = reader
-                    .by_ref()
-                    .take(AI_MAX_LINE + 1)
-                    .read_until(b'\n', &mut line);
-                match read {
-                    Ok(0) | Err(_) => break,
-                    Ok(size) => {
-                        if sender.send(line).is_err() || size as u64 > AI_MAX_LINE {
-                            break;
-                        }
-                    }
-                }
-            }
-        })
-        .is_err()
-    {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err("Could not start worker stdout capture".to_string());
-    }
-    Ok(AiChild {
-        child,
-        input: Some(input),
-        output,
-        first_response: true,
-    })
-}
-
-#[tauri::command]
-async fn riishe_request(
-    method: String,
-    params: serde_json::Value,
-    app: AppHandle,
-    state: State<'_, AiState>,
-    app_state: State<'_, AppState>,
-) -> Result<serde_json::Value, String> {
-    if !AI_ALLOWED_METHODS.contains(&method.as_str()) || !params.is_object() {
-        return Err("Unsupported RIISHE request".into());
-    }
-    #[cfg(not(desktop))]
-    {
-        // Android intentionally has no Windows Python worker bundle or inference runtime.
-        // Keep the mobile shell local/offline without attempting to launch a desktop binary.
-        let _ = (&app, &state, &app_state);
-        return Err("RIISHE local inference is not configured for this platform".to_string());
-    }
-
-    #[cfg(desktop)]
-    {
-        let worker = state.worker.clone();
-        let data_dir = app_state.data_dir.clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            let id = Uuid::new_v4().to_string();
-            let frame = serde_json::json!({"id": id, "method": method, "params": params});
-            let encoded = serde_json::to_vec(&frame).map_err(|_| "Invalid request".to_string())?;
-            if encoded.len() >= AI_MAX_LINE as usize {
-                return Err("RIISHE request too large".into());
-            }
-
-            let mut guard = worker
-                .lock()
-                .map_err(|_| "Worker lock unavailable".to_string())?;
-            ensure_worker(&mut guard, || launch_ai_worker(&app, &data_dir)).map(|_| ())?;
-            exchange_worker_slot(&mut guard, &id, &encoded)
-        })
-        .await
-        .map_err(|_| "Worker request interrupted".to_string())?
-    }
-}
-
 struct AppState {
     connection: Mutex<Connection>,
     data_dir: PathBuf,
@@ -493,7 +86,11 @@ struct LocalStatus {
 }
 
 fn timestamp() -> String {
-    Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
+    time::OffsetDateTime::now_utc()
+        .format(time::macros::format_description!(
+            "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]Z"
+        ))
+        .expect("UTC time is representable")
 }
 
 fn bounded_text(value: String, field: &str, max_chars: usize) -> Result<String, String> {
@@ -548,9 +145,17 @@ pub(crate) fn validate_required_columns(
 }
 
 fn open_database(data_dir: &Path) -> Result<Connection, Box<dyn std::error::Error>> {
+    agent::safe_path(data_dir)?;
     fs::create_dir_all(data_dir)?;
+    for suffix in ["", "-journal", "-wal", "-shm"] {
+        agent::safe_path(&data_dir.join(format!("bean-lyf.sqlite3{suffix}")))?;
+    }
     let database_path = data_dir.join("bean-lyf.sqlite3");
-    let connection = Connection::open(database_path)?;
+    let connection = Connection::open_with_flags(
+        database_path,
+        rusqlite::OpenFlags::default() | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
+    connection.execute_batch("PRAGMA trusted_schema=OFF;")?;
     let schema_version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     if schema_version > 4 {
         return Err(
@@ -1376,7 +981,11 @@ fn verify_and_publish_database_snapshot(pending: &Path, destination: &Path) -> R
 #[tauri::command]
 fn create_database_snapshot(connection: &Connection, backup_dir: &Path) -> Result<PathBuf, String> {
     fs::create_dir_all(backup_dir).map_err(|error| error.to_string())?;
-    let stamp = Utc::now().format("%Y%m%d-%H%M%S-%f");
+    let stamp = time::OffsetDateTime::now_utc()
+        .format(time::macros::format_description!(
+            "[year][month][day]-[hour][minute][second]-[subsecond digits:9]"
+        ))
+        .map_err(|e| e.to_string())?;
     let unique = Uuid::new_v4();
     let file_name = format!("bean-lyf-database-{stamp}-{unique}.sqlite3");
     let path = backup_dir.join(&file_name);
@@ -1402,7 +1011,8 @@ fn create_local_database_backup(state: State<'_, AppState>) -> Result<String, St
         .connection
         .lock()
         .map_err(|_| "database lock poisoned".to_string())?;
-    let path = create_database_snapshot(&connection, &state.data_dir.join("backups"))?;
+    let path =
+        create_database_snapshot(&connection, &recovery::backup_directory(&state.data_dir)?)?;
     Ok(path.to_string_lossy().into_owned())
 }
 
@@ -1425,13 +1035,20 @@ fn create_companion_backup(state: State<'_, AppState>) -> Result<String, String>
             .map_err(|_| "database lock poisoned".to_string())?;
         read_companions(&connection)?
     };
-    let backup_dir = state.data_dir.join("backups");
-    let stamp = Utc::now().format("%Y%m%d-%H%M%S-%f");
+    let backup_dir = recovery::backup_directory(&state.data_dir)?;
+    let stamp = time::OffsetDateTime::now_utc()
+        .format(time::macros::format_description!(
+            "[year][month][day]-[hour][minute][second]-[subsecond digits:9]"
+        ))
+        .map_err(|e| e.to_string())?;
     let file_name = format!("companions-{stamp}-{}.json", Uuid::new_v4());
     let bytes = companion_backup_package(companions)?;
     let path = write_backup_file(&backup_dir, &file_name, &bytes)?;
     Ok(path.to_string_lossy().into_owned())
 }
+
+#[cfg(desktop)]
+mod companion_window;
 
 #[cfg(desktop)]
 const COMPANION_POSITION: &str = "companion.window.position";
@@ -1505,14 +1122,22 @@ fn set_companion_always_on_top(
 #[cfg(desktop)]
 #[tauri::command]
 async fn open_companion_window(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let (position, on_top) = {
+    let (position, size, on_top) = {
         let db = state
             .connection
             .lock()
             .map_err(|_| "database lock poisoned".to_string())?;
-        (companion_position(&db), companion_on_top(&db))
+        (
+            companion_position(&db),
+            companion_window::saved_size(&db),
+            companion_on_top(&db),
+        )
     };
     if let Some(window) = app.get_webview_window("companion") {
+        window
+            .set_ignore_cursor_events(false)
+            .map_err(|e| e.to_string())?;
+        companion_window::set_layout(&window, false, "auto")?;
         window.show().map_err(|error| error.to_string())?;
         window
             .set_always_on_top(on_top)
@@ -1523,30 +1148,67 @@ async fn open_companion_window(app: AppHandle, state: State<'_, AppState>) -> Re
             .map_err(|error| error.to_string())?;
         return Ok(());
     }
-    let mut builder =
+    companion_window::prepare(&app)?;
+    let window =
         WebviewWindowBuilder::new(&app, "companion", WebviewUrl::App("companion.html".into()))
             .title("BEAN LYF Companion")
-            .inner_size(340.0, 390.0)
+            .visible(false)
+            .inner_size(size.width, size.height)
             .min_inner_size(280.0, 320.0)
             .resizable(true)
             .decorations(false)
             .transparent(true)
             .always_on_top(on_top)
             .skip_taskbar(true)
-            .shadow(false);
-    if let Some((x, y)) = position {
-        builder = builder.position(x as f64, y as f64);
+            .shadow(false)
+            .build()
+            .map_err(|error| error.to_string())?;
+    if let Err(error) = companion_window::restore(&window, position, size) {
+        let _ = window.close();
+        return Err(error);
     }
-    builder
-        .build()
-        .map(|_| ())
-        .map_err(|error| error.to_string())
+    window.show().map_err(|error| error.to_string())
 }
 
 #[cfg(not(desktop))]
 #[tauri::command]
 async fn open_companion_window(_app: AppHandle, _state: State<'_, AppState>) -> Result<(), String> {
     Err("The floating companion window is a desktop feature".to_string())
+}
+
+#[tauri::command]
+fn set_companion_layout(
+    window: tauri::WebviewWindow,
+    expanded: bool,
+    side: String,
+) -> Result<String, String> {
+    #[cfg(desktop)]
+    {
+        companion_window::set_layout(&window, expanded, &side)
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (window, expanded, side);
+        Err("Floating windows require the desktop app".into())
+    }
+}
+
+#[tauri::command]
+fn set_companion_click_through(window: tauri::WebviewWindow, enabled: bool) -> Result<(), String> {
+    #[cfg(desktop)]
+    {
+        if window.label() != "companion" {
+            return Err("Only the companion window can change click-through".into());
+        }
+        window
+            .set_ignore_cursor_events(enabled)
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (window, enabled);
+        Err("Floating windows require the desktop app".into())
+    }
 }
 
 #[cfg(desktop)]
@@ -1560,6 +1222,7 @@ fn open_main_window(app: AppHandle, page: Option<String>) -> Result<(), String> 
     // Only fixed built-in navigation is allowed; no page string becomes executable JS.
     let event = match page.as_deref() {
         Some("riishe") => Some("window.dispatchEvent(new Event('bean-open-riishe'))"),
+        Some("desktop") => Some("window.dispatchEvent(new Event('bean-open-desktop'))"),
         Some("settings") => Some("window.dispatchEvent(new Event('bean-open-settings'))"),
         _ => None,
     };
@@ -1667,21 +1330,15 @@ fn set_pet_home_theme(
     pet_life::set_home_theme(&connection, &companion_id, &theme)
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
+fn desktop_builder(isolated: Option<PathBuf>) -> tauri::Builder<tauri::Wry> {
     let builder = tauri::Builder::default()
-        .setup(|app| {
-            let data_dir = app.path().app_data_dir()?;
+        .setup(move |app| {
+            let data_dir = match isolated {
+                Some(dir) => dir,
+                None => app.path().app_data_dir()?,
+            };
             let connection = open_database(&data_dir)?;
-            #[cfg(desktop)]
-            let ai_worker = launch_ai_worker(app.handle(), &data_dir).ok();
-            // The bundled desktop Python worker is not an Android executable.
-            // Android inference will use a separately validated native runtime.
-            #[cfg(not(desktop))]
-            let ai_worker: Option<AiChild> = None;
-            app.manage(AiState {
-                worker: Arc::new(Mutex::new(ai_worker)),
-            });
+            app.manage(agent::Runtime::new(&data_dir)?);
             app.manage(AppState {
                 connection: Mutex::new(connection),
                 data_dir,
@@ -1706,11 +1363,36 @@ pub fn run() {
             open_main_window,
             close_companion_window,
             set_companion_always_on_top,
+            expressions::expression_cues,
+            set_companion_layout,
+            set_companion_click_through,
+            desktop_control::desktop_action,
+            desktop_control::plan::desktop_plan,
+            desktop_control::plan::desktop_run_plan,
+            desktop_control::desktop_stop,
             pet_life_state,
             pet_life_action,
             set_pet_routine,
             set_pet_home_theme,
-            riishe_request,
+            hardware::hardware_status,
+            recovery::list_backups,
+            recovery::restore_backup,
+            agent::riishe_request,
+            agent::knowledge_search,
+            agent::reference::reference_generate,
+            agent::project::project_create,
+            agent::project::project_list,
+            agent::project::project_open,
+            agent::project::project_check,
+            agent::project::project_export,
+            agent::project::project_stop,
+            agent::conversation::voice_activity,
+            agent::conversation::voice_reply,
+            agent::media::voice_transcribe,
+            agent::media::voice_synthesize,
+            agent::media::voice_stop,
+            agent::media::portrait_export,
+            agent::media::export_stop,
             artwork_state,
             artwork_preview,
             portrait_preview,
@@ -1728,22 +1410,16 @@ pub fn run() {
             creator_delete_brief
         ]);
     #[cfg(desktop)]
-    let builder = builder.on_window_event(|window, event| {
-            if window.label() != "companion" { return; }
-            if let tauri::WindowEvent::Moved(position) = event {
-                if !(-20000..=20000).contains(&position.x) || !(-20000..=20000).contains(&position.y) { return; }
-                if let Some(state) = window.app_handle().try_state::<AppState>() {
-                    if let Ok(db) = state.connection.lock() {
-                        let value = serde_json::json!([position.x, position.y]).to_string();
-                        let _ = db.execute("INSERT INTO settings(key,value,updated_at) VALUES (?1,?2,?3)
-                            ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at
-                            WHERE settings.value <> excluded.value",
-                            params![COMPANION_POSITION, value, timestamp()]);
-                    }
-                }
-            }
-    });
+    let builder = builder.on_window_event(companion_window::on_event);
     builder
+}
+
+#[cfg(all(test, windows))]
+mod windows_acceptance;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    desktop_builder(None)
         .run(tauri::generate_context!())
         .expect("BEAN LYF desktop runtime failed");
 }
@@ -1753,173 +1429,6 @@ mod tests {
     use std::io::Write;
 
     use super::{bounded_text, record_interaction_state, set_resting_state, validate_accent};
-
-    #[test]
-    fn worker_stderr_capture_is_capped_and_drains_all_input() {
-        use std::io::Cursor;
-
-        let input = vec![b'x'; 1024];
-        let mut reader = Cursor::new(input.clone());
-        let mut output = Vec::new();
-
-        let written = super::copy_bounded_stderr(&mut reader, &mut output, 37);
-
-        assert_eq!(written, 37);
-        assert_eq!(output, vec![b'x'; 37]);
-        assert_eq!(reader.position(), input.len() as u64);
-    }
-
-    #[test]
-    fn worker_stderr_capture_keeps_draining_after_log_write_failure() {
-        use std::io::Cursor;
-
-        struct BrokenWriter;
-        impl Write for BrokenWriter {
-            fn write(&mut self, _buffer: &[u8]) -> std::io::Result<usize> {
-                Err(std::io::Error::other("injected log write failure"))
-            }
-
-            fn flush(&mut self) -> std::io::Result<()> {
-                Err(std::io::Error::other("injected log flush failure"))
-            }
-        }
-
-        let input = vec![b'e'; 256];
-        let mut reader = Cursor::new(input.clone());
-        let mut writer = BrokenWriter;
-
-        let written = super::copy_bounded_stderr(&mut reader, &mut writer, 128);
-
-        assert_eq!(written, 0);
-        assert_eq!(
-            reader.position(),
-            input.len() as u64,
-            "stderr pipe must be drained even if the log file becomes unwritable"
-        );
-    }
-
-    #[test]
-    fn worker_stderr_log_is_truncated_on_launch_and_refuses_directory_targets() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("worker-stderr.log");
-        std::fs::write(&path, b"previous unbounded log").unwrap();
-
-        let mut log = super::open_worker_stderr_log(&path).unwrap();
-        log.write_all(b"current worker").unwrap();
-        drop(log);
-
-        assert_eq!(std::fs::read(&path).unwrap(), b"current worker");
-        let directory_target = root.path().join("log-directory");
-        std::fs::create_dir(&directory_target).unwrap();
-        assert!(super::open_worker_stderr_log(&directory_target).is_none());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn worker_stderr_log_refuses_symlinks_without_truncating_their_targets() {
-        use std::os::unix::fs::symlink;
-
-        let root = tempfile::tempdir().unwrap();
-        let target = root.path().join("outside.log");
-        let link = root.path().join("worker-stderr.log");
-        std::fs::write(&target, b"preserve this file").unwrap();
-        symlink(&target, &link).unwrap();
-
-        assert!(super::open_worker_stderr_log(&link).is_none());
-        assert_eq!(std::fs::read(&target).unwrap(), b"preserve this file");
-        assert!(std::fs::symlink_metadata(&link)
-            .unwrap()
-            .file_type()
-            .is_symlink());
-    }
-
-    #[test]
-    fn worker_response_accepts_only_framed_matching_ids_and_results() {
-        let mut framed = br#"{"id":"request-1","result":{"ok":true}}"#.to_vec();
-        framed.push(b'\n');
-        let parsed = super::parse_worker_response(&framed, "request-1").unwrap();
-        assert!(parsed["ok"].as_bool().unwrap());
-
-        assert!(super::parse_worker_response(b"{not-json}\\n", "request-1").is_err());
-        assert!(super::parse_worker_response(
-            br#"{"id":"another-request","result":{}}"#,
-            "request-1"
-        )
-        .is_err());
-        assert!(super::parse_worker_response(br#"{"id":"request-1"}"#, "request-1").is_err());
-        assert!(super::parse_worker_response(
-            &vec![b'x'; super::AI_MAX_LINE as usize + 1],
-            "request-1"
-        )
-        .is_err());
-    }
-
-    #[test]
-    fn lazy_worker_start_retries_after_a_previous_startup_failure() {
-        let mut worker = None;
-        let attempts = std::cell::Cell::new(0);
-        for _ in 0..2 {
-            let result = super::ensure_worker(&mut worker, || {
-                attempts.set(attempts.get() + 1);
-                Err("injected worker startup failure".to_string())
-            });
-            assert!(result.is_err());
-            assert!(worker.is_none());
-        }
-        assert_eq!(attempts.get(), 2);
-    }
-
-    #[cfg(windows)]
-    fn completed_test_worker() -> super::AiChild {
-        let mut child = std::process::Command::new("cmd.exe")
-            .args(["/C", "exit", "0"])
-            .spawn()
-            .unwrap();
-        child.wait().unwrap();
-        let (_sender, output) = std::sync::mpsc::sync_channel(1);
-        super::AiChild {
-            child,
-            input: None,
-            output,
-            first_response: false,
-        }
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn exited_worker_is_discarded_before_next_request() {
-        let mut worker = Some(completed_test_worker());
-
-        assert!(super::discard_exited_worker(&mut worker));
-        assert!(worker.is_none());
-        assert!(!super::discard_exited_worker(&mut worker));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn protocol_failure_retires_worker_instead_of_reusing_stale_pipes() {
-        let mut worker = Some(completed_test_worker());
-
-        let result = super::exchange_worker_slot(&mut worker, "request-1", b"{}");
-
-        assert!(result.is_err());
-        assert!(
-            worker.is_none(),
-            "worker must be discarded when a request cannot use its protocol pipe"
-        );
-    }
-
-    #[test]
-    fn tauri_worker_bridge_allows_shared_specialist_gateway_methods() {
-        assert!(super::AI_ALLOWED_METHODS.contains(&"specialists.list"));
-        assert!(super::AI_ALLOWED_METHODS.contains(&"specialist.chat.start"));
-        assert!(super::AI_ALLOWED_METHODS.contains(&"chat.start"));
-        assert!(super::AI_ALLOWED_METHODS.contains(&"image.generate.start"));
-        assert!(super::AI_ALLOWED_METHODS.contains(&"image.poll"));
-        assert!(super::AI_ALLOWED_METHODS.contains(&"image.cancel"));
-        assert!(super::AI_ALLOWED_METHODS.contains(&"image.close"));
-        assert!(!super::AI_ALLOWED_METHODS.contains(&"shell.execute"));
-    }
 
     #[test]
     fn free_collection_adoption_preserves_existing_identity_and_restores_selection() {

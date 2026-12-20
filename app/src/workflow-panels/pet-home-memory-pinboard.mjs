@@ -1,7 +1,7 @@
 import { readWorkflowPanelState, writeWorkflowPanelState } from "../workflow-panel-storage.mjs";
 const id = "pet-home-memory-pinboard";
 function render() {
-  return '<details class="workflow-panel" data-panel-id="' + id + '"><summary><strong>Memory pinboard</strong><span>Keep the little moments you want to remember</span></summary><div class="workflow-panel-body"><label class="workflow-panel-field">New note<input type="text" maxlength="180" data-memory-pin-input placeholder="A favourite moment…"></label><div class="workflow-panel-actions"><button type="button" data-memory-pin-add>Pin memory note</button><span class="workflow-panel-status" data-memory-pin-count>0 pinned notes</span></div><ul data-memory-pin-list></ul></div></details>';
+  return '<details class="workflow-panel" data-panel-id="' + id + '"><summary><strong>Memory pinboard</strong><span>Keep the little moments you want to remember</span></summary><div class="workflow-panel-body"><label class="workflow-panel-field">New note<input type="text" maxlength="180" data-memory-pin-input placeholder="A favourite moment…"></label><div class="workflow-panel-actions"><button type="button" data-memory-pin-add>Pin memory note</button><span class="workflow-panel-status" data-memory-pin-count>0 of 20 pinned notes</span></div><ul data-memory-pin-list></ul></div></details>';
 }
 function mount(root, context) {
   const input = root.querySelector("[data-memory-pin-input]");

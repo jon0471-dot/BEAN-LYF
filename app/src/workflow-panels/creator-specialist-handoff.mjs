@@ -23,8 +23,8 @@ function mount(root, context) {
       "LAXII · Prepare a consistent 2D character portrait and a small set of visual variations.",
       "GIFTZ · Define bounded companion behaviours and permission-safe interaction rules.",
       "JAZMII · Propose expressive, lightweight idle and reaction motion.",
-      "NIIKI · Suggest optional effects only where they support the character.",
-      "GANGZII · Propose a restrained voice and sound identity.",
+      "NIIKI · Plan the character’s 3D shape, materials and rig.",
+      "GANZII · Propose a restrained voice and sound identity.",
       "",
       "Constraints: keep the character identity stable; do not invent user approvals; keep all assets local."
     ].join("\n");
