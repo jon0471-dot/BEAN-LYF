@@ -1337,6 +1337,23 @@ fn desktop_builder(isolated: Option<PathBuf>) -> tauri::Builder<tauri::Wry> {
                 Some(dir) => dir,
                 None => app.path().app_data_dir()?,
             };
+            // Android's framework may supply filesDir through /data/user/0,
+            // a system alias for /data/data. Resolve the OS-owned prefix once.
+            // Keep the app directory and every child subject to safe_path and
+            // SQLite NOFOLLOW, just as on desktop.
+            #[cfg(target_os = "android")]
+            let data_dir = {
+                let package = data_dir
+                    .parent()
+                    .ok_or("Missing Android package directory")?;
+                let leaf = data_dir
+                    .file_name()
+                    .ok_or("Missing Android files directory")?;
+                if fs::symlink_metadata(package)?.is_symlink() {
+                    return Err("Linked Android package directory".into());
+                }
+                fs::canonicalize(package)?.join(leaf)
+            };
             let connection = open_database(&data_dir)?;
             app.manage(agent::Runtime::new(&data_dir)?);
             app.manage(AppState {
