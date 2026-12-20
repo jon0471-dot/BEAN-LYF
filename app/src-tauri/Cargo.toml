@@ -43,6 +43,7 @@ windows = { version = "=0.62.2", features = [
 ] }
 
 [dev-dependencies]
+bean-profile = { path = "crates/bean-profile" }
 tauri = { version = "2", features = ["test"] }
 
 [profile.dev.package.sha2]

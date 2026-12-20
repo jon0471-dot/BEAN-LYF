@@ -32,7 +32,7 @@ In **Settings**, choose **Find snapshots**, select a snapshot, confirm the selec
 
 Only standard application snapshot filenames in `backups` qualify. The restore code checks the directory chain and rejects symbolic links, Windows reparse points, alternate streams, path traversal and unsupported database versions. A staged copy must match the source length and SHA-256 digest and pass SQLite integrity, foreign key and required-table checks for schema versions 1–4. Matching the digest proves copy fidelity only. Use snapshots from a trusted local source.
 
-This snapshot covers the companion SQLite database. External portraits, model assets, knowledge, AI conversations and exported projects live separately and require their own backups. Portable JSON companion exports are a different format.
+This snapshot covers the companion SQLite database. For generated portraits, knowledge, saved AI conversations, projects and local outputs, use the [offline profile backup](PROFILE_BACKUP.md) after closing the app. Preserve models and externally stored assets separately. Portable JSON companion exports are a different format.
 
 ## Check resources
 

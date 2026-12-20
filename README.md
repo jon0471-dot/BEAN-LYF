@@ -12,7 +12,7 @@ The standalone desktop app is built in `app/` with:
 - TypeScript, Vite, HTML and CSS for the application interface.
 - Rust for RIISHE 0611, local inference, desktop controls, data validation, knowledge retrieval and project exports.
 - SQLite for local companion identities and activity.
-- The Rust workspace in [app/src-tauri](app/src-tauri/) contains the desktop, bean-models and bean-brain crates. Python remains available for the existing data connectors and legacy tools.
+- The Rust workspace in [app/src-tauri](app/src-tauri/) contains the desktop, bean-models, bean-brain and bean-profile crates. Python remains available for the existing data connectors and legacy tools.
 
 The old Godot/game-engine application, scenes, scripts, engine-specific test suite, feasibility project and Godot CI workflow have been removed from the active repository tree. The previous versions remain recoverable from Git history; they are not application dependencies.
 
@@ -67,7 +67,7 @@ The compact Qwen profile serves both RIISHE and GIFTZ. LAXII uses SD 1.5. GANZII
 
 ## Data safety
 
-The application stores SQLite databases and media outside its binary directory. Local history requires explicit opt-in. Database recovery creates a separate copy. Back up the whole app data directory while the app is closed to preserve the separate AI databases, assets and projects. The standalone companion snapshot covers only the main database.
+The application stores SQLite databases and media outside its binary directory. Local history requires explicit opt-in. Database recovery creates a separate copy. The in-app companion snapshot covers only the main database. The [offline profile tool](docs/PROFILE_BACKUP.md) can also preserve saved conversations, knowledge, generated portraits, projects and local exports. Its backups are unencrypted and may contain private documents.
 
 ## Universal Creation System 1.0
 

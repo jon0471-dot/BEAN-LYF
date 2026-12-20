@@ -134,6 +134,7 @@ fn native_creation_round_trip() {
     );
     assert_eq!(start["status"], "accepted", "{start}");
     let events = wait(&runtime, "image", start["request_id"].clone());
+    drop(runtime);
     let id = events.last().unwrap()["asset_id"].as_str().unwrap();
     let state = crate::artwork::state(&mut db, tmp.path(), "review-1").unwrap();
     assert_eq!(state.pending[0].asset_id, id);
@@ -145,8 +146,86 @@ fn native_creation_round_trip() {
         .unwrap()
         .unwrap();
     assert_eq!(portrait.asset_id, id);
+    drop(reopened);
+    let copies = tempfile::tempdir().unwrap();
+    let stored = bean_profile::backup(tmp.path(), copies.path()).unwrap();
+    let restored =
+        bean_profile::restore(&stored.folder, copies.path(), &stored.manifest_sha256).unwrap();
+    let restored_db = crate::open_database(&restored.folder).unwrap();
+    let recovered = crate::artwork::current_preview(&restored_db, &restored.folder, "review-1")
+        .unwrap()
+        .unwrap();
+    assert_eq!(recovered.asset_id, id);
+    assert_eq!(recovered.data_uri, portrait.data_uri);
     println!(
-        "Generated, reviewed and re-opened {} x {} portrait {id}",
+        "Generated, approved, backed up and recovered {} x {} portrait {id}",
         portrait.width, portrait.height
     );
+}
+
+#[test]
+fn cold_backup_preserves_companion_history_and_knowledge_without_touching_live_state() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = tmp.path().join("source");
+    let ai = source.join("ai/platform");
+    fs::create_dir_all(&ai).unwrap();
+    let id = {
+        let mut db = crate::open_database(&source).unwrap();
+        let tx = db.transaction().unwrap();
+        let id = crate::collection::adopt(&tx, "kumo", "now").unwrap();
+        crate::activate_companion(&tx, &id).unwrap();
+        tx.commit().unwrap();
+        id
+    };
+    let mut memory = memory::Memory::open(&ai.join("bean-ai.sqlite3")).unwrap();
+    memory.complete("saved", true, "hello", "reply").unwrap();
+    memory
+        .complete("private", false, "discard", "ephemeral")
+        .unwrap();
+    drop(memory);
+    let counts = Brain::open(&ai.join("brain-v1.sqlite3"))
+        .unwrap()
+        .counts()
+        .unwrap();
+    let project = format!("projects/{}", Uuid::new_v4());
+    fs::create_dir_all(source.join(&project)).unwrap();
+    fs::write(
+        source.join(&project).join("lib.rs"),
+        "fn positive(n:i32)->bool{n>0}",
+    )
+    .unwrap();
+    fs::write(
+        source.join(&project).join("build.rs"),
+        "not a project output",
+    )
+    .unwrap();
+    let snapshot = bean_profile::backup(&source, tmp.path()).unwrap();
+    assert_eq!(snapshot.files, 4);
+    let verified = bean_profile::verify(&snapshot.folder, &snapshot.manifest_sha256).unwrap();
+    assert_eq!(verified.bytes, snapshot.bytes);
+    let recovery =
+        bean_profile::restore(&snapshot.folder, tmp.path(), &snapshot.manifest_sha256).unwrap();
+    assert_ne!(recovery.folder, source);
+    assert_ne!(recovery.folder, snapshot.folder);
+    let recovered = crate::open_database(&recovery.folder).unwrap();
+    let active: String = recovered
+        .query_row("SELECT id FROM companions WHERE is_active=1", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(active, id);
+    let platform = recovery.folder.join("ai/platform");
+    let mut stored = memory::Memory::open(&platform.join("bean-ai.sqlite3")).unwrap();
+    assert!(stored.context("saved", true).unwrap().contains("reply"));
+    assert!(!stored.context("private", true).unwrap().contains("discard"));
+    assert_eq!(
+        Brain::open(&platform.join("brain-v1.sqlite3"))
+            .unwrap()
+            .counts()
+            .unwrap(),
+        counts
+    );
+    assert!(!recovery.folder.join(&project).join("build.rs").exists());
+    assert!(source.join(&project).join("build.rs").is_file());
+    assert!(recovery.folder.join(&project).join("lib.rs").is_file());
 }

@@ -125,6 +125,7 @@ dependencies = [
  "base64 0.22.1",
  "bean-brain",
  "bean-models",
+ "bean-profile",
  "crc32fast",
  "png 0.17.16",
  "rusqlite",
@@ -149,6 +150,20 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "syn 2.0.119",
+ "tempfile",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "bean-profile"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "uuid",
  "windows-sys 0.61.2",
