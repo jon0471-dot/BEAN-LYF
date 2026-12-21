@@ -17,7 +17,10 @@ mod creator;
 mod creator_store;
 mod desktop_control;
 mod expressions;
+mod pet_chat;
+mod pet_desktop;
 mod pet_life;
+mod pets;
 
 mod agent;
 mod hardware;
@@ -248,6 +251,11 @@ fn open_database(data_dir: &Path) -> Result<Connection, Box<dyn std::error::Erro
     collection::migrate(&connection)?;
     pet_life::migrate(&connection)?;
     creator::migrate(&connection)?;
+    pets::install(&connection)?;
+    pet_chat::install(&connection)?;
+    if pets::cleanup(&connection, data_dir).is_err() {
+        eprintln!("Some deleted pet artwork is still awaiting verified cleanup.");
+    }
     Ok(connection)
 }
 
@@ -258,6 +266,7 @@ fn read_companions(connection: &Connection) -> Result<Vec<Companion>, String> {
                     c.created_at, c.updated_at, COALESCE(s.resting, 0), COALESCE(s.interaction_count, 0),
                     s.last_interacted_at
              FROM companions c LEFT JOIN companion_state s ON s.companion_id = c.id
+             WHERE NOT EXISTS (SELECT 1 FROM pet_profiles p WHERE p.companion_id=c.id AND p.archived=1)
              ORDER BY c.is_active DESC, c.updated_at DESC"
         )
         .map_err(|error| error.to_string())?;
@@ -345,7 +354,11 @@ fn save_companion(draft: CompanionDraft, state: State<'_, AppState>) -> Result<C
         .transaction()
         .map_err(|error| error.to_string())?;
     let existing: i64 = transaction
-        .query_row("SELECT COUNT(*) FROM companions", [], |row| row.get(0))
+        .query_row(
+            "SELECT COUNT(*) FROM companions WHERE is_active=1",
+            [],
+            |row| row.get(0),
+        )
         .map_err(|error| error.to_string())?;
     let is_active = existing == 0;
     transaction
@@ -499,6 +512,21 @@ fn record_companion_interaction(id: String, state: State<'_, AppState>) -> Resul
 const PREVIOUS_COMPANION: &str = "collection.previous_companion_id";
 
 fn activate_companion(tx: &rusqlite::Transaction<'_>, id: &str) -> Result<(), String> {
+    let archived: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pet_profiles WHERE companion_id=?1 AND archived=1)",
+            [id],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if archived {
+        return Err("Restore this pet in Pet Manager before activating it".into());
+    }
+    tx.execute(
+        "UPDATE pet_profiles SET hidden=0,revision=revision+1 WHERE companion_id=?1 AND hidden=1",
+        [id],
+    )
+    .map_err(|e| e.to_string())?;
     let exists: bool = tx
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM companions WHERE id=?1)",
@@ -536,19 +564,34 @@ fn activate_companion(tx: &rusqlite::Transaction<'_>, id: &str) -> Result<(), St
     Ok(())
 }
 
+fn refresh_floating(app: &AppHandle) {
+    if let Some(widget) = app.get_webview_window("companion") {
+        #[cfg(desktop)]
+        let _ = companion_window::set_layout(&widget, false, "auto");
+        let _ = widget.eval("window.location.reload()");
+    }
+}
+
 #[tauri::command]
-fn set_active_companion(id: String, state: State<'_, AppState>) -> Result<(), String> {
+fn set_active_companion(
+    id: String,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> Result<(), String> {
     let mut db = state
         .connection
         .lock()
         .map_err(|_| "database lock poisoned".to_string())?;
     let tx = db.transaction().map_err(|e| e.to_string())?;
     activate_companion(&tx, &id)?;
-    tx.commit().map_err(|e| e.to_string())
+    tx.commit().map_err(|e| e.to_string())?;
+    drop(db);
+    refresh_floating(&app);
+    Ok(())
 }
 
 #[tauri::command]
-fn restore_previous_companion(state: State<'_, AppState>) -> Result<(), String> {
+fn restore_previous_companion(state: State<'_, AppState>, app: AppHandle) -> Result<(), String> {
     let mut db = state
         .connection
         .lock()
@@ -564,7 +607,10 @@ fn restore_previous_companion(state: State<'_, AppState>) -> Result<(), String> 
         .map_err(|e| e.to_string())?
         .ok_or("No previous companion to restore")?;
     activate_companion(&tx, &previous)?;
-    tx.commit().map_err(|e| e.to_string())
+    tx.commit().map_err(|e| e.to_string())?;
+    drop(db);
+    refresh_floating(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -579,7 +625,11 @@ fn list_free_creatures(
 }
 
 #[tauri::command]
-fn adopt_free_creature(preset_id: String, state: State<'_, AppState>) -> Result<(), String> {
+fn adopt_free_creature(
+    preset_id: String,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> Result<(), String> {
     let mut db = state
         .connection
         .lock()
@@ -587,7 +637,10 @@ fn adopt_free_creature(preset_id: String, state: State<'_, AppState>) -> Result<
     let tx = db.transaction().map_err(|e| e.to_string())?;
     let id = collection::adopt(&tx, &preset_id, &timestamp())?;
     activate_companion(&tx, &id)?;
-    tx.commit().map_err(|e| e.to_string())
+    tx.commit().map_err(|e| e.to_string())?;
+    drop(db);
+    refresh_floating(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -1127,6 +1180,8 @@ async fn open_companion_window(app: AppHandle, state: State<'_, AppState>) -> Re
             .connection
             .lock()
             .map_err(|_| "database lock poisoned".to_string())?;
+        db.execute("UPDATE pet_profiles SET hidden=0,revision=revision+1 WHERE hidden=1 AND archived=0 AND companion_id IN (SELECT id FROM companions WHERE is_active=1)", [])
+            .map_err(|e|e.to_string())?;
         (
             companion_position(&db),
             companion_window::saved_size(&db),
@@ -1218,12 +1273,16 @@ fn open_main_window(app: AppHandle, page: Option<String>) -> Result<(), String> 
         .get_webview_window("main")
         .ok_or_else(|| "main window not found".to_string())?;
     window.show().map_err(|error| error.to_string())?;
+    window.unminimize().map_err(|error| error.to_string())?;
     window.set_focus().map_err(|error| error.to_string())?;
     // Only fixed built-in navigation is allowed; no page string becomes executable JS.
     let event = match page.as_deref() {
         Some("riishe") => Some("window.dispatchEvent(new Event('bean-open-riishe'))"),
         Some("desktop") => Some("window.dispatchEvent(new Event('bean-open-desktop'))"),
         Some("settings") => Some("window.dispatchEvent(new Event('bean-open-settings'))"),
+        Some("pets") => Some("window.dispatchEvent(new Event('bean-open-pets'))"),
+        Some("pet-settings") => Some("window.dispatchEvent(new Event('bean-edit-pet'))"),
+        Some("pet-delete") => Some("window.dispatchEvent(new Event('bean-delete-pet'))"),
         _ => None,
     };
     if let Some(script) = event {
@@ -1337,22 +1396,18 @@ fn desktop_builder(isolated: Option<PathBuf>) -> tauri::Builder<tauri::Wry> {
                 Some(dir) => dir,
                 None => app.path().app_data_dir()?,
             };
-            // Android's framework may supply filesDir through /data/user/0,
-            // a system alias for /data/data. Resolve the OS-owned prefix once.
-            // Keep the app directory and every child subject to safe_path and
-            // SQLite NOFOLLOW, just as on desktop.
+            // Tauri's Android getDataDir returns the package root, not filesDir.
+            // Resolve only Android's owner-user alias. The package directory
+            // itself and all its children still pass safe_path and NOFOLLOW.
             #[cfg(target_os = "android")]
-            let data_dir = {
-                let package = data_dir
-                    .parent()
-                    .ok_or("Missing Android package directory")?;
-                let leaf = data_dir
-                    .file_name()
-                    .ok_or("Missing Android files directory")?;
-                if fs::symlink_metadata(package)?.is_symlink() {
-                    return Err("Linked Android package directory".into());
+            let data_dir = if data_dir.parent() == Some(Path::new("/data/user/0")) {
+                let base = fs::canonicalize("/data/user/0")?;
+                if base != Path::new("/data/data") && base != Path::new("/data/user/0") {
+                    return Err("Unexpected Android storage alias".into());
                 }
-                fs::canonicalize(package)?.join(leaf)
+                base.join(data_dir.file_name().ok_or("Missing package name")?)
+            } else {
+                data_dir
             };
             let connection = open_database(&data_dir)?;
             app.manage(agent::Runtime::new(&data_dir)?);
@@ -1360,9 +1415,22 @@ fn desktop_builder(isolated: Option<PathBuf>) -> tauri::Builder<tauri::Wry> {
                 connection: Mutex::new(connection),
                 data_dir,
             });
+            #[cfg(windows)]
+            pet_desktop::setup(app);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            pets::pet_ids,
+            pets::pet_profile,
+            pets::pet_save,
+            pets::pet_action,
+            pets::pet_notifications,
+            pet_chat::pet_chat_turn,
+            pet_chat::pet_chat_stop,
+            pet_chat::pet_chat_history,
+            pet_chat::pet_chat_clear,
+            pet_desktop::pet_desktop_settings,
+            pet_desktop::pet_desktop_update,
             list_companions,
             active_companion,
             save_companion,

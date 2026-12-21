@@ -14,9 +14,11 @@ folder and use the actual path to your earlier files in these commands.
 The launcher sets model paths for the child process. Add -LowMemory to request
 CPU execution from supported adapters. No models are downloaded at launch.
 
-Choose a companion or create an identity in the main window. Open the floating
-companion for chat and voice. Record lets you review speech before sending.
-Hands-free conversation automatically replies aloud. Stop or Escape ends it.
+Open Pet Manager and choose Create Pet Studio. Save the pet, make it active
+and choose Show on desktop. Click your pet for chat. Voice works in turns.
+Use the gear in pet chat to choose a local assistant and memory mode.
+Right-click the tray icon to show your pet again and restore clicks.
+See PET_STUDIO.md and PET_CHAT.md for controls, archive and safe deletion.
 
 Desktop actions includes permission-gated Notepad operations and local
 projects. Verify and open a supported Rust draft to check a sample result.

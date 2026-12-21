@@ -1,0 +1,298 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { JSDOM } from "jsdom";
+import ts from "typescript";
+
+const script = ts.transpileModule(
+  readFileSync(new URL("../src/pet-chat.ts", import.meta.url), "utf8"),
+  { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
+).outputText;
+const tick = () => new Promise((resolve) => setTimeout(resolve, 2));
+const plain = (data) => JSON.parse(JSON.stringify(data));
+
+async function chat(t, { config = {}, voice = false, audio, turn, history, installed = true, discoveryError, channel } = {}) {
+  const dom = new JSDOM('<main></main>', { url: "http://localhost", runScripts: "outside-only" });
+  t.after(() => dom.window.close());
+  if (channel) dom.window.BroadcastChannel = channel;
+  const host = dom.window.document.querySelector("main");
+  const get = (selector) => host.querySelector(selector);
+  const calls = [], states = [], saved = [], copies = [];
+  Object.defineProperty(dom.window.navigator, "clipboard", { value: { writeText: async (text) => copies.push(text) } });
+  const invoke = async (cmd, args) => {
+    calls.push({ cmd, args });
+    if (cmd === "riishe_request" && discoveryError) throw Error(discoveryError);
+    if (cmd === "riishe_request") return {
+      specialists: ["RIISHE", "GIFTZ", "GANGZII"].map((id) => ({
+        id, reason: "Install " + id, route_available: installed, chat_available: id !== "GANGZII" && installed,
+      })),
+      speech_available: installed,
+    };
+    if (cmd === "pet_chat_history") return history?.(args) || [];
+    if (cmd === "pet_chat_turn") return turn?.(args) || "Hi";
+    if (cmd === "pet_chat_clear") return 2;
+    if (cmd.endsWith("_stop")) return true;
+    throw Error(cmd);
+  };
+  const modules = {
+    "@tauri-apps/api/core": {
+      invoke,
+      Channel: class { constructor(callback) { this.onmessage = callback; } },
+    },
+    "./voice": audio ?? {},
+    "./pet-chat.css": {},
+  };
+  const exports = {};
+  new dom.window.Function("exports", "require", script)(exports, (key) => modules[key]);
+  const pet = { id: "meadow", revision: 7, name: "Pip <script>", config };
+  const dispose = exports.mountPetChat(host, pet, voice, (state) => states.push(state), async (updated) => {
+    saved.push(updated);
+    return { ...updated, revision: updated.revision + 1 };
+  }, () => {});
+  await tick();
+  const send = (value) => { get("textarea").value = value; get("[data-send]").click(); };
+  return { get, send, host, calls, states, saved, copies, dispose };
+}
+
+test("chat streams untrusted text, copies the finished answer and keeps only this session’s context", async (t) => {
+  let release;
+  const turn = ({ tokens }) => {
+    tokens.onmessage("<svg onload=alert(1)>");
+    return new Promise((resolve) => { release = resolve; });
+  };
+  const { get, send, calls, states, copies } = await chat(t, { turn, config: { greeting: "<script>x</script>" } });
+  assert.equal(get("script"), null);
+  send("Hello");
+  assert.match(get("[data-turns]").textContent, /<svg onload/);
+  assert.equal(get(".pc-reply svg"), null);
+  assert.equal(get("[data-stop-chat]").hidden, false);
+  release("<b>Hello</b>");
+  await tick();
+  assert.equal(get(".pc-reply b"), null);
+  get(".pc-reply:last-child button").click();
+  assert.deepEqual(copies, ["<b>Hello</b>"]);
+  assert.deepEqual(states, ["thinking", "idle"]);
+  send("Next");
+  const request = calls.at(-1).args.input;
+  assert.equal(request.companionId, "meadow");
+  assert.equal(request.revision, 7);
+  assert.deepEqual(plain(request.recent), [{ question: "Hello", answer: "<b>Hello</b>" }]);
+  assert.equal(calls.some((c) => c.cmd === "pet_chat_history"), false);
+  release("Bye");
+  await tick();
+});
+
+test("stop and disposal cancel only the matching chat and audio request and discard late output", async (t) => {
+  let release;
+  const turn = () => new Promise((resolve) => { release = resolve; });
+  const { get, send, calls, dispose } = await chat(t, { turn });
+  send("Try again");
+  const { requestId } = calls.at(-1).args.input;
+  get("[data-stop-chat]").click();
+  assert.equal(calls.at(-2).cmd, "pet_chat_stop");
+  assert.equal(calls.at(-2).args.requestId, requestId);
+  assert.equal(calls.at(-1).cmd, "voice_stop");
+  assert.equal(calls.at(-1).args.requestId, requestId);
+  release("late");
+  await tick();
+  assert.equal(get("textarea").value, "Try again");
+  assert.equal(get(".pc-reply"), null);
+  send("Again");
+  dispose();
+  release("late");
+  await tick();
+  assert.equal(get(".bean-pet-chat"), null);
+  assert.equal(calls.filter((c) => c.cmd === "pet_chat_stop").length, 2);
+});
+
+test("saved history pages by pet and changing assistant preferences preserves unrelated profile fields", async (t) => {
+  const history = ({ before }) => before ? [{ id: 1, question: "Old", answer: "Good" }] :
+    Array.from({ length: 24 }, (_, i) => ({ id: i + 2, question: "Q" + i, answer: "A" + i }));
+  const { get, calls, saved, send } = await chat(t, { history, config: { memory: "local", skin: "amber" } });
+  assert.equal(get(".pc-user div").textContent, "Q0");
+  get("[data-earlier]").click();
+  await tick();
+  assert.deepEqual(plain(calls.at(-1).args), { companionId: "meadow", revision: 7, before: 2 });
+  assert.equal(get(".pc-user div").textContent, "Old");
+  get("[data-options]").click();
+  get("[name=language]").value = "ta";
+  get("[name=engine]").value = "GIFTZ";
+  get("[name=voice]").value = "m3";
+  get("[name=pitch]").value = "67";
+  get(".pet-preferences [type=submit]").click();
+  await tick();
+  assert.deepEqual(plain(saved[0].config), {
+    memory: "local", skin: "amber", language: "ta", engine: "GIFTZ", voice: "m3", pitch: "67", rate: "175",
+  });
+  send("testing");
+  assert.equal(calls.at(-1).args.input.revision, 8);
+  await tick();
+  get("[data-options]").click();
+  get("[data-erase]").click();
+  get("[data-cancel-clear]").click();
+  assert.equal(calls.some((c) => c.cmd === "pet_chat_clear"), false);
+  get("[data-erase]").click();
+  get("[data-clear-chat]").click();
+  await tick();
+  assert.equal(calls.at(-1).cmd, "pet_chat_clear");
+  assert.deepEqual(plain(calls.at(-1).args), { companionId: "meadow", revision: 8, confirmed: true });
+  assert.equal(get(".pc-reply"), null);
+});
+
+test("turn-based voice waits for a gesture and finishes recognition before generating and speaking", async (t) => {
+  let done;
+  const events = [];
+  const audio = {
+    async dictate(language, signal, ui) {
+      assert.equal(language, "ta");
+      assert.equal(ui.handsFree, true);
+      events.push("record");
+      await new Promise((resolve) => { done = resolve; ui.ready(resolve); });
+      ui.processing();
+      events.push("transcribed");
+      return { text: "வணக்கம்" };
+    },
+    async speak(text, language, signal, playing, settings) {
+      assert.equal(text, "Hello");
+      assert.equal(language, "ta");
+      assert.deepEqual(plain(settings.voice), { variant: "f3", rate: 145, pitch: 72 });
+      playing();
+      events.push("play");
+    },
+  };
+  const turn = ({ input }) => {
+    assert.equal(input.question, "வணக்கம்");
+    assert.equal(input.spoken, true);
+    events.push("reply");
+    return "Hello";
+  };
+  const { get, states } = await chat(t, {
+    voice: true, audio, turn, config: { language: "ta", voice: "f3", rate: "145", pitch: "72" },
+  });
+  assert.deepEqual(events, []);
+  get("[data-mic]").click();
+  assert.equal(get("[data-mic]").textContent, "Finish");
+  assert.equal(typeof done, "function");
+  get("[data-mic]").click();
+  await tick();
+  assert.deepEqual(events, ["record", "transcribed", "reply", "play"]);
+  assert.equal(states[0], "listening");
+  assert.deepEqual(states.slice(-2), ["speaking", "idle"]);
+});
+
+test("missing models disable generation but preserve local history and clear controls", async (t) => {
+  const { get, calls } = await chat(t, { config: { memory: "local" }, voice: true, installed: false });
+  assert.equal(get("[data-send]").disabled, true);
+  assert.equal(get("[data-mic]").disabled, true);
+  assert.equal(get("[data-chat-note]").textContent, "Install RIISHE");
+  get("[data-options]").click();
+  assert.equal(get("[data-erase]").disabled, false);
+  assert.equal(calls.some((c) => c.cmd === "pet_chat_history"), true);
+});
+
+test("local conversations remain readable and erasable when model discovery fails", async (t) => {
+  const { get, calls } = await chat(t, {
+    discoveryError: "Model service is unavailable", config: { memory: "local" },
+    history: () => [{ id: 1, question: "Hello", answer: "Welcome" }],
+  });
+  assert.equal(get(".pc-reply div").textContent, "Welcome");
+  assert.equal(get("[data-send]").disabled, true);
+  get("[data-options]").click();
+  get("[data-erase]").click();
+  get("[data-clear-chat]").click();
+  await tick();
+  assert.equal(calls.at(-1).cmd, "pet_chat_clear");
+  assert.equal(get(".pc-reply"), null);
+});
+
+test("clearing chat invalidates the same pet's other open panel without sending its text", async (t) => {
+  const peers = new Set(), messages = [];
+  class Channel {
+    constructor(name) { this.name = name; peers.add(this); }
+    postMessage(data) {
+      messages.push(data);
+      for (const peer of peers) {
+        if (peer !== this && peer.name === this.name) peer.onmessage({ data });
+      }
+    }
+    close() { peers.delete(this); }
+  }
+  const main = await chat(t, { channel: Channel });
+  const floating = await chat(t, { channel: Channel });
+  assert.ok([...peers].every(peer => peer.name === "bean-pet-chat:meadow"));
+  floating.send("Private text");
+  await tick();
+  assert.equal(floating.get(".pc-user div").textContent,"Private text");
+  main.get("[data-options]").click();
+  main.get("[data-erase]").click();
+  main.get("[data-clear-chat]").click();
+  await tick();
+  assert.equal(floating.get(".pc-user"), null);
+  assert.deepEqual(messages, ["cleared"]);
+  floating.send("Fresh");
+  assert.deepEqual(plain(floating.calls.at(-1).args.input.recent), []);
+  await tick();
+  main.dispose();
+  floating.dispose();
+  assert.equal(peers.size, 0);
+});
+
+test("hiding a pet during microphone capture stops recording and prevents a late reply", async (t) => {
+  let captured;
+  const audio = {
+    async dictate(_language, signal, ui) {
+      captured = signal;
+      await new Promise(resolve => {
+        signal.addEventListener("abort", resolve);
+        ui.ready(resolve);
+      });
+      return { text: "late" };
+    },
+  };
+  const { get, host, calls } = await chat(t, { voice: true, audio });
+  get("[data-mic]").click();
+  assert.equal(captured.aborted, false);
+  const doc = host.ownerDocument;
+  Object.defineProperty(doc, "hidden", { value: true });
+  doc.dispatchEvent(new doc.defaultView.Event("visibilitychange"));
+  await tick();
+  assert.equal(captured.aborted, true);
+  assert.equal(calls.some(call => call.cmd === "pet_chat_turn"), false);
+  assert.equal(get("[data-mic]").disabled, false);
+});
+
+test("Stop releases unanswered microphone permission and discards a late stream", async (t) => {
+  const dom = new JSDOM("", { url: "http://localhost", runScripts: "outside-only" });
+  t.after(() => dom.window.close());
+  let grant, stopped = 0, closed = 0, calls = 0;
+  dom.window.navigator.mediaDevices = {
+    getUserMedia: () => new Promise(resolve => { grant = resolve; }),
+  };
+  dom.window.AudioWorkletNode = class {};
+  dom.window.AudioContext = class {
+    audioWorklet = { addModule: async () => {} };
+    async resume() {}
+    close() { closed++; this.state = "closed"; }
+  };
+  const script = ts.transpileModule(
+    readFileSync(new URL("../src/voice.ts", import.meta.url), "utf8"),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
+  ).outputText;
+  const modules = {
+    "@tauri-apps/api/core": { invoke: async () => { calls++; } },
+    "./voice-capture.js?url&no-inline": { default: "capture.js" },
+  };
+  const exports = {};
+  new dom.window.Function("exports", "require", script)(exports, (key) => modules[key]);
+  const controller = new dom.window.AbortController();
+  const recording = exports.dictate("en",controller.signal,{});
+  await tick();
+  assert.equal(typeof grant, "function");
+  controller.abort();
+  await assert.rejects(recording, { name: "AbortError" });
+  assert.equal(closed, 1);
+  grant({ getTracks: () => [{ stop() { stopped++; } }] });
+  await tick();
+  assert.equal(stopped, 1);
+  assert.equal(calls, 0);
+});

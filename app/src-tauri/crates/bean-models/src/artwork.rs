@@ -256,6 +256,18 @@ impl Registry {
         Laxii(self).infer(request, cancel)
     }
 
+    /// Return a bounded, decoded and re-encoded preview for an unsaved pet.
+    /// The generation work directory is temporary. No gallery asset is created.
+    pub fn image_preview(&self, request: &ImageRequest, cancel: &AtomicBool) -> Result<Vec<u8>> {
+        if request.width > 512 || request.height > 512 {
+            return Err("Preview dimensions exceed 512 pixels".into());
+        }
+        let (bytes, _) = Laxii(self).render(request, None, cancel)?;
+        checkpoint(cancel)?;
+        self.proof("LAXII", true);
+        Ok(bytes)
+    }
+
     /// Only for an explicitly authorized, user-selected PNG. The adapter never
     /// receives a user-supplied path. The result still requires owner review.
     pub fn image_from_reference(
@@ -275,12 +287,12 @@ impl Adapter<&ImageRequest> for Laxii<'_> {
 }
 
 impl Laxii<'_> {
-    fn generate(
+    fn render(
         &self,
         request: &ImageRequest,
         source: Option<&[u8]>,
         cancel: &AtomicBool,
-    ) -> Result<Asset> {
+    ) -> Result<(Vec<u8>, Option<Reference>)> {
         request.validate()?;
         let reg = self.0;
         let _slot = reserve(3_000_000_000, cancel)?;
@@ -347,15 +359,28 @@ impl Laxii<'_> {
             return Err("The generated image is blank or has incorrect dimensions".into());
         }
         let bytes = image.encode()?;
-        let hash = format!("{:x}", Sha256::digest(&bytes));
         if let Some(guide) = &reference {
-            guide.check_output(&image, &hash)?;
+            guide.check_output(&image, &format!("{:x}", Sha256::digest(&bytes)))?;
         }
+        Ok((bytes, reference))
+    }
+
+    fn generate(
+        &self,
+        request: &ImageRequest,
+        source: Option<&[u8]>,
+        cancel: &AtomicBool,
+    ) -> Result<Asset> {
+        let (bytes, reference) = self.render(request, source, cancel)?;
+        let reg = self.0;
+        let output = reg.ai_dir.join("platform/assets/generated/laxii");
+        folder(&output)?;
+        let hash = format!("{:x}", Sha256::digest(&bytes));
         let asset = Asset {
             asset_id: hash.clone(),
             sha256: hash.clone(),
-            width: image.width,
-            height: image.height,
+            width: request.width,
+            height: request.height,
             size_bytes: bytes.len() as u64,
         };
         let when = SystemTime::now()
@@ -366,7 +391,7 @@ impl Laxii<'_> {
         record["origin"] = "generated-unapproved".into();
         record["relative_path"] = format!("generated/laxii/{hash}.png").into();
         record["provenance"] = serde_json::json!({
-            "prompt": prompt, "model_id": reg.sd.pin.id, "model_version": reg.sd.pin.version,
+            "prompt": request.prompt(), "model_id": reg.sd.pin.id, "model_version": reg.sd.pin.version,
             "model_sha256": reg.sd.pin.hash, "runtime_revision": reg.sd_cli.pin.version,
             "seed": request.seed, "steps": request.steps, "generated_unix": when,
             "brief_companion_id": request.companion_id,

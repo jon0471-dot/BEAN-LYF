@@ -2,8 +2,10 @@
 //! synthesis buffers are never saved into conversation history.
 use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use bean_models::Transcript;
+use bean_models::{Transcript, VoiceSettings};
 use rusqlite::{Connection, OpenFlags};
+
+pub(super) type Slot = Mutex<Option<(Option<String>, Arc<AtomicBool>)>>;
 
 pub(super) enum Lane {
     Project,
@@ -17,6 +19,19 @@ pub(super) struct Lease {
 }
 impl Lease {
     pub(super) fn new(engine: Arc<super::Engine>, lane: Lane) -> Result<Self, String> {
+        Self::acquire(engine, lane, None)
+    }
+    fn acquire(
+        engine: Arc<super::Engine>,
+        lane: Lane,
+        request_id: Option<String>,
+    ) -> Result<Self, String> {
+        if request_id
+            .as_ref()
+            .is_some_and(|id| Uuid::parse_str(id).is_err())
+        {
+            return Err("Invalid speech request".into());
+        }
         let slot = match lane {
             Lane::Project => &engine.project,
             Lane::Speech => &engine.speech,
@@ -27,7 +42,7 @@ impl Lease {
         if guard.is_some() {
             return Err("The previous operation is still active".into());
         }
-        *guard = Some(cancel.clone());
+        *guard = Some((request_id, cancel.clone()));
         drop(guard);
         Ok(Self {
             engine,
@@ -49,14 +64,18 @@ impl Drop for Lease {
     }
 }
 #[tauri::command]
-pub(crate) fn voice_stop(state: State<'_, Runtime>) -> bool {
-    stop(&state.engine.speech)
+pub(crate) fn voice_stop(request_id: Option<String>, state: State<'_, Runtime>) -> bool {
+    stop_matching(&state.engine.speech, |owner| owner == request_id.as_deref())
 }
-pub(super) fn stop(slot: &Mutex<Option<Arc<AtomicBool>>>) -> bool {
+pub(super) fn stop(slot: &Slot) -> bool {
+    stop_matching(slot, |_| true)
+}
+fn stop_matching(slot: &Slot, matches: impl FnOnce(Option<&str>) -> bool) -> bool {
     slot.lock()
         .ok()
         .and_then(|active| active.clone())
-        .is_some_and(|cancel| {
+        .filter(|(owner, _)| matches(owner.as_deref()))
+        .is_some_and(|(_, cancel)| {
             cancel.store(true, Ordering::Release);
             true
         })
@@ -69,12 +88,13 @@ pub(crate) fn export_stop(state: State<'_, Runtime>) -> bool {
 pub(crate) async fn voice_transcribe(
     pcm_base64: String,
     language: String,
+    request_id: Option<String>,
     state: State<'_, Runtime>,
 ) -> Result<Transcript, String> {
     if pcm_base64.len() > 1_280_000 || language.len() > 8 {
         return Err("Speech exceeds the 30 second limit".into());
     }
-    let lease = Lease::new(state.engine.clone(), Lane::Speech)?;
+    let lease = Lease::acquire(state.engine.clone(), Lane::Speech, request_id)?;
     tauri::async_runtime::spawn_blocking(move || {
         let pcm = STANDARD
             .decode(pcm_base64)
@@ -94,17 +114,21 @@ pub(crate) async fn voice_transcribe(
 pub(crate) async fn voice_synthesize(
     text: String,
     language: String,
+    voice: Option<VoiceSettings>,
+    request_id: Option<String>,
     state: State<'_, Runtime>,
 ) -> Result<Value, String> {
     if text.len() > 8000 || text.chars().count() > 2000 || language.len() > 8 {
         return Err("Speech request too large".into());
     }
-    let lease = Lease::new(state.engine.clone(), Lane::Speech)?;
+    let lease = Lease::acquire(state.engine.clone(), Lane::Speech, request_id)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let speech = lease
-            .engine
-            .registry
-            .synthesize_timed(&text, &language, &lease.cancel)?;
+        let speech = lease.engine.registry.synthesize_voice(
+            &text,
+            &language,
+            voice.as_ref(),
+            &lease.cancel,
+        )?;
         if lease.cancel.load(Ordering::Acquire) {
             return Err("Stopped".into());
         }
@@ -175,4 +199,10 @@ fn voice_stop_is_immediate_and_does_not_cancel_independent_exports() {
     assert!(!b.cancel.load(Ordering::Acquire));
     drop(a);
     assert!(!stop(&runtime.engine.speech));
+    let id = Uuid::new_v4().to_string();
+    let owned = Lease::acquire(runtime.engine.clone(), Lane::Speech, Some(id.clone())).unwrap();
+    assert!(!stop_matching(&runtime.engine.speech, |owner| owner.is_none()));
+    assert!(!owned.cancel.load(Ordering::Acquire));
+    assert!(stop_matching(&runtime.engine.speech, |owner| owner == Some(id.as_str())));
+    assert!(owned.cancel.load(Ordering::Acquire));
 }

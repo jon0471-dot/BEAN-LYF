@@ -13,7 +13,7 @@ pub use draft::{
     sandbox_check, sandbox_signature, validate_rust_draft, SandboxCheck, SandboxSignature,
 };
 pub use registry::{Registry, Route};
-pub use speech::{MouthShape, Speech, Transcript, Viseme};
+pub use speech::{MouthShape, Speech, Transcript, Viseme, VoiceSettings};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

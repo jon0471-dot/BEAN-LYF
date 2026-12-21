@@ -64,13 +64,14 @@ struct Engine {
     knowledge: Mutex<Brain>,
     jobs: Mutex<HashMap<String, jobs::Job>>,
     root: PathBuf,
-    speech: Mutex<Option<Arc<AtomicBool>>>,
-    project: Mutex<Option<Arc<AtomicBool>>>,
-    export: Mutex<Option<Arc<AtomicBool>>>,
+    speech: media::Slot,
+    project: media::Slot,
+    export: media::Slot,
 }
 pub(crate) struct Runtime {
     engine: Arc<Engine>,
     tx: tokio::sync::mpsc::Sender<jobs::Work>,
+    pub(crate) pet_turns: crate::pet_chat::Pending,
 }
 impl Drop for Runtime {
     fn drop(&mut self) {
@@ -84,15 +85,30 @@ impl Drop for Runtime {
             &self.engine.export,
             &self.engine.project,
         ] {
-            if let Ok(active) = slot.lock() {
-                if let Some(stop) = active.as_ref() {
-                    stop.store(true, Ordering::Release);
-                }
-            }
+            media::stop(slot);
         }
     }
 }
 impl Runtime {
+    // The caller holds the same profile lock used during job admission.
+    pub(crate) fn check_portrait_idle(&self, id: &str) -> Result<(), String> {
+        let jobs = self
+            .engine
+            .jobs
+            .lock()
+            .map_err(|_| "Cannot check image tasks")?;
+        if jobs.values().any(|job| job.producing_portrait(id)) {
+            return Err(
+                "Wait for this pet’s portrait to finish or stop generation before deleting.".into(),
+            );
+        }
+        Ok(())
+    }
+
+    pub(crate) fn pet_registry(&self) -> Registry {
+        self.engine.registry.clone()
+    }
+
     pub(crate) fn new(root: &Path) -> anyhow::Result<Self> {
         let ai = root.join("ai");
         let platform = ai.join("platform");
@@ -127,7 +143,11 @@ impl Runtime {
                     }
                 }
             })?;
-        Ok(Self { engine, tx })
+        Ok(Self {
+            engine,
+            tx,
+            pet_turns: Default::default(),
+        })
     }
 }
 impl Engine {
@@ -198,21 +218,49 @@ impl Engine {
         }
     }
 }
+// Serialize permanent portrait admission with profile deletion. Transient studio
+// previews never write assets and can run before a pet has an identity.
+fn portrait_guard<'a>(
+    state: &'a crate::AppState,
+    owner: &str,
+) -> Result<MutexGuard<'a, rusqlite::Connection>, String> {
+    let db = state
+        .connection
+        .lock()
+        .map_err(|_| "Companion unavailable")?;
+    let exists:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM companions c LEFT JOIN pet_profiles p ON p.companion_id=c.id WHERE c.id=?1 AND COALESCE(p.archived,0)=0)",[owner],|r|r.get(0)).map_err(|_|"Companion unavailable")?;
+    if !exists {
+        return Err("Select a current pet before generating a portrait.".into());
+    }
+    Ok(db)
+}
+
 #[tauri::command]
 pub(crate) async fn riishe_request(
     method: String,
     params: Value,
     state: State<'_, Runtime>,
+    app: tauri::AppHandle,
 ) -> Result<Value, String> {
+    use tauri::Manager;
     let engine = state.engine.clone();
     let tx = state.tx.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        engine.request(&tx, &method, params).unwrap_or_else(
+        let profile = app.state::<crate::AppState>();
+        let _guard = if method == "image.generate.start" && params["preview_only"] != true {
+            Some(portrait_guard(
+                &profile,
+                params["companion_id"].as_str().unwrap_or_default(),
+            )?)
+        } else {
+            None
+        };
+        Ok(engine.request(&tx, &method, params).unwrap_or_else(
             |_| json!({"status":"error","error":"Invalid local request or unavailable storage"}),
-        )
+        ))
     })
     .await
-    .map_err(|_| "Local request interrupted".into())
+    .map_err(|_| "Local request interrupted".to_owned())?
 }
 #[tauri::command]
 pub(crate) async fn knowledge_search(

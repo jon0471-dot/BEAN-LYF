@@ -4,6 +4,229 @@ use super::*;
 use std::{sync::mpsc, time::Duration};
 use tauri::Listener;
 
+fn wait_until(ready: impl Fn() -> bool) {
+    for _ in 0..100 {
+        if ready() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(ready(), "Native window state did not settle");
+}
+
+// Exercise the real OS window APIs on every attached display. Never change the
+// account's startup entry, even when running these tests with an isolated DB.
+fn check_desktop_preferences(
+    handle: &AppHandle,
+    main: &tauri::WebviewWindow,
+    pet: &tauri::WebviewWindow,
+) {
+    use pet_desktop::{pet_desktop_settings, pet_desktop_update, Action, Corner};
+    let preferences = || pet_desktop_settings(handle.clone()).unwrap();
+    let apply = |action| pet_desktop_update(handle.clone(), action).unwrap();
+    let before = preferences();
+    assert!(before.tray_available);
+    assert!(!before.displays.is_empty());
+    for display in &before.displays {
+        let [x, y] = display.origin;
+        apply(Action::Placement {
+            screen: display.origin,
+            size: [340, 390],
+            corner: Some(Corner::TopLeft),
+        });
+        wait_until(|| pet.outer_position().is_ok_and(|p| [p.x, p.y] == [x, y]));
+        companion_window::set_layout(pet, true, "auto").unwrap();
+        apply(Action::Placement {
+            screen: display.origin,
+            size: [320, 370],
+            corner: Some(Corner::BottomRight),
+        });
+        companion_window::set_layout(pet, false, "auto").unwrap();
+        wait_until(|| preferences().size == [320, 370]);
+        let area = pet.current_monitor().unwrap().unwrap();
+        let point = pet.outer_position().unwrap();
+        let size = pet.outer_size().unwrap();
+        assert_eq!(
+            [area.work_area().position.x, area.work_area().position.y],
+            display.origin
+        );
+        assert_eq!(
+            point.x + size.width as i32,
+            x + area.work_area().size.width as i32
+        );
+        assert_eq!(
+            point.y + size.height as i32,
+            y + area.work_area().size.height as i32
+        );
+    }
+    apply(Action::AlwaysOnTop { enabled: false });
+    assert!(!preferences().always_on_top);
+    wait_until(|| !pet.is_always_on_top().unwrap());
+    apply(Action::LowResource { enabled: true });
+    assert!(preferences().low_resource);
+    apply(Action::MinimizeToTray { enabled: true });
+    assert!(preferences().minimize_to_tray);
+    main.show().unwrap();
+    main.minimize().unwrap();
+    wait_until(|| !main.is_visible().unwrap());
+    crate::open_main_window(handle.clone(), None).unwrap();
+    wait_until(|| main.is_visible().unwrap() && !main.is_minimized().unwrap());
+    assert_eq!(preferences().startup, before.startup);
+    println!("Checked tray minimize and restore, low-resource mode, topmost and corner placement on {} connected display(s).", before.displays.len());
+}
+
+// Run each interactive step exactly once. Only the DOM readiness conditions
+// are polled. A missed WebView action must never be retried as a second save.
+fn pet_step(window: &tauri::WebviewWindow, rx: &mpsc::Receiver<String>, step: &str, actions: &str) {
+    let script = r#"(async () => {
+        const emit = payload => window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {
+            event: 'bean-ui-check', payload,
+        });
+        const q = (selector, root=document) => root?.querySelector(selector);
+        function check(value, message) { if (!value) throw Error(message); }
+        const input = (selector, value) => {
+            const node=q(selector);
+            check(node && !node.disabled, 'Missing or disabled ' + selector);
+            node.value=value;
+            node.dispatchEvent(new Event('input', {bubbles:true}));
+        };
+        const click = (selector, root=document) => {
+            const node=q(selector,root);
+            check(node && !node.disabled && node.getClientRects().length, 'Unavailable ' + selector);
+            node.click();
+        };
+        const until = async (test,label) => {
+            const end=performance.now()+6000;
+            while (!test()) {
+                check(performance.now()<end, 'Timeout waiting for ' + label);
+                await new Promise(resolve=>setTimeout(resolve,35));
+            }
+        };
+        const pet = name => [...document.querySelectorAll('.pm-card')].find(item=>q('h2',item).textContent===name) ?? null;
+        const active = name => pet(name)?.dataset.active==='true';
+        try {
+            __ACTIONS__
+            await emit('pet-step-ok');
+        } catch(error) {
+            const errors = [...document.querySelectorAll('.ps-status, .toast, [role=alert], [data-chat-note]')];
+            await emit('pet-step-failed ' + error.message + ' ' + errors.map(e=>e.textContent).join(' ').slice(0,400));
+        }
+    })()"#.replace("__ACTIONS__", actions);
+    window.eval(script).unwrap();
+    let result = rx
+        .recv_timeout(Duration::from_secs(22))
+        .unwrap_or_else(|error| panic!("WebView2 {step} did not finish: {error}"));
+    assert_eq!(result, "\"pet-step-ok\"", "{step}: {result}");
+    println!("WebView2 checked {step}.");
+}
+
+const CREATE_PET: &str = r#"
+    click('.sidebar [data-page=pets]');
+    await until(()=>active('Kumo'), 'existing companion');
+    click('[data-create-pet]');
+    input('[data-key=name]', 'Pico');
+    input('[data-key=appearanceBrief]', 'Small blue robot with cyan eyes and headphones');
+    click('[data-action=interpret]');
+    check(q('[data-key=species]').value==='Robot' && q('.ps-figure svg'), 'Description or preview failed');
+    click('[data-tab=Personality]');
+    input('[data-key=personality]', 'Funny');
+    input('[data-key=greeting]', 'Hello from Pico');
+    click('[data-tab=Artwork]');
+
+    // Create a temporary transparent PNG in memory and pass it through the
+    // real file input. No filesystem, clipboard or upload service is involved.
+    const canvas=document.createElement('canvas');
+    canvas.width=32;
+    canvas.height=32;
+    canvas.getContext('2d').fillRect(8,8,16,16);
+    const png=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+    const files=new DataTransfer();
+    files.items.add(new File([png],'pico.png',{type:'image/png'}));
+    const upload=q('.pet-studio input[type=file]');
+    upload.files=files.files;
+    upload.dispatchEvent(new Event('change',{bubbles:true}));
+    await until(()=>q('.ps-proposal:not([hidden]) [data-action=apply]:enabled'),'PNG review');
+    check(q('[data-action=save]').disabled,'Unreviewed image was saveable');
+    click('[data-action=apply]');
+    await until(()=>q('.ps-figure img')?.naturalWidth===32,'artwork preview');
+    click('[data-action=save]');
+    await until(()=>pet('Pico') && active('Kumo'),'new and existing profiles');
+    check(q('p',pet('Pico')).textContent==='Funny','Incorrect personality');
+    click('[data-do=activate]',pet('Pico'));
+    await until(()=>active('Pico') && pet('Kumo') && !active('Kumo'),'activation');
+"#;
+
+const CHECK_TOOLBAR: &str = r#"
+    await until(()=>q('#floating-creature .pet-art img')?.naturalWidth===32,'floating PNG');
+    await until(()=>q('html.low-resource'),'low-resource preference after loading another pet');
+    const creature=q('#floating-creature');
+    check(!creature.getAnimations({subtree:true}).some(animation=>animation.playState==='running'),
+          'Low-resource mode left an animation running');
+    const collapsedWidth=innerWidth;
+    const visible = selector => {
+        const element=q(selector);
+        const {x,y,width,height}=element.getBoundingClientRect();
+        check(width>0 && height>0 && x>=-1 && y>=-1 && x+width<=innerWidth+1 && y+height<=innerHeight+1 &&
+              element.contains(document.elementFromPoint(x+width/2,y+height/2)),
+              'Clipped or obstructed ' + selector + ' at ' + [x,y,width,height] + ' on ' + [innerWidth,innerHeight]);
+    };
+    for(const tool of ['chat','voice','alerts','settings','hide']) visible('[data-pet-panel='+tool+']');
+    visible('#floating-creature');
+    check(q('[data-profile-menu=pet-delete]'),'Missing profile deletion');
+    click('[data-pet-panel=chat]');
+    await until(()=>q('.bean-pet-chat [data-options]:enabled'),'personal chat');
+    visible('.bean-pet-chat [data-options]');
+    visible('.bean-pet-chat textarea');
+    check(q('.bean-pet-chat header strong').textContent==='Pico','Unexpected chat owner');
+    check(q('.pet-transcript').textContent.includes('Hello from Pico'),'Missing saved greeting');
+    click('[data-close-chat]');
+    click('[data-pet-panel=voice]');
+    await until(()=>q('.bean-pet-chat [data-mode][aria-pressed=true]:enabled'),'turn-based voice');
+    check(!q('[data-mic]').hidden, 'Missing microphone controls');
+    click('[data-options]');
+    input('.pet-preferences [name=voice]', 'f3');
+    input('.pet-preferences [name=rate]', '155');
+    click('.pet-preferences [type=submit]');
+    await until(()=>q('.pet-preferences[hidden]') && q('.bean-pet-chat [data-options]:enabled'),'voice settings save');
+    click('[data-close-chat]');
+    click('[data-pet-panel=alerts]');
+    await until(()=>q('.pm-note p time'),'personal activity');
+    click('.pm-note button');
+    await until(()=>Math.abs(innerWidth-collapsedWidth)<=1,'collapsed pet');
+"#;
+
+const ARCHIVE_AND_DELETE: &str = r#"
+    // Reopen after the floating window wrote a new settings revision.
+    click('.sidebar [data-page=pets]');
+    await until(()=>active('Pico') && pet('Kumo'),'reopened manager');
+    click('summary',pet('Pico'));
+    click('[data-do=archive]',pet('Pico'));
+    await until(()=>active('Kumo') && q('[data-do=restore]',pet('Pico')),'archived profile and fallback');
+    click('[data-do=restore]',pet('Pico'));
+    await until(()=>q('[data-do=chat]',pet('Pico')),'restored profile');
+    click('[data-do=chat]',pet('Pico'));
+    await until(()=>q('.bean-pet-chat [data-options]:enabled'),'restored conversation');
+    click('[data-options]');
+    check(q('.pet-preferences [name=voice]').value==='f3' && q('.pet-preferences [name=rate]').value==='155',
+          'Archive changed voice settings');
+    click('[data-close-chat]');
+    await until(()=>pet('Pico'),'restored card');
+    const remove = () => click('[data-do=delete]',pet('Pico'));
+    click('summary',pet('Pico'));
+    remove();
+    check(q('dialog[open] .pm-art img') && q('dialog[open] h2').textContent.includes('Pico'),'Missing delete preview');
+    input('dialog[open] input','Kumo');
+    check(q('dialog[open] .danger').disabled,'Wrong name enabled deletion');
+    click('dialog[open] [data-cancel]');
+    await until(()=>!q('dialog'),'cancel');
+    check(pet('Pico') && active('Kumo'),'Cancel lost an identity');
+    remove();
+    input('dialog[open] input','Pico');
+    click('dialog[open] .danger');
+    await until(()=>!q('dialog') && active('Kumo') && !pet('Pico') && q('.pm-count')?.textContent.startsWith('1 '),
+                'only Kumo remaining');
+"#;
+
 #[test]
 #[ignore = "needs an interactive Windows desktop, WebView2, built assets and tauri/custom-protocol"]
 fn windows_webview_launch() {
@@ -122,6 +345,35 @@ fn windows_webview_launch() {
             assert!(!pet.is_visible().unwrap());
             pet.show().unwrap();
             assert!(pet.is_visible().unwrap());
+            check_desktop_preferences(&handle, &main, &pet);
+            pet_step(
+                &main,
+                &rx,
+                "creation, PNG import and activation",
+                CREATE_PET,
+            );
+            probe(
+                &pet,
+                r#"if(document.querySelector('[data-name=Pico] [data-pet-panel=chat]')) window.__TAURI_INTERNALS__.invoke('plugin:event|emit',{event:'bean-ui-check',payload:'pico-ready'});"#,
+                "pico-ready",
+            );
+            pet_step(
+                &pet,
+                &rx,
+                "pet chat, voice controls and notifications",
+                CHECK_TOOLBAR,
+            );
+            pet_step(
+                &main,
+                &rx,
+                "archive, restore, cancellation and scoped removal",
+                ARCHIVE_AND_DELETE,
+            );
+            probe(
+                &pet,
+                r#"if(document.querySelector('[data-name=Kumo] [data-pet-panel=chat]')) window.__TAURI_INTERNALS__.invoke('plugin:event|emit',{event:'bean-ui-check',payload:'kumo-restored'});"#,
+                "kumo-restored",
+            );
             println!("Windows main and companion WebView2 ready, toolbar, transparent body, topmost, sizing, click-through toggle and hide/show checked.");
         }));
         handle.exit(0);
@@ -136,4 +388,19 @@ fn windows_webview_launch() {
         0
     );
     thread.join().unwrap().unwrap();
+    let db = open_database(tmp.path()).unwrap();
+    let survivors = read_companions(&db).unwrap();
+    assert_eq!(survivors.len(), 1);
+    assert!(survivors[0].is_active && survivors[0].name == "Kumo");
+    assert_eq!(
+        db.query_row("SELECT COUNT(*) FROM companions", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    assert!(!db
+        .prepare("PRAGMA foreign_key_check")
+        .unwrap()
+        .exists([])
+        .unwrap());
 }

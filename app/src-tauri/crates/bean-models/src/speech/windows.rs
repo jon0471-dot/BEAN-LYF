@@ -1,5 +1,5 @@
 //! eSpeak NG's synchronous retrieval API. The pinned DLL uses process-global settings.
-use super::{mouth_shape, Speech, Viseme};
+use super::{mouth_shape, Speech, Viseme, VoiceSettings};
 use crate::{checkpoint, registry::check_path, Result};
 use std::{
     cell::{Cell, RefCell},
@@ -45,6 +45,7 @@ type Callback = unsafe extern "C" fn(*const i16, c_int, *const Event) -> c_int;
 type Init = unsafe extern "C" fn(c_int, c_int, *const c_char, c_int) -> c_int;
 type SetCallback = unsafe extern "C" fn(Callback);
 type Voice = unsafe extern "C" fn(*const c_char) -> c_int;
+type Parameter = unsafe extern "C" fn(c_int, c_int, c_int) -> c_int;
 type Synth = unsafe extern "C" fn(
     *const c_void,
     usize,
@@ -173,7 +174,12 @@ fn voice_data(data: &Path, cancel: &AtomicBool) -> Result<Vec<std::fs::File>> {
     Ok(locks)
 }
 
-pub fn speak(path: &Path, parts: Vec<(&str, &str)>, cancel: &AtomicBool) -> Result<Speech> {
+pub fn speak(
+    path: &Path,
+    parts: Vec<(&str, &str)>,
+    settings: Option<&VoiceSettings>,
+    cancel: &AtomicBool,
+) -> Result<Speech> {
     static VOICE: Mutex<()> = Mutex::new(());
     let _guard = VOICE.try_lock().map_err(|_| "Speech synthesis is busy")?;
     let parent = path.parent().ok_or("Invalid eSpeak runtime path")?;
@@ -205,6 +211,7 @@ pub fn speak(path: &Path, parts: Vec<(&str, &str)>, cancel: &AtomicBool) -> Resu
     let initialize = bind!("espeak_Initialize", Init);
     let callback = bind!("espeak_SetSynthCallback", SetCallback);
     let voice = bind!("espeak_SetVoiceByName", Voice);
+    let parameter = bind!("espeak_SetParameter", Parameter);
     let synth = bind!("espeak_Synth", Synth);
     let terminate = bind!("espeak_Terminate", End);
     // SAFETY: mode 2 retrieves samples synchronously on this thread. Every input string
@@ -222,10 +229,21 @@ pub fn speak(path: &Path, parts: Vec<(&str, &str)>, cancel: &AtomicBool) -> Resu
         let result = (|| -> Result<()> {
             for (lang, text) in parts {
                 checkpoint(cancel)?;
-                let lang = CString::new(lang).map_err(|_| "Invalid voice")?;
+                let name = match settings {
+                    Some(v) if v.variant != "default" => format!("{lang}+{}", v.variant),
+                    _ => lang.to_owned(),
+                };
+                let lang = CString::new(name).map_err(|_| "Invalid voice")?;
                 let text = CString::new(text).map_err(|_| "Invalid speech text")?;
                 if voice(lang.as_ptr()) != 0 {
                     return Err("The requested local voice is missing".into());
+                }
+                if let Some(v) = settings {
+                    // espeak_RATE=1, espeak_PITCH=3, relative=0. Apply after
+                    // each language change so timings still follow the WAV.
+                    if parameter(1, v.rate.into(), 0) != 0 || parameter(3, v.pitch.into(), 0) != 0 {
+                        return Err("Local voice settings could not be applied".into());
+                    }
                 }
                 // Each espeak_Synth starts its own clock. Anchor it in the
                 // combined PCM stream, avoiding accumulated rounding error.
@@ -273,6 +291,37 @@ pub fn speak(path: &Path, parts: Vec<(&str, &str)>, cancel: &AtomicBool) -> Resu
             wav.extend(sample.to_le_bytes());
         }
         Ok(Speech { wav, visemes })
+    }
+}
+
+#[test]
+#[ignore = "requires pinned eSpeak NG DLL and voice data"]
+fn installed_pet_voice_settings_affect_audio_and_timing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let registry = crate::Registry::discover(tmp.path());
+    let render = |variant: &str, rate, pitch| {
+        let voice = VoiceSettings {
+            variant: variant.into(),
+            rate,
+            pitch,
+        };
+        registry
+            .synthesize_voice(
+                "Hello, it is lovely to see you. வணக்கம்!",
+                "auto",
+                Some(&voice),
+                &AtomicBool::new(false),
+            )
+            .unwrap()
+    };
+    let slow = render("f3", 110, 50);
+    let fast = render("f3", 240, 50);
+    assert!(slow.wav.len() > fast.wav.len());
+    assert_ne!(fast.wav, render("m3", 240, 50).wav);
+    assert_ne!(fast.wav, render("f3", 240, 75).wav);
+    for clip in [slow, fast] {
+        let end = clip.visemes.last().unwrap().ms as usize;
+        assert!(end > 0 && end * 44100 / 1000 < clip.wav.len() - 44);
     }
 }
 

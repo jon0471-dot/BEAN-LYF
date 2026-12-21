@@ -1,5 +1,7 @@
 //! Desktop coordinates stay in physical pixels, including negative monitor origins.
 //! The persistent pet size is logical. Opening chat must not overwrite either preference.
+#[cfg(windows)]
+use super::pet_desktop::Corner;
 use super::{timestamp, AppState, COMPANION_POSITION};
 use rusqlite::{params, Connection};
 use std::sync::Mutex;
@@ -94,6 +96,21 @@ impl WorkArea {
         )
     }
 
+    #[cfg(windows)]
+    fn corner(self, corner: Corner, size: PhysicalSize<u32>) -> PhysicalPosition<i32> {
+        let x = if matches!(corner, Corner::TopLeft | Corner::BottomLeft) {
+            self.origin.x
+        } else {
+            self.origin.x.saturating_add_unsigned(self.size.width)
+        };
+        let y = if matches!(corner, Corner::TopLeft | Corner::TopRight) {
+            self.origin.y
+        } else {
+            self.origin.y.saturating_add_unsigned(self.size.height)
+        };
+        self.clamp(PhysicalPosition::new(x, y), size)
+    }
+
     fn expand(
         self,
         mut pet: Collapsed,
@@ -164,6 +181,101 @@ pub(super) fn restore(
     apply_bounds(window, area.clamp(origin, physical), physical)
 }
 
+// A compact pet and its expanded chat share one native window. Keep the
+// collapsed anchor even when the user repositions it with the chat open.
+#[cfg(windows)]
+pub(super) fn place(
+    app: &AppHandle,
+    screen: [i32; 2],
+    corner: Option<Corner>,
+    size: [u32; 2],
+) -> Result<(), String> {
+    let [width, height] = size;
+    if !valid_size(width, height) {
+        return Err("Invalid pet size".into());
+    }
+    let area = app
+        .available_monitors()
+        .map_err(|e| e.to_string())?
+        .iter()
+        .map(WorkArea::from)
+        .find(|area| [area.origin.x, area.origin.y] == screen)
+        .ok_or("The display changed. Reopen desktop settings.")?;
+    let window = app.get_webview_window("companion");
+    let layout = app.try_state::<Layout>();
+    let mut lock = layout
+        .as_ref()
+        .map(|l| l.0.try_lock())
+        .transpose()
+        .map_err(|_| "Pet is moving")?;
+    let expanded = lock
+        .as_deref()
+        .copied()
+        .flatten()
+        .filter(|_| window.is_some());
+    let logical = LogicalSize::new(width as f64, height as f64);
+    let physical = area.fit(logical);
+    let origin = if let Some(corner) = corner {
+        area.corner(corner, physical)
+    } else {
+        let position = match (expanded, &window) {
+            (Some(pet), _) => pet.origin,
+            (_, Some(w)) => w.outer_position().map_err(|e| e.to_string())?,
+            _ => {
+                let state = app.state::<AppState>();
+                let db = state
+                    .connection
+                    .lock()
+                    .map_err(|_| "Database unavailable")?;
+                super::companion_position(&db)
+                    .map(|(x, y)| PhysicalPosition::new(x, y))
+                    .unwrap_or_else(|| area.corner(Corner::BottomRight, physical))
+            }
+        };
+        area.clamp(position, physical)
+    };
+    let mut updated = None;
+    if let Some(window) = &window {
+        let (point, bounds) = match expanded {
+            Some(pet) => {
+                let (pet, point, bounds) = area.expand(
+                    Collapsed {
+                        origin,
+                        size: logical,
+                        ..pet
+                    },
+                    if pet.left { "left" } else { "right" },
+                );
+                updated = Some(pet);
+                (point, bounds)
+            }
+            None => (origin, physical),
+        };
+        apply_bounds(window, point, bounds)?;
+    }
+    if let Some(lock) = lock.as_deref_mut() {
+        *lock = updated;
+    }
+    let state = app.state::<AppState>();
+    let db = state
+        .connection
+        .lock()
+        .map_err(|_| "Database unavailable")?;
+    db.execute(
+        "INSERT INTO settings(key,value,updated_at) VALUES (?1,?2,?5),(?3,?4,?5)
+         ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
+        params![
+            SIZE_KEY,
+            serde_json::json!(size).to_string(),
+            COMPANION_POSITION,
+            serde_json::json!([origin.x, origin.y]).to_string(),
+            timestamp()
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 pub(super) fn set_layout(
     window: &WebviewWindow,
     expanded: bool,
@@ -209,6 +321,10 @@ pub(super) fn set_layout(
 }
 
 pub(super) fn on_event(window: &Window, event: &WindowEvent) {
+    #[cfg(windows)]
+    if window.label() == "main" && matches!(event, WindowEvent::Resized(_)) {
+        super::pet_desktop::minimize_if_enabled(window);
+    }
     if window.label() != "companion"
         || !matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_))
     {
@@ -284,6 +400,21 @@ mod tests {
             LEFT.clamp(PhysicalPosition::new(i32::MIN, -500), size),
             LEFT.origin
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn four_corners_respect_negative_display_origin_dpi_and_taskbar() {
+        let size = LEFT.fit(DEFAULT_SIZE);
+        for (corner, x, y) in [
+            (Corner::TopLeft, -1920, -200),
+            (Corner::BottomLeft, -1920, 255),
+            (Corner::TopRight, -510, -200),
+            (Corner::BottomRight, -510, 255),
+        ] {
+            assert_eq!(LEFT.corner(corner, size), PhysicalPosition::new(x, y));
+            assert_eq!(LEFT.corner(corner, LEFT.size), LEFT.origin);
+        }
     }
 
     #[test]

@@ -72,6 +72,40 @@ fn asset_folder(root: &Path) -> Result<PathBuf, String> {
     }
     Ok(path)
 }
+// The cleanup journal contains only content hashes. Recheck the manifest's
+// owner, dimensions and filename before accepting a journal entry for replay.
+pub(super) fn cleanup_paths(
+    root: &Path,
+    id: &str,
+    digest: &str,
+) -> anyhow::Result<(PathBuf, PathBuf)> {
+    anyhow::ensure!(hex64(id) && hex64(digest), "Invalid gallery reference");
+    let folder = asset_folder(root).map_err(anyhow::Error::msg)?;
+    Ok((
+        folder.join(format!("{id}.json")),
+        folder.join(format!("{id}.png")),
+    ))
+}
+
+pub(super) fn cleanup_owner(metadata: &[u8], id: &str) -> anyhow::Result<String> {
+    let record: AssetManifest = serde_json::from_slice(metadata)?;
+    anyhow::ensure!(
+        record.asset_id == id
+            && record.sha256 == id
+            && record.origin == "generated-unapproved"
+            && record.relative_path == format!("generated/laxii/{id}.png")
+            && record.size_bytes <= MAX_PNG
+            && (64..=1024).contains(&record.width)
+            && (64..=1024).contains(&record.height),
+        "Invalid portrait metadata"
+    );
+    record
+        .provenance
+        .and_then(|p| p.brief_companion_id)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("Missing portrait owner"))
+}
+
 fn regular_bytes(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
     crate::agent::safe_path(path).map_err(|_| "Unsafe artwork path")?;
     let meta = fs::symlink_metadata(path).map_err(|_| "Artwork file is missing".to_string())?;
@@ -344,12 +378,19 @@ fn portrait(conn: &Connection, companion: &str) -> Result<(Option<String>, i64),
     .map_err(|e| e.to_string())
     .map(|r| r.unwrap_or((None, 0)))
 }
-pub fn state(conn: &mut Connection, root: &Path, companion: &str) -> Result<ArtworkState, String> {
-    exists(conn, companion)?;
+// Generation can finish before the owner opens Gallery for the first time.
+// Discover these files inside the deletion transaction too, so they cannot
+// survive as unregistered proposals when the companion is removed.
+pub(super) fn register_proposals(
+    conn: &Connection,
+    root: &Path,
+    companion: &str,
+    reviewing: bool,
+) -> Result<(), String> {
     let folder = asset_folder(root)?;
     if folder.is_dir() {
         for (index, entry) in fs::read_dir(folder).map_err(|e| e.to_string())?.enumerate() {
-            if index >= 128 {
+            if reviewing && index >= 128 {
                 return Err("Artwork library exceeds the bounded review scan".into());
             }
             let path = entry.map_err(|e| e.to_string())?.path();
@@ -360,6 +401,16 @@ pub fn state(conn: &mut Connection, root: &Path, companion: &str) -> Result<Artw
                 continue;
             };
             if !hex64(id) {
+                continue;
+            }
+            if conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM artwork_reviews WHERE asset_id=?1)",
+                    [id],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(|e| e.to_string())?
+            {
                 continue;
             }
             if let Ok(image) = validate(root, id, companion) {
@@ -374,6 +425,11 @@ pub fn state(conn: &mut Connection, root: &Path, companion: &str) -> Result<Artw
             }
         }
     }
+    Ok(())
+}
+pub fn state(conn: &mut Connection, root: &Path, companion: &str) -> Result<ArtworkState, String> {
+    exists(conn, companion)?;
+    register_proposals(conn, root, companion, true)?;
     let mut stmt = conn
         .prepare(
             "SELECT asset_id,status FROM artwork_reviews
@@ -584,7 +640,7 @@ pub fn rollback(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     // PNG bytes here are synthetic fixtures, not model-generated evidence.
 
@@ -601,7 +657,7 @@ mod tests {
     fn png_bytes() -> Vec<u8> {
         png_with_color(128)
     }
-    fn png_with_color(color: u8) -> Vec<u8> {
+    pub(crate) fn png_with_color(color: u8) -> Vec<u8> {
         let mut bytes = Vec::new();
         {
             let mut encoder = png::Encoder::new(&mut bytes, 64, 64);
@@ -612,7 +668,7 @@ mod tests {
         }
         bytes
     }
-    fn add(root: &Path, companion: &str, bytes: &[u8]) -> String {
+    pub(crate) fn add(root: &Path, companion: &str, bytes: &[u8]) -> String {
         let id = hash(bytes);
         let folder = asset_folder(root).unwrap();
         fs::create_dir_all(&folder).unwrap();

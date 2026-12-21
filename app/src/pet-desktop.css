@@ -1,0 +1,87 @@
+.pet-drag-target { touch-action: none; user-select: none; cursor: grab; }
+.pet-drag-target:active { cursor: grabbing; }
+body[data-surface="companion"] .companion-window:not(.cloud-open, .pm-open)
+  #floating-creature > :is(.creature-avatar, .approved-portrait) {
+  width: min(65vw, 53vh, 310px);
+  height: min(65vw, 53vh, 310px);
+}
+.pet-desktop-panel {
+  box-sizing: border-box;
+  width: min(100%, 390px);
+  max-height: min(100%, calc(100dvh - 20px));
+  margin: auto;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid #f3d29045;
+  border-radius: 19px;
+  background: linear-gradient(150deg,#282b29f7,#121716fa);
+  color: #f7efe1;
+  box-shadow: 0 8px 20px #080e1026;
+  padding: 0 15px 14px;
+  color-scheme: dark;
+  font: 500 13px/1.4 "Segoe UI", sans-serif;
+  scrollbar-width: thin;
+  text-align: left;
+}
+.pet-desktop-panel header {
+  display: flex;
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  background: #252927;
+  padding: 13px 0 8px;
+}
+.pet-desktop-panel fieldset {
+  min-width: 0;
+  display: grid;
+  gap: 11px;
+  border: none;
+  padding: 0;
+  margin: 0;
+}
+.pet-desktop-panel [hidden] { display: none !important; }
+.pet-desktop-panel label { display: flex; align-items: center; gap: 9px; cursor: pointer; }
+.pet-desktop-panel small {
+  font-size: 11px;
+  margin: -7px 0 0 25px;
+  color: #becac4;
+}
+.pet-desktop-panel p {
+  margin: 0 0 12px;
+  padding-bottom: 11px;
+  border-bottom: 1px solid #efd39722;
+  font-size: 12px;
+  color: #ebce95;
+}
+.pet-desktop-panel input[type=checkbox] {
+  display: block;
+  appearance: auto;
+  margin: 0;
+  height: 16px;
+  width: 16px;
+  accent-color: #e4bf7d;
+}
+.pet-desktop-panel select, .pet-desktop-panel button {
+  border: 1px solid #f0dcab2e;
+  border-radius: 9px;
+  padding: 6px 10px;
+  background: #373b36;
+  color: #f6ead6;
+  font: 500 12px/1.3 "Segoe UI", sans-serif;
+  cursor: pointer;
+}
+.pet-desktop-panel button:hover { background: #595044; }
+.pet-desktop-panel :focus-visible { outline: 2px solid #ecce90; outline-offset: 2px; }
+.pet-desktop-panel select { margin-left: auto; max-width: 70%; }
+.pet-desktop-panel .pet-corners { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.pet-desktop-panel .pet-corners button { font-size: 17px; padding: 4px 0; }
+.pet-desktop-panel button:disabled { cursor: default; opacity: .6; }
+html.low-resource body[data-surface="companion"] :is(.floating-creature-button, .floating-creature-button *, .companion-bubble) {
+  animation: none !important;
+  transition: none !important;
+}
+html.low-resource body[data-surface="companion"] * { backdrop-filter: none !important; }

@@ -11,7 +11,7 @@ $files = [ordered]@{
 foreach ($name in 'bean-lyf-desktop.exe', 'bean-brain.exe', 'bean-profile.exe') {
     $files[$name] = Join-Path $release $name
 }
-foreach ($name in 'NATIVE_MODELS.md', 'WINDOWS_NATIVE_ACCEPTANCE.md', 'WINDOWS_CONTROL.md', 'PROFILE_BACKUP.md', 'BRAIN.md', 'NGRAM_TRAINING.md') {
+foreach ($name in 'PET_STUDIO.md', 'PET_CHAT.md', 'NATIVE_MODELS.md', 'WINDOWS_NATIVE_ACCEPTANCE.md', 'WINDOWS_CONTROL.md', 'PROFILE_BACKUP.md', 'BRAIN.md', 'NGRAM_TRAINING.md') {
     $files[$name] = Join-Path (Join-Path $root 'docs') $name
 }
 foreach ($source in $files.Values) {
