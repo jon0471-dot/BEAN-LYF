@@ -61,6 +61,8 @@ test("all desktop switches persist by name without taking startup arguments", as
   open();
   await tick();
   assert.deepEqual(actions, []);
+  assert.match(query("[data-start-help]").textContent, /saves local model and runtime paths on this PC for sign-in/);
+  assert.match(query("[data-start-help]").textContent, /Turn it off to forget them/);
   for (const option of ["alwaysOnTop", "startup", "lowResource", "minimizeToTray"]) {
     const checkbox = query("[data-switch=" + option + "]");
     checkbox.click();

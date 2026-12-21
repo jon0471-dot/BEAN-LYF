@@ -100,7 +100,7 @@ export function mountDesktopSettings(host: HTMLElement, close: () => void): void
       <label><input type="checkbox" data-switch="minimizeToTray">Minimize BEAN LYF to the tray</label>
       <small data-tray-help>Click the tray icon to restore the app. Right-click to show or hide your pet.</small>
       <label><input type="checkbox" data-switch="startup">Start with Windows</label>
-      <small data-start-help>Open your visible pet at sign-in, or BEAN LYF if no pet is visible.</small>
+      <small data-start-help>Open your visible pet at sign-in, or BEAN LYF if no pet is visible. This saves local model and runtime paths on this PC for sign-in. Turn it off to forget them.</small>
       <label>Pet size<select data-size>
         <option value="280,330">Small</option><option value="340,390">Medium</option>
         <option value="420,490">Large</option><option value="520,600">Extra large</option>

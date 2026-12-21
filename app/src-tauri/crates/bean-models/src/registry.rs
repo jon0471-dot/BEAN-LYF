@@ -2,6 +2,7 @@ use crate::{checkpoint, Result};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeMap,
     env,
     fs::{self, File, OpenOptions},
     io::Read,
@@ -226,13 +227,61 @@ pub struct Registry {
     verified: Arc<Mutex<Vec<&'static str>>>,
 }
 
-fn configured(key: &str, default: PathBuf) -> PathBuf {
-    env::var_os(key).map(PathBuf::from).unwrap_or(default)
+// Saved hints may outlive a drive mapping. Check the current drive *before*
+// probing file metadata, even for an ordinary-looking drive letter.
+fn local_startup_path(path: &Path) -> bool {
+    if !path.is_absolute()
+        || path
+            .to_str()
+            .is_none_or(|s| s.chars().any(char::is_control))
+    {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use std::path::Prefix;
+        use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+        let mut components = path.components();
+        let Some(Component::Prefix(prefix)) = components.next() else {
+            return false;
+        };
+        let (Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)) = prefix.kind() else {
+            return false;
+        };
+        if components.any(|part| matches!(part, Component::Normal(name) if name.to_string_lossy().contains([':', '"']))) {
+            return false;
+        }
+        let root = [letter as u16, b':' as u16, b'\\' as u16, 0];
+        // SAFETY: root is a live, NUL-terminated UTF-16 drive root. Accept
+        // removable, fixed, optical and RAM disks only.
+        matches!(unsafe { GetDriveTypeW(root.as_ptr()) }, 2 | 3 | 5 | 6)
+    }
+    #[cfg(not(windows))]
+    true
 }
 
 impl Registry {
     /// Environment overrides are read once at startup and are never accepted from IPC.
     pub fn discover(ai_dir: &Path) -> Self {
+        Self::discover_with_paths(ai_dir, &BTreeMap::new())
+    }
+
+    /// Only a sign-in launch supplies saved paths. They are hints for the seven
+    /// existing files, subject to the same pins and verification before use.
+    pub fn discover_with_paths(ai_dir: &Path, saved: &BTreeMap<String, PathBuf>) -> Self {
+        let configured = |key: &str, default: PathBuf| {
+            env::var_os(key)
+                .map(PathBuf::from)
+                .or_else(|| {
+                    saved
+                        .get(key)
+                        .filter(|path| {
+                            local_startup_path(path) && check_path(path).is_ok() && path.is_file()
+                        })
+                        .cloned()
+                })
+                .unwrap_or(default)
+        };
         let models = ai_dir.join("models");
         let runtime = ai_dir.join("runtime");
         let original = models.join(ORIGINAL.id).join("Qwen3.5-9B-Q4_K_M.gguf");
@@ -282,6 +331,24 @@ impl Registry {
             low_memory: env::var_os("BEAN_LOW_MEMORY").is_some_and(|value| value == "1"),
             verified: Arc::default(),
         }
+    }
+
+    /// Explicit opt-in captures only recognized local files. Never serialize
+    /// process environment, launch arguments, credentials or installation state.
+    pub fn startup_paths(&self) -> BTreeMap<String, PathBuf> {
+        [
+            ("BEAN_QWEN", &self.qwen),
+            ("BEAN_LLAMA", &self.llama),
+            ("BEAN_SD_MODEL", &self.sd),
+            ("BEAN_SD_CLI", &self.sd_cli),
+            ("BEAN_WHISPER_MODEL", &self.whisper),
+            ("BEAN_FFMPEG", &self.ffmpeg),
+            ("BEAN_ESPEAK", &self.espeak),
+        ]
+        .into_iter()
+        .filter(|(_, file)| local_startup_path(&file.path) && file.present())
+        .map(|(key, file)| (key.to_owned(), file.path.clone()))
+        .collect()
     }
 
     pub fn speech_available(&self) -> bool {
@@ -409,6 +476,51 @@ pub(crate) fn reserve(bytes: u64, cancel: &AtomicBool) -> Result<MutexGuard<'sta
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_paths_are_local_hints_and_cannot_bypass_pins() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("alternate location.exe");
+        fs::write(&file, vec![0; LLAMA.bytes as usize]).unwrap();
+        assert!(local_startup_path(&file));
+        assert!(!local_startup_path(Path::new("relative.exe")));
+        #[cfg(windows)]
+        for invalid in [
+            r"\\host\share\file.exe",
+            r"\\.\pipe\test",
+            r"C:\test:stream",
+            r#"C:\run.exe" /args"#,
+        ] {
+            assert!(!local_startup_path(Path::new(invalid)));
+        }
+        let mut registry = Registry::discover(tmp.path());
+        registry.llama.path = file.clone();
+        let mut saved = registry.startup_paths();
+        assert_eq!(saved.get("BEAN_LLAMA"), Some(&file));
+        saved.insert("BEAN_LOW_MEMORY".into(), file.clone());
+        saved.insert("BEAN_QWEN".into(), "../weights".into());
+        saved.insert("BEAN_SD_MODEL".into(), tmp.path().join("missing.file"));
+        let restored = Registry::discover_with_paths(tmp.path(), &saved);
+        assert_eq!(restored.low_memory, registry.low_memory);
+        assert_eq!(restored.qwen.path, registry.qwen.path);
+        assert_eq!(restored.sd.path, registry.sd.path);
+        if let Some(explicit) = env::var_os("BEAN_LLAMA") {
+            assert_eq!(restored.llama.path, PathBuf::from(explicit));
+        } else {
+            assert_eq!(restored.llama.path, file);
+            assert!(restored
+                .llama
+                .verify(&AtomicBool::new(false))
+                .unwrap_err()
+                .contains("SHA-256"));
+        }
+        fs::remove_file(file).unwrap();
+        assert!(!registry.startup_paths().contains_key("BEAN_LLAMA"));
+        assert_eq!(
+            Registry::discover_with_paths(tmp.path(), &saved).llama.path,
+            Registry::discover(tmp.path()).llama.path,
+        );
+    }
 
     #[test]
     fn exact_digest_stopped_and_modified_files() {

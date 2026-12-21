@@ -120,6 +120,9 @@ impl Runtime {
             }
         }
         let engine = Arc::new(Engine {
+            #[cfg(windows)]
+            registry: crate::pet_desktop::model_registry(&ai),
+            #[cfg(not(windows))]
             registry: Registry::discover(&ai),
             memory: Mutex::new(memory::Memory::open(&platform.join("bean-ai.sqlite3"))?),
             knowledge: Mutex::new(Brain::open(&platform.join("brain-v1.sqlite3"))?),
