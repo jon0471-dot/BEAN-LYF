@@ -24,18 +24,18 @@ export interface VoiceUi {
 
 interface Activity { started: boolean; done: boolean }
 
-// getUserMedia itself does not accept an AbortSignal. Let Stop release the
-// panel immediately and discard a stream granted by a late permission reply.
-function openMicrophone(signal: AbortSignal): Promise<MediaStream> {
+// Browser audio promises don't take an AbortSignal. Stop must release the
+// panel even when WebView2 leaves resume(), loading or permission pending.
+function audioStep<T>(signal: AbortSignal, start: () => Promise<T>, discard?: (value: T) => void): Promise<T> {
   signal.throwIfAborted();
-  const permission = navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 }, video: false });
+  const pending = start();
   return new Promise((resolve, reject) => {
     const stop = () => reject(signal.reason);
     signal.addEventListener("abort", stop, { once: true });
-    permission.then((stream) => {
+    pending.then((result) => {
       signal.removeEventListener("abort", stop);
-      if (signal.aborted) stream.getTracks().forEach((track) => track.stop());
-      else resolve(stream);
+      if (signal.aborted) discard?.(result);
+      else resolve(result);
     }, (error) => {
       signal.removeEventListener("abort", stop);
       reject(error);
@@ -67,15 +67,18 @@ export async function dictate(language: string, signal: AbortSignal, ui: VoiceUi
   let activity: Activity | null = null;
   let released = false;
   try {
-    await context.resume();
-    await context.audioWorklet.addModule(captureUrl);
+    await audioStep(signal, () => context.resume());
+    await audioStep(signal, () => context.audioWorklet.addModule(captureUrl));
+    stream = await audioStep(signal,
+      () => navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 }, video: false }),
+      (late) => late.getTracks().forEach((track) => track.stop()),
+    );
     signal.throwIfAborted();
-    stream = await openMicrophone(signal);
-    signal.throwIfAborted();
+    const track = stream.getAudioTracks()[0];
+    if (!track || track.readyState === "ended") throw new Error("Microphone disconnected.");
     const source = context.createMediaStreamSource(stream);
     node = new AudioWorkletNode(context, "bean-mono-pcm", { channelCount: 1, channelCountMode: "explicit", numberOfOutputs: 0 });
     const capture = node;
-    const track = stream.getAudioTracks()[0];
     await new Promise<void>((resolve, reject) => {
       signal.addEventListener("abort", () => reject(signal.reason), { once: true });
       track.addEventListener("ended", () => reject(new Error("Microphone disconnected.")), { once: true });
@@ -172,6 +175,7 @@ export interface SpeechOptions {
 }
 
 export async function speak(text: string, language: string, signal: AbortSignal, playing: () => void, options?: SpeechOptions): Promise<void> {
+  signal.throwIfAborted();
   const context = new AudioContext();
   let stopAnimation: (() => void) | undefined;
   let finish: (() => void) | undefined;
@@ -184,14 +188,14 @@ export async function speak(text: string, language: string, signal: AbortSignal,
   };
   signal.addEventListener("abort", release, { once: true });
   try {
-    await context.resume();
+    await audioStep(signal, () => context.resume());
     signal.throwIfAborted();
     const result = await invoke<{ wav_base64: string; visemes?: Viseme[] }>("voice_synthesize", { text, language, ...options });
     signal.throwIfAborted();
     const binary = atob(result.wav_base64);
     const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
     const source = context.createBufferSource();
-    source.buffer = await context.decodeAudioData(bytes.buffer);
+    source.buffer = await audioStep(signal, () => context.decodeAudioData(bytes.buffer));
     signal.throwIfAborted();
     source.connect(context.destination);
     await new Promise<void>((resolve) => {

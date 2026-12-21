@@ -82,7 +82,8 @@
 .bean-pet-chat .pet-chat-actions { justify-content: space-between; }
 .bean-pet-chat [data-confirm-clear] { padding-top: 8px; }
 .bean-pet-chat footer { padding: 7px 12px 12px; border-top: 1px solid var(--pc-border); }
+.bean-pet-chat [data-discard-voice] { float: right; margin-left: 4px; padding: 0 6px; min-height: 22px; font-size: 11px; color: #ffc6b2; }
 .bean-pet-chat [data-chat-note] { font-size: 11px; line-height: 15px; color: var(--pc-muted); max-height: 55px; overflow: auto; overflow-wrap: anywhere; }
-.bean-pet-chat .pet-composer { padding-top: 6px; justify-content: flex-end; }
+.bean-pet-chat .pet-composer { clear: both; padding-top: 6px; justify-content: flex-end; }
 .bean-pet-chat textarea { background: #101513; resize: none; padding: 8px 10px; min-width: 0; min-height: 36px; flex: 1; }
 .bean-pet-chat textarea::placeholder { color: var(--pc-muted); }

@@ -1502,6 +1502,9 @@ fn desktop_builder(isolated: Option<PathBuf>) -> tauri::Builder<tauri::Wry> {
 #[cfg(all(test, windows))]
 mod windows_acceptance;
 
+#[cfg(all(test, windows))]
+mod windows_audio_acceptance;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     desktop_builder(None)
