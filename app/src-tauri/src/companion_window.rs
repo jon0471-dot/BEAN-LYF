@@ -4,7 +4,13 @@
 use super::pet_desktop::Corner;
 use super::{timestamp, AppState, COMPANION_POSITION};
 use rusqlite::{params, Connection};
-use std::sync::Mutex;
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
+    time::Duration,
+};
 use tauri::{
     AppHandle, LogicalSize, Manager, Monitor, PhysicalPosition, PhysicalSize, WebviewWindow,
     Window, WindowEvent,
@@ -20,13 +26,46 @@ struct Collapsed {
     left: bool,
 }
 
+// The pet can sit anywhere inside an expanded window after work-area clamping.
+// Preserve that actual offset when the user drags the open chat between displays.
+#[derive(Clone, Copy, Debug)]
+struct Expanded {
+    pet: Collapsed,
+    origin: PhysicalPosition<i32>,
+    scale: f64,
+}
+
+impl Expanded {
+    fn compact_at(self, point: PhysicalPosition<i32>, scale: f64) -> Collapsed {
+        let offset = |pet: i32, window: i32| {
+            ((f64::from(pet) - f64::from(window)) * scale / self.scale).round() as i32
+        };
+        Collapsed {
+            origin: PhysicalPosition::new(
+                point
+                    .x
+                    .saturating_add(offset(self.pet.origin.x, self.origin.x)),
+                point
+                    .y
+                    .saturating_add(offset(self.pet.origin.y, self.origin.y)),
+            ),
+            ..self.pet
+        }
+    }
+}
+
 #[derive(Default)]
-struct Layout(Mutex<Option<Collapsed>>);
+struct Layout {
+    expanded: Mutex<Option<Expanded>>,
+    queued: AtomicBool,
+}
 
 pub(super) fn prepare(app: &AppHandle) -> Result<(), String> {
     app.manage(Layout::default());
-    *app.state::<Layout>()
-        .0
+    let layout = app.state::<Layout>();
+    layout.queued.store(false, Ordering::Relaxed);
+    *layout
+        .expanded
         .lock()
         .map_err(|_| "Companion layout unavailable")? = None;
     Ok(())
@@ -115,9 +154,11 @@ impl WorkArea {
         self,
         mut pet: Collapsed,
         side: &str,
-    ) -> (Collapsed, PhysicalPosition<i32>, PhysicalSize<u32>) {
+    ) -> (Expanded, PhysicalPosition<i32>, PhysicalSize<u32>) {
         let size = self.fit(LogicalSize::new(740., 560.));
-        let pet_width = self.fit(pet.size).width;
+        let compact_size = self.fit(pet.size);
+        pet.origin = self.clamp(pet.origin, compact_size);
+        let pet_width = compact_size.width;
         let left_room = pet.origin.x.saturating_sub(self.origin.x);
         let right_room = self
             .origin
@@ -136,26 +177,54 @@ impl WorkArea {
                 .saturating_add_unsigned(pet_width)
                 .saturating_sub_unsigned(size.width);
         }
-        (pet, self.clamp(origin, size), size)
+        let origin = self.clamp(origin, size);
+        (
+            Expanded {
+                pet,
+                origin,
+                scale: self.scale,
+            },
+            origin,
+            size,
+        )
     }
 }
 
-fn area_for(window: &WebviewWindow, point: PhysicalPosition<i32>) -> Result<WorkArea, String> {
+// Prefer the work area that needs the smallest correction to fit the whole pet.
+// This handles a drag straddling a seam, a taskbar or an unplugged display.
+fn best_area(areas: impl Iterator<Item = WorkArea>, pet: Collapsed) -> Option<WorkArea> {
+    areas
+        .filter(|area| {
+            area.size.width > 0 && area.size.height > 0 && area.scale.is_finite() && area.scale > 0.
+        })
+        .min_by_key(|area| {
+            let placed = area.clamp(pet.origin, area.fit(pet.size));
+            let dx = i128::from(placed.x) - i128::from(pet.origin.x);
+            let dy = i128::from(placed.y) - i128::from(pet.origin.y);
+            (dx * dx + dy * dy, !area.contains(pet.origin))
+        })
+}
+
+fn area_for(window: &WebviewWindow, pet: Collapsed) -> Result<WorkArea, String> {
     let monitors = window.available_monitors().map_err(|e| e.to_string())?;
-    if let Some(area) = monitors
-        .iter()
-        .map(WorkArea::from)
-        .find(|area| area.contains(point))
-    {
-        return Ok(area);
-    }
-    window
-        .current_monitor()
-        .map_err(|e| e.to_string())?
-        .as_ref()
-        .or_else(|| monitors.first())
-        .map(WorkArea::from)
+    best_area(monitors.iter().map(WorkArea::from), pet)
         .ok_or_else(|| "No desktop monitor available".into())
+}
+
+fn compact_bounds(window: &WebviewWindow, expanded: Option<Expanded>) -> Result<Collapsed, String> {
+    let origin = window.outer_position().map_err(|e| e.to_string())?;
+    let scale = window.scale_factor().map_err(|e| e.to_string())?;
+    Ok(match expanded {
+        Some(chat) => chat.compact_at(origin, scale),
+        None => Collapsed {
+            origin,
+            size: window
+                .outer_size()
+                .map_err(|e| e.to_string())?
+                .to_logical(scale),
+            left: false,
+        },
+    })
 }
 
 fn apply_bounds(
@@ -176,7 +245,14 @@ pub(super) fn restore(
         Some((x, y)) => PhysicalPosition::new(x, y),
         None => window.outer_position().map_err(|e| e.to_string())?,
     };
-    let area = area_for(window, origin)?;
+    let area = area_for(
+        window,
+        Collapsed {
+            origin,
+            size,
+            left: false,
+        },
+    )?;
     let physical = area.fit(size);
     apply_bounds(window, area.clamp(origin, physical), physical)
 }
@@ -205,14 +281,16 @@ pub(super) fn place(
     let layout = app.try_state::<Layout>();
     let mut lock = layout
         .as_ref()
-        .map(|l| l.0.try_lock())
+        .map(|l| l.expanded.try_lock())
         .transpose()
         .map_err(|_| "Pet is moving")?;
     let expanded = lock
         .as_deref()
         .copied()
         .flatten()
-        .filter(|_| window.is_some());
+        .zip(window.as_ref())
+        .map(|(chat, w)| compact_bounds(w, Some(chat)))
+        .transpose()?;
     let logical = LogicalSize::new(width as f64, height as f64);
     let physical = area.fit(logical);
     let origin = if let Some(corner) = corner {
@@ -261,9 +339,19 @@ pub(super) fn place(
         .connection
         .lock()
         .map_err(|_| "Database unavailable")?;
+    save_bounds(&db, origin, size).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn save_bounds(
+    db: &Connection,
+    origin: PhysicalPosition<i32>,
+    size: [u32; 2],
+) -> rusqlite::Result<usize> {
     db.execute(
         "INSERT INTO settings(key,value,updated_at) VALUES (?1,?2,?5),(?3,?4,?5)
-         ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
+         ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at
+         WHERE settings.value <> excluded.value",
         params![
             SIZE_KEY,
             serde_json::json!(size).to_string(),
@@ -272,8 +360,6 @@ pub(super) fn place(
             timestamp()
         ],
     )
-    .map_err(|e| e.to_string())?;
-    Ok(())
 }
 
 pub(super) fn set_layout(
@@ -286,29 +372,24 @@ pub(super) fn set_layout(
     }
     let layout = window.state::<Layout>();
     let mut locked = layout
-        .0
+        .expanded
         .try_lock()
         .map_err(|_| "Companion layout is busy")?;
-    if !expanded && locked.is_none() {
-        return Ok("right".into());
-    }
-    let pet = match *locked {
-        Some(pet) => pet,
-        None => Collapsed {
-            origin: window.outer_position().map_err(|e| e.to_string())?,
-            size: window
-                .outer_size()
-                .map_err(|e| e.to_string())?
-                .to_logical(window.scale_factor().map_err(|e| e.to_string())?),
-            left: false,
-        },
-    };
-    let area = area_for(window, pet.origin)?;
-    let (pet, origin, size) = if expanded {
-        area.expand(pet, side)
+    let pet = compact_bounds(window, *locked)?;
+    let area = area_for(window, pet)?;
+    let (chat, origin, size) = if expanded {
+        let (chat, point, size) = area.expand(pet, side);
+        (Some(chat), point, size)
     } else {
         let size = area.fit(pet.size);
-        (pet, area.clamp(pet.origin, size), size)
+        let point = area.clamp(pet.origin, size);
+        if locked.is_none()
+            && point == pet.origin
+            && window.outer_size().map_err(|e| e.to_string())? == size
+        {
+            return Ok("right".into());
+        }
+        (None, point, size)
     };
     if let Err(error) = apply_bounds(window, origin, size) {
         if locked.is_none() {
@@ -316,8 +397,85 @@ pub(super) fn set_layout(
         }
         return Err(error);
     }
-    *locked = expanded.then_some(pet);
-    Ok(if pet.left { "left" } else { "right" }.into())
+    *locked = chat;
+    Ok(if chat.map_or(pet.left, |v| v.pet.left) {
+        "left"
+    } else {
+        "right"
+    }
+    .into())
+}
+
+// Native drag and DPI transitions deliver bursts of move and resize messages.
+// Sample the final bounds together, without blocking a synchronous event on a lock.
+fn schedule_save(app: &AppHandle) {
+    let Some(layout) = app.try_state::<Layout>() else {
+        return;
+    };
+    if layout.queued.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let app = handle.clone();
+        if handle
+            .run_on_main_thread(move || {
+                let layout = app.state::<Layout>();
+                if layout.queued.swap(false, Ordering::Relaxed) && !persist(&app) {
+                    schedule_save(&app);
+                }
+            })
+            .is_err()
+        {
+            handle
+                .state::<Layout>()
+                .queued
+                .store(false, Ordering::Relaxed);
+        }
+    });
+}
+
+// A busy lock can be retried on the next sample. Hidden or minimized windows
+// can report placeholder bounds and must never replace the last visible ones.
+fn persist(app: &AppHandle) -> bool {
+    let Some(window) = app.get_webview_window("companion") else {
+        return true;
+    };
+    if !window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(true) {
+        return true;
+    }
+    let layout = app.state::<Layout>();
+    let lock = match layout.expanded.try_lock() {
+        Ok(lock) => lock,
+        Err(e) => return !matches!(e, std::sync::TryLockError::WouldBlock),
+    };
+    let Ok(pet) = compact_bounds(&window, *lock) else {
+        return true;
+    };
+    let size = [
+        pet.size.width.round() as u32,
+        pet.size.height.round() as u32,
+    ];
+    if !valid_size(size[0], size[1])
+        || !(-20000..=20000).contains(&pet.origin.x)
+        || !(-20000..=20000).contains(&pet.origin.y)
+    {
+        return true;
+    }
+    let Ok(area) = area_for(&window, pet) else {
+        return true;
+    };
+    let origin = area.clamp(pet.origin, area.fit(pet.size));
+    let state = app.state::<AppState>();
+    let db = match state.connection.try_lock() {
+        Ok(db) => db,
+        Err(e) => return !matches!(e, std::sync::TryLockError::WouldBlock),
+    };
+    if let Err(error) = save_bounds(&db, origin, size) {
+        eprintln!("Could not persist companion bounds: {error}");
+    }
+    true
 }
 
 pub(super) fn on_event(window: &Window, event: &WindowEvent) {
@@ -325,52 +483,21 @@ pub(super) fn on_event(window: &Window, event: &WindowEvent) {
     if window.label() == "main" && matches!(event, WindowEvent::Resized(_)) {
         super::pet_desktop::minimize_if_enabled(window);
     }
-    if window.label() != "companion"
-        || !matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_))
-    {
+    if window.label() != "companion" {
         return;
     }
-    // Window operations can synchronously deliver events. Never wait on the layout or SQLite lock here.
-    let Some(layout) = window.try_state::<Layout>() else {
-        return;
-    };
-    let Ok(cloud) = layout.0.try_lock() else {
-        return;
-    };
-    if cloud.is_some() || !window.is_visible().unwrap_or(false) {
-        return;
-    }
-    let (key, value) = match event {
-        WindowEvent::Moved(p)
-            if (-20000..=20000).contains(&p.x) && (-20000..=20000).contains(&p.y) =>
-        {
-            (COMPANION_POSITION, serde_json::json!([p.x, p.y]))
-        }
-        WindowEvent::Resized(size) => {
-            let Ok(scale) = window.scale_factor() else {
-                return;
-            };
-            let logical = size.to_logical::<u32>(scale);
-            if !valid_size(logical.width, logical.height) {
-                return;
+    match event {
+        WindowEvent::Moved(_)
+        | WindowEvent::Resized(_)
+        | WindowEvent::ScaleFactorChanged { .. } => schedule_save(window.app_handle()),
+        WindowEvent::CloseRequested { .. } => {
+            if let Some(layout) = window.try_state::<Layout>() {
+                if layout.queued.swap(false, Ordering::Relaxed) {
+                    persist(window.app_handle());
+                }
             }
-            (SIZE_KEY, serde_json::json!([logical.width, logical.height]))
         }
-        _ => return,
-    };
-    let Some(state) = window.try_state::<AppState>() else {
-        return;
-    };
-    let Ok(db) = state.connection.try_lock() else {
-        return;
-    };
-    if let Err(error) = db.execute(
-        "INSERT INTO settings(key,value,updated_at) VALUES (?1,?2,?3)
-         ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at
-         WHERE settings.value <> excluded.value",
-        params![key, value.to_string(), timestamp()],
-    ) {
-        eprintln!("Could not persist companion bounds: {error}");
+        _ => {}
     }
 }
 
@@ -383,6 +510,103 @@ mod tests {
         size: PhysicalSize::new(1920, 1040),
         scale: 1.5,
     };
+
+    const RIGHT: WorkArea = WorkArea {
+        origin: PhysicalPosition::new(0, 0),
+        size: PhysicalSize::new(1920, 1040),
+        scale: 1.,
+    };
+
+    fn pet_at(x: i32, y: i32) -> Collapsed {
+        Collapsed {
+            origin: PhysicalPosition::new(x, y),
+            size: DEFAULT_SIZE,
+            left: false,
+        }
+    }
+
+    #[test]
+    fn monitor_seams_choose_the_smallest_visible_correction() {
+        for monitors in [[LEFT, RIGHT], [RIGHT, LEFT]] {
+            for (x, y, expected) in [
+                (-12, 100, RIGHT),
+                (-482, -100, LEFT),
+                (0, 0, RIGHT),
+                (-510, 255, LEFT),
+            ] {
+                let selected = best_area(monitors.into_iter(), pet_at(x, y)).unwrap();
+                assert_eq!(selected.origin, expected.origin);
+            }
+        }
+    }
+
+    #[test]
+    fn unplug_and_restore_recovers_nearest_screen_at_its_own_scale() {
+        let upper = WorkArea {
+            origin: PhysicalPosition::new(200, -1080),
+            size: PhysicalSize::new(1360, 1040),
+            scale: 1.25,
+        };
+        let stale = pet_at(420, -1900);
+        let nearest = best_area([RIGHT, LEFT, upper].into_iter(), stale).unwrap();
+        assert_eq!(nearest.origin, upper.origin);
+        let bounds = nearest.fit(stale.size);
+        assert_eq!(bounds, PhysicalSize::new(425, 488));
+        assert_eq!(
+            nearest.clamp(stale.origin, bounds),
+            PhysicalPosition::new(420, -1080)
+        );
+        let removed = WorkArea {
+            size: PhysicalSize::new(0, 0),
+            ..LEFT
+        };
+        let invalid = WorkArea {
+            scale: f64::NAN,
+            ..LEFT
+        };
+        let pet = pet_at(-600, 100);
+        assert!(best_area([removed, invalid].into_iter(), pet).is_none());
+        let remaining = best_area([removed, invalid, RIGHT].into_iter(), pet).unwrap();
+        assert_eq!(remaining.fit(pet.size), PhysicalSize::new(340, 390));
+        assert_eq!(
+            remaining.clamp(pet.origin, remaining.fit(pet.size)),
+            PhysicalPosition::new(0, 100)
+        );
+    }
+
+    #[test]
+    fn dragging_expanded_chat_rescales_clamped_offsets_without_compounding() {
+        let start = pet_at(-600, 100);
+        let (chat, origin, _) = LEFT.expand(start, "auto");
+        let moved = chat.compact_at(PhysicalPosition::new(80, 120), RIGHT.scale);
+        assert_eq!(moved.origin, PhysicalPosition::new(480, 187));
+        assert_eq!(moved.size, DEFAULT_SIZE);
+        assert!(moved.left);
+        assert_eq!(chat.compact_at(origin, LEFT.scale).origin, start.origin);
+        let (chat, _, _) = RIGHT.expand(pet_at(0, 0), "right");
+        let moved = chat.compact_at(PhysicalPosition::new(-1700, -150), LEFT.scale);
+        assert_eq!(moved.origin, PhysicalPosition::new(-1700, -150));
+        assert_eq!(LEFT.fit(moved.size), PhysicalSize::new(510, 585));
+    }
+
+    #[test]
+    fn preferences_store_compact_coordinates_once_after_expanded_drag() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute(
+            "CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)",
+            [],
+        )
+        .unwrap();
+        let (chat, _, _) = LEFT.expand(pet_at(-600, 100), "auto");
+        let moved = chat.compact_at(PhysicalPosition::new(-1400, -80), LEFT.scale);
+        let size = [moved.size.width as u32, moved.size.height as u32];
+        assert_eq!(save_bounds(&db, moved.origin, size).unwrap(), 2);
+        assert_eq!(save_bounds(&db, moved.origin, size).unwrap(), 0);
+        assert_eq!(saved_size(&db), DEFAULT_SIZE);
+        assert_eq!(super::super::companion_position(&db), Some((-800, 20)));
+        assert_eq!(save_bounds(&db, chat.pet.origin, size).unwrap(), 1);
+        assert_eq!(super::super::companion_position(&db), Some((-600, 100)));
+    }
 
     #[test]
     fn restores_physical_origin_and_scales_only_dimensions() {
@@ -425,12 +649,12 @@ mod tests {
             left: false,
         };
         let (expanded, point, size) = LEFT.expand(pet, "auto");
-        assert!(expanded.left);
-        assert_eq!(expanded.origin, pet.origin);
+        assert!(expanded.pet.left);
+        assert_eq!(expanded.pet.origin, pet.origin);
         assert_eq!(size, PhysicalSize::new(1110, 840));
         assert_eq!(point, PhysicalPosition::new(-1200, 0));
-        let (forced, point, _) = LEFT.expand(expanded, "right");
-        assert!(!forced.left);
+        let (forced, point, _) = LEFT.expand(expanded.pet, "right");
+        assert!(!forced.pet.left);
         assert_eq!(point, PhysicalPosition::new(-1110, 0));
         let compact = WorkArea {
             size: PhysicalSize::new(750, 640),
