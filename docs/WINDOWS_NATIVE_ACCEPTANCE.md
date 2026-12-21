@@ -21,10 +21,20 @@ This record covers the local x64 release candidate built on Windows using MSVC, 
 | Recovery | The [offline utility](PROFILE_BACKUP.md) restored the active identity, saved chat and knowledge in a temporary profile. A real 512 × 512 LAXII image matched the approved image byte for byte after recovery. A changed manifest, hard links, a Windows junction, sidecars, corruption and newer schemas were rejected. The desktop snapshot still restores a separate copy of the companion database. |
 | Packaging | Tauri produced an x64 NSIS installer. It expects WebView2 and excludes model weights and native inference executables. |
 
+## Pet Studio follow-up
+
+The following Windows checks cover changes made after the baseline above. The [Pet Studio](PET_STUDIO.md) and [chat](PET_CHAT.md) guides include commands for repeating them.
+
+| Area | Evidence |
+|---|---|
+| Desktop movement | The WebView2 test moved the expanded companion, checked the saved compact coordinates and collapsed the window at its new position. Eight Rust window tests covered layouts including different scales, negative origins, display seams and removal. One physical screen was available. |
+| Sign-in | Registration, exact command comparison, conflicting entries, path recovery and cleanup were checked on private temporary registry keys. Five separate WebView2 processes covered a visible, hidden or archived pet, an empty profile and an extra argument. Model path discovery used an inert test file. A separate check rejected an incorrect file digest. The user's startup entry was untouched. |
+| Audio | A synthetic MediaStream reached the production capture worklet, pause detector, Whisper, local Qwen and eSpeak. The muted WebView2 probe detected five mouth shapes, a non-silent waveform, two ended audio tracks and four closed contexts. The temporary database held one completed English exchange. Separate tests covered stalled audio setup, a lost device, editing, discarding and removing unconfirmed transcripts. |
+
 ## Remaining release gates
 
 - Human microphone and pronunciation evaluation, hands-free sessions in a real room and real multilingual accuracy remain unverified. Conversation takes turns. Simultaneous listening and speaking are unavailable.
-- A live Notepad permission-dialog walkthrough, physical multi-monitor acceptance, installation, uninstallation and signing remain outstanding. The test suite does not authorize interaction with the owner's documents.
+- A live Notepad permission-dialog walkthrough, physical multi-monitor acceptance, a real Windows sign-out and sign-in, audible playback, installation, uninstallation and signing remain outstanding. The test suite does not authorize interaction with the owner's documents.
 - RIISHE and GIFTZ share Qwen. Motion and relief exports use deterministic tools. Six independent neural models, full neural video synthesis, general 3D generation and rigging, facial morph targets, voice cloning, arbitrary app control and foundation-model fine-tuning remain unavailable. Phoneme timing animates only component avatars. Local expression checks support a small signed integer and Boolean subset. General code execution is unavailable.
 - The webview retains existing creator, preview and pet behavior modules. The legacy Python source connectors remain separate from the packaged desktop. Offline acquisition requires reviewed inputs. No automatic web crawler or model promotion is enabled.
 - The profile tool creates a separate unencrypted recovery folder. It excludes model files, arbitrary imports, browser storage and external documents. It never switches the active profile.
