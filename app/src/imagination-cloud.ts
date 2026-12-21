@@ -491,7 +491,11 @@ function attachCloud(): void {
   bindSettings(surface);
   bindChat(surface);
   creature.addEventListener("click", () => {
-    if (settings.openOnPetClick) void openCloud(surface);
+    if (settings.openOnPetClick) {
+      const chat = surface.querySelector<HTMLButtonElement>('[data-pet-panel="chat"]');
+      if (chat && !surface.classList.contains("cloud-open")) chat.click();
+      else void openCloud(surface);
+    }
   });
   toggle.addEventListener("click", () => {
     if (surface.classList.contains("cloud-open")) void closeCloud(surface);

@@ -167,6 +167,10 @@ fn schema(live: &Connection) -> rusqlite::Result<Schema> {
         (4, "creator_asset_sources"),
         (4, "companion_life"),
         (4, "collection_adoptions"),
+        // Additive Pet Studio tables. Pre-Studio v4 profiles lack them.
+        (u32::MAX, "pet_profiles"),
+        (u32::MAX, "pet_turns"),
+        (u32::MAX, "pet_art_cleanup"),
     ] {
         let columns = live
             .prepare("SELECT name FROM pragma_table_info(?1)")?
@@ -198,8 +202,9 @@ fn verify_snapshot(pending: &Path, expected: &Schema) -> rusqlite::Result<()> {
         "SELECT 1 FROM pragma_table_list WHERE schema='main' AND name=?1 AND type='table'",
     )?;
     let mut columns = db.prepare("SELECT name FROM pragma_table_info(?1)")?;
+    let mut present = db.prepare("SELECT 1 FROM main.sqlite_schema WHERE name=?1")?;
     for (introduced, table, required) in expected {
-        if *introduced > version {
+        if *introduced > version && !present.exists([table])? {
             continue;
         }
         let names = columns
@@ -317,6 +322,27 @@ mod tests {
 
     const NAME: &str =
         "bean-lyf-database-20261217-165320-000123456-b59bff6e-1adb-46cd-b54e-e472f17136c0.sqlite3";
+
+    #[test]
+    fn accepts_pre_studio_snapshots_but_checks_extensions_when_present() {
+        let temp = tempfile::tempdir().unwrap();
+        let live = open_database(temp.path()).unwrap();
+        let expected = schema(&live).unwrap();
+        let snapshot =
+            create_database_snapshot(&live, &backup_directory(temp.path()).unwrap()).unwrap();
+        Connection::open(&snapshot)
+            .unwrap()
+            .execute_batch(
+                "DROP TABLE pet_turns; DROP TABLE pet_profiles; DROP TABLE pet_art_cleanup;",
+            )
+            .unwrap();
+        verify_snapshot(&snapshot, &expected).unwrap();
+        Connection::open(&snapshot)
+            .unwrap()
+            .execute_batch("CREATE TABLE pet_profiles (companion_id TEXT)")
+            .unwrap();
+        assert!(verify_snapshot(&snapshot, &expected).is_err());
+    }
 
     #[test]
     fn restores_committed_state_twice_without_overwriting_live_data_or_source() {

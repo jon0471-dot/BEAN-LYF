@@ -1,4 +1,5 @@
 use super::*;
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use bean_models::ImageRequest;
 use std::{collections::VecDeque, time::Instant};
 
@@ -17,6 +18,7 @@ struct Chat {
 enum Input {
     Text(Chat),
     Image(ImageRequest, Option<Vec<u8>>),
+    Preview(ImageRequest),
 }
 pub(super) struct Work {
     pub id: String,
@@ -26,6 +28,7 @@ pub(super) struct Work {
 }
 pub(super) struct Job {
     conversation: Option<String>,
+    portrait_owner: Option<String>,
     proposal: Option<String>,
     started: Instant,
     events: VecDeque<Value>,
@@ -35,6 +38,10 @@ pub(super) struct Job {
     closing: bool,
 }
 impl Job {
+    pub(super) fn producing_portrait(&self, id: &str) -> bool {
+        self.status == "running" && self.portrait_owner.as_deref() == Some(id)
+    }
+
     pub fn running_for(&self, id: &str) -> bool {
         self.status == "running" && self.conversation.as_deref() == Some(id)
     }
@@ -82,18 +89,28 @@ impl Engine {
         &self,
         tx: &tokio::sync::mpsc::Sender<Work>,
         method: &str,
-        p: Value,
+        mut p: Value,
         reference: Option<Vec<u8>>,
     ) -> anyhow::Result<Value> {
         let (specialist, cid, proposal, input) = if method == "image.generate.start" {
+            let preview = p
+                .as_object_mut()
+                .and_then(|obj| obj.remove("preview_only"))
+                .map(serde_json::from_value::<bool>)
+                .transpose()?
+                .unwrap_or(false);
             let request: ImageRequest = serde_json::from_value(p)?;
             request.validate().map_err(anyhow::Error::msg)?;
-            (
-                "LAXII".to_owned(),
-                None,
-                None,
-                Input::Image(request, reference),
-            )
+            let input = if preview {
+                ensure!(
+                    reference.is_none() && request.width <= 512 && request.height <= 512,
+                    "Invalid preview request"
+                );
+                Input::Preview(request)
+            } else {
+                Input::Image(request, reference)
+            };
+            ("LAXII".to_owned(), None, None, input)
         } else {
             identifier(&p, "conversation_id")?;
             let chat: Chat = serde_json::from_value(p)?;
@@ -148,6 +165,10 @@ impl Engine {
             id.clone(),
             Job {
                 conversation: cid,
+                portrait_owner: match &input {
+                    Input::Image(request, _) => Some(request.companion_id.clone()),
+                    _ => None,
+                },
                 proposal,
                 started: Instant::now(),
                 events: VecDeque::new(),
@@ -231,6 +252,10 @@ impl Engine {
         }
         let outcome = match input {
             Input::Text(chat) => self.text(&id, chat, model_id, &cancel),
+            Input::Preview(request) => self.registry.image_preview(&request, &cancel).map(|png| {
+                let uri = format!("data:image/png;base64,{}", STANDARD.encode(png));
+                self.event(&id, json!({"kind":"preview","data_uri":uri}));
+            }),
             Input::Image(request, reference) => {
                 self.event(
                     &id,
@@ -361,4 +386,43 @@ fn review_is_strict_and_does_not_apply_model_output() {
     value["command"] = "run".into();
     assert!(draft(&value.to_string()).is_err());
     assert!(draft("not json").is_err());
+}
+
+#[test]
+fn preview_validation_precedes_model_scheduling() {
+    let tmp = tempfile::tempdir().unwrap();
+    let runtime = Runtime::new(tmp.path()).unwrap();
+    let mut p =
+        json!({"companion_id":"draft","name":"Leaf","appearance":"Mint frog","preview_only":"yes"});
+    let submit = |params| {
+        runtime
+            .engine
+            .request(&runtime.tx, "image.generate.start", params)
+    };
+    assert!(submit(p.clone()).is_err());
+    p["preview_only"] = true.into();
+    p["width"] = 1024.into();
+    assert!(submit(p).is_err());
+}
+
+#[test]
+#[ignore = "requires pinned local SD 1.5 and sd-cli"]
+fn studio_preview_is_ephemeral() {
+    let tmp = tempfile::tempdir().unwrap();
+    let runtime = Runtime::new(tmp.path()).unwrap();
+    let start = runtime.engine.request(&runtime.tx, "image.generate.start",
+        json!({"companion_id":"draft","name":"Leaf","appearance":"Mint green frog","preview_only":true,"steps":6})).unwrap();
+    assert_eq!(start["status"], "accepted", "{start}");
+    let events = super::tests::wait(&runtime, "image", start["request_id"].clone());
+    let uri = events.last().unwrap()["data_uri"].as_str().unwrap();
+    let png = STANDARD
+        .decode(uri.strip_prefix("data:image/png;base64,").unwrap())
+        .unwrap();
+    crate::artwork::validate_png(&png, Some((512, 512))).unwrap();
+    assert_eq!(
+        fs::read_dir(tmp.path().join("ai/platform/assets/generated/laxii"))
+            .unwrap()
+            .count(),
+        0
+    );
 }

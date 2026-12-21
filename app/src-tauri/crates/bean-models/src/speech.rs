@@ -17,6 +17,28 @@ pub struct Speech {
     pub visemes: Vec<Viseme>,
 }
 
+/// Pinned eSpeak NG variants and absolute parameter values. Voice names are
+/// built here so IPC callers cannot select a dictionary or voice file path.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VoiceSettings {
+    pub variant: String,
+    pub rate: u16,
+    pub pitch: u8,
+}
+
+impl VoiceSettings {
+    fn validate(&self) -> Result<()> {
+        if !matches!(self.variant.as_str(), "default" | "f3" | "m3")
+            || !(100..=280).contains(&self.rate)
+            || !(10..=90).contains(&self.pitch)
+        {
+            return Err("Unsupported speech settings".into());
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Viseme {
     pub ms: u32,
@@ -187,15 +209,33 @@ impl Registry {
         language_code: &str,
         cancel: &AtomicBool,
     ) -> Result<Speech> {
+        self.synthesize_voice(text, language_code, None, cancel)
+    }
+
+    pub fn synthesize_voice(
+        &self,
+        text: &str,
+        language_code: &str,
+        settings: Option<&VoiceSettings>,
+        cancel: &AtomicBool,
+    ) -> Result<Speech> {
         checkpoint(cancel)?;
         language(language_code)?;
+        if let Some(options) = settings {
+            options.validate()?;
+        }
         if text.trim().is_empty() || text.chars().count() > 2000 || text.contains('\0') {
             return Err("Read aloud requires 1–2000 characters of plain text".into());
         }
         #[cfg(windows)]
         {
             let _dll = self.espeak.verify(cancel)?;
-            windows::speak(&self.espeak.path, segments(text, language_code), cancel)
+            windows::speak(
+                &self.espeak.path,
+                segments(text, language_code),
+                settings,
+                cancel,
+            )
         }
         #[cfg(not(windows))]
         Err("The pinned eSpeak NG runtime requires Windows".into())
@@ -270,6 +310,24 @@ mod tests {
         ] {
             assert_eq!(mouth_shape(ipa), shape);
         }
+    }
+
+    #[test]
+    fn speech_settings_are_bounded_and_variants_are_fixed() {
+        let mut settings = VoiceSettings {
+            variant: "m3".into(),
+            rate: 175,
+            pitch: 50,
+        };
+        assert!(settings.validate().is_ok());
+        settings.rate = 281;
+        assert!(settings.validate().is_err());
+        settings.rate = 100;
+        settings.pitch = 0;
+        assert!(settings.validate().is_err());
+        settings.pitch = 90;
+        settings.variant = "../other".into();
+        assert!(settings.validate().is_err());
     }
 
     #[test]

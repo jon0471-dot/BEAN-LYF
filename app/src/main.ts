@@ -5,6 +5,11 @@ import "./native-tools.css";
 import { bindProjects, projectsMarkup } from "./projects";
 import { bindDesktop, bindHardware, bindKnowledge, bindRecovery, desktopPageMarkup, hardwareMarkup, knowledgeMarkup, recoveryMarkup } from "./native-tools";
 import { bindCompanionControls } from "./companion-controls";
+import { mountManager, readPet, type Destination } from "./pet-manager";
+import { initPetDesktop } from "./pet-desktop";
+import { bindPetToolbar } from "./pet-toolbar";
+import { petArt } from "./pet-art";
+import type { PetProfile } from "./pet-types";
 import { analyzePersonality } from "./behavior";
 import { createLatestElementRequestGuard } from "./latest-element-request";
 import { normalizeBrowserCompanionRuntimeState } from "./browser-companion-state";
@@ -18,7 +23,7 @@ const beanLyfDarkLogo = "/branding/bean-lyf-logo-dark.png";
 const beanLyfLightLogo = "/branding/bean-lyf-logo-light.png";
 const beanLyfAppIcon = "/branding/bean-lyf-app-icon.png";
 
-type Page = "home" | "riishe" | "desktop" | "create" | "creator-studio" | "my-characters" | "gallery" | "companions" | "pet-life" | "pet-home" | "collection" | "ai-team" | "library" | "settings";
+type Page = "home" | "riishe" | "desktop" | "create" | "creator-studio" | "my-characters" | "gallery" | "companions" | "pet-life" | "pet-home" | "collection" | "ai-team" | "library" | "settings" | "pets";
 
 interface Companion {
   id: string;
@@ -84,6 +89,11 @@ const navItems: Array<{ id: Page; label: string; icon: string }> = [
   { id: "settings", label: "Settings", icon: "⚙" },
 ];
 
+const hasStudio = isDesktop && typeof mountManager === "function";
+if (hasStudio && !/Android/i.test(navigator.userAgent)) navItems.splice(1,0,{id:"pets",label:"Pet Manager",icon:"✿"});
+let destination: Destination = "manager";
+let unmountManager: (()=>void)|undefined;
+let studioPet: PetProfile | undefined;
 const mobilePrimaryNav: Array<{ id: Page; label: string; icon: string }> = [
   { id: "home", label: "Home", icon: "⌂" },
   { id: "create", label: "Create", icon: "✳" },
@@ -114,7 +124,7 @@ function safeAccent(value: string): string {
 }
 
 function activeCompanion(): Companion | undefined {
-  return companions.find((item) => item.isActive) ?? companions[0];
+  return companions.find((item) => item.isActive) ?? (hasStudio ? undefined : companions[0]);
 }
 
 function toast(message: string): void {
@@ -170,6 +180,8 @@ async function refreshData(): Promise<void> {
     ]);
     companions = items;
     localStatus = status;
+    const pet=items.find(item=>item.isActive);
+    studioPet=hasStudio && pet ? await readPet(pet.id).catch(()=>undefined) : undefined;
     return;
   }
   try {
@@ -204,7 +216,11 @@ function builtInImage(presetId: string, name: string): string {
   return builtInIds.has(presetId) ? '<img src="/creatures/' + presetId + '.svg" alt="Original 2D illustration of ' + escapeHtml(name) + '" draggable="false" />' : "";
 }
 function avatarMarkup(accent: string, size = "large", id = "", name = "companion"): string {
-  const presetId = freeCreatures.find((item) => item.companionId === id)?.presetId ?? "";
+  if (studioPet?.id===id && (studioPet.config.species || studioPet.image)) {
+    return petArt(studioPet,activeCompanion()?.resting?"sleeping":"idle");
+  }
+  const presetId = freeCreatures.find((item) => item.companionId === id)?.presetId ??
+    (studioPet?.id === id ? studioPet.config.preset : "") ?? "";
   if (builtInIds.has(presetId)) return '<div class="creature-avatar ' + size + ' built-in-art" aria-label="' + escapeHtml(name) + ' illustration">' + builtInImage(presetId, name) + '</div>';
   const color = safeAccent(accent);
   return `<div class="creature-avatar ${size}" style="--creature-accent:${color}" aria-label="Illustrated companion preview">
@@ -252,20 +268,22 @@ function shellMarkup(): string {
 }
 
 function pageMarkup(active: Companion | undefined): string {
+  const studio = hasStudio ? '<button class="pm-link" data-pet-go="create">＋ Create Pet Studio</button><button class="pm-link" data-pet-go="manager">Pet Manager</button>' : "";
   switch (currentPage) {
-    case "create": return createPageMarkup();
+    case "pets": return '<div id="pet-manager"></div>';
+    case "create": return studio + createPageMarkup();
     case "creator-studio": return creatorStudioPageMarkup();
     case "my-characters": return myCharactersPageMarkup();
     case "gallery": return creatorGalleryPageMarkup();
     case "riishe": return chatPageMarkup();
     case "desktop": return desktopPageMarkup() + projectsMarkup();
-    case "companions": return companionsPageMarkup();
+    case "companions": return studio + companionsPageMarkup();
     case "pet-life": return petLifePageMarkup();
     case "pet-home": return petHomePageMarkup();
     case "collection": return freeCollectionPageMarkup();
     case "ai-team": return aiTeamPageMarkup();
     case "library": return libraryPageMarkup();
-    case "settings": return settingsPageMarkup();
+    case "settings": return (hasStudio && /Windows/i.test(navigator.userAgent) ? '<button class="pm-link" data-pet-go="desktop">Desktop pet preferences</button>' : "") + settingsPageMarkup();
     default: return homePageMarkup(active);
   }
 }
@@ -1024,6 +1042,9 @@ function settingsPageMarkup(): string {
 }
 
 function bindShellEvents(): void {
+  appRoot?.querySelectorAll<HTMLButtonElement>("[data-pet-go]").forEach(button=>{
+    button.onclick=()=>openPetManager(button.dataset.petGo as Destination);
+  });
   const mobileMore = appRoot?.querySelector<HTMLDetailsElement>(".mobile-more");
   const mobileMoreSummary = mobileMore?.querySelector<HTMLElement>("summary");
   if (mobileMore && mobileMoreSummary) {
@@ -1129,7 +1150,20 @@ async function renderApprovedPortraits(): Promise<void> {
   appRoot?.querySelectorAll<HTMLElement>("[data-portrait]").forEach((host) => {
     const companionId = host.dataset.portrait;
     if (!companionId) return;
+    if (studioPet?.id===companionId && (studioPet.config.species || studioPet.image)) return;
     const requestToken = approvedPortraitRequests.begin(host);
+    if(hasStudio && companionId!==studioPet?.id) {
+      void readPet(companionId).then(pet=>{
+        if(!host.isConnected || host.dataset.portrait!==pet.id ||
+           !approvedPortraitRequests.isCurrent(host,requestToken)) return;
+        if(pet.config.species || pet.image) {
+          approvedPortraitRequests.begin(host);
+          host.innerHTML=petArt(pet);
+        }else if(builtInIds.has(pet.config.preset) && !host.querySelector(".approved-portrait")){
+          host.innerHTML=builtInImage(pet.config.preset,pet.name);
+        }
+      }).catch(()=>{ /* Preserve the existing identity thumbnail. */ });
+    }
     void invoke<ArtworkPreview | null>("portrait_preview", {companionId}).then((portrait) => {
       if (!approvedPortraitRequests.isCurrent(host, requestToken)
         || !portrait || !host.isConnected || host.dataset.portrait !== companionId) return;
@@ -1561,6 +1595,12 @@ async function openCompanion(): Promise<void> {
   }
 }
 
+function openPetManager(go:Destination) {
+  if(!hasStudio || companionSurface)return;
+  destination=go;
+  navigate("pets");
+}
+
 function navigate(page: Page): void {
   currentPage = page;
   renderShell();
@@ -1570,8 +1610,14 @@ function navigate(page: Page): void {
 
 function renderShell(): void {
   if (!appRoot) return;
+  unmountManager?.();
+  unmountManager=undefined;
   appRoot.innerHTML = shellMarkup();
   bindShellEvents();
+  if(currentPage==="pets" && hasStudio) {
+    unmountManager=mountManager(appRoot.querySelector<HTMLElement>("#pet-manager")!,destination,refreshData,toast);
+    destination="manager";
+  }
   if (currentPage === "collection") bindFreeCollection();
   if (currentPage === "desktop") { bindDesktop(appRoot, isDesktop); bindProjects(appRoot, isDesktop); }
   if (currentPage === "library") bindKnowledge(appRoot, isDesktop);
@@ -1729,10 +1775,12 @@ async function renderCompanionWindow(): Promise<void> {
   if (active) {
     document.title = `${active.name} · BEAN LYF`;
     bindCompanionControls(appRoot.querySelector<HTMLElement>(".companion-window")!, isDesktop);
+    if(hasStudio) void bindPetToolbar(appRoot.querySelector<HTMLElement>(".companion-window")!,toast).catch(error=>toast(String(error)));
   }
 }
 
 async function start(): Promise<void> {
+  if(hasStudio) initPetDesktop();
   if (companionSurface) {
     await renderCompanionWindow();
     return;
@@ -1754,6 +1802,23 @@ async function start(): Promise<void> {
   renderShell();
 }
 
+window.addEventListener("bean-pet-portraits",event=>{
+  const id=(event as CustomEvent<string>).detail;
+  if(!hasStudio || companionSurface || !companions.some(item=>item.id===id)) return;
+  reviewCompanionId=id;
+  navigate("companions");
+  appRoot?.querySelector("#artwork-review")?.scrollIntoView({block:"start"});
+});
+window.addEventListener("bean-pet-update",()=>{
+  // Leave an open editor, chat or confirmation intact. Revision checks guard
+  // these views if the floating window changes the same settings.
+  if (currentPage==="pets" && appRoot?.querySelector(".pm-grid") && !document.querySelector("dialog[open]")) {
+    openPetManager("manager");
+  }
+});
+window.addEventListener("bean-open-pets",()=>openPetManager("manager"));
+window.addEventListener("bean-edit-pet",()=>openPetManager("edit"));
+window.addEventListener("bean-delete-pet",()=>openPetManager("delete"));
 window.addEventListener("bean-open-desktop", () => { if (!companionSurface) navigate("desktop"); });
 window.addEventListener("bean-open-riishe", () => { if (!companionSurface) navigate("riishe"); });
 window.addEventListener("bean-open-settings", () => { if (!companionSurface) navigate("settings"); });

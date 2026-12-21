@@ -19,9 +19,29 @@ export interface VoiceUi {
   progress: (fraction: number) => void;
   processing: () => void;
   handsFree?: boolean;
+  requestId?: string;
 }
 
 interface Activity { started: boolean; done: boolean }
+
+// getUserMedia itself does not accept an AbortSignal. Let Stop release the
+// panel immediately and discard a stream granted by a late permission reply.
+function openMicrophone(signal: AbortSignal): Promise<MediaStream> {
+  signal.throwIfAborted();
+  const permission = navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 }, video: false });
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(signal.reason);
+    signal.addEventListener("abort", stop, { once: true });
+    permission.then((stream) => {
+      signal.removeEventListener("abort", stop);
+      if (signal.aborted) stream.getTracks().forEach((track) => track.stop());
+      else resolve(stream);
+    }, (error) => {
+      signal.removeEventListener("abort", stop);
+      reject(error);
+    });
+  });
+}
 
 export async function dictate(language: string, signal: AbortSignal, ui: VoiceUi): Promise<Transcript> {
   signal.throwIfAborted();
@@ -50,7 +70,7 @@ export async function dictate(language: string, signal: AbortSignal, ui: VoiceUi
     await context.resume();
     await context.audioWorklet.addModule(captureUrl);
     signal.throwIfAborted();
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 }, video: false });
+    stream = await openMicrophone(signal);
     signal.throwIfAborted();
     const source = context.createMediaStreamSource(stream);
     node = new AudioWorkletNode(context, "bean-mono-pcm", { channelCount: 1, channelCountMode: "explicit", numberOfOutputs: 0 });
@@ -113,8 +133,9 @@ export async function dictate(language: string, signal: AbortSignal, ui: VoiceUi
     release();
   }
   signal.throwIfAborted();
+  if (offset < 3200) throw new Error("Recording was too short. Please try again.");
   ui.processing();
-  return invoke<Transcript>("voice_transcribe", { pcmBase64: encode(pcm.subarray(0, offset)), language });
+  return invoke<Transcript>("voice_transcribe", { pcmBase64: encode(pcm.subarray(0, offset)), language, requestId: ui.requestId });
 }
 
 interface Viseme {
@@ -125,7 +146,8 @@ interface Viseme {
 // Follow the audio clock so a suspended webview or missed frames cannot
 // accumulate drift. Portraits and illustrations have no articulated mouth.
 function animateSpeech(context: AudioContext, start: number, cues: Viseme[]): (() => void) | undefined {
-  const mouth = document.querySelector<HTMLElement>("#floating-creature .creature-avatar .creature-mouth");
+  const mouth = document.querySelector<HTMLElement>('.pet-art[data-state="speaking"]:has(.pet-art-mouth)')?.parentElement
+    ?? document.querySelector<HTMLElement>("#floating-creature .creature-avatar .creature-mouth");
   if (!mouth || !cues.length || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
   let frame: number | undefined;
   let next = 0;
@@ -144,7 +166,12 @@ function animateSpeech(context: AudioContext, start: number, cues: Viseme[]): ((
   };
 }
 
-export async function speak(text: string, language: string, signal: AbortSignal, playing: () => void): Promise<void> {
+export interface SpeechOptions {
+  requestId: string;
+  voice: { variant: string; rate: number; pitch: number };
+}
+
+export async function speak(text: string, language: string, signal: AbortSignal, playing: () => void, options?: SpeechOptions): Promise<void> {
   const context = new AudioContext();
   let stopAnimation: (() => void) | undefined;
   let finish: (() => void) | undefined;
@@ -159,7 +186,7 @@ export async function speak(text: string, language: string, signal: AbortSignal,
   try {
     await context.resume();
     signal.throwIfAborted();
-    const result = await invoke<{ wav_base64: string; visemes?: Viseme[] }>("voice_synthesize", { text, language });
+    const result = await invoke<{ wav_base64: string; visemes?: Viseme[] }>("voice_synthesize", { text, language, ...options });
     signal.throwIfAborted();
     const binary = atob(result.wav_base64);
     const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
@@ -171,8 +198,8 @@ export async function speak(text: string, language: string, signal: AbortSignal,
       source.onended = finish = () => resolve();
       const start = context.currentTime;
       source.start(start);
-      stopAnimation = animateSpeech(context, start, result.visemes ?? []);
       playing();
+      stopAnimation = animateSpeech(context, start, result.visemes ?? []);
     });
   } finally {
     signal.removeEventListener("abort", release);

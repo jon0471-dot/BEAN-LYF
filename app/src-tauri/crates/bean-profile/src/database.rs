@@ -30,6 +30,10 @@ const COMPANION: &[Table] = &[
     (4, "creator_asset_sources", "asset_id source_asset_id ordinal"),
     (4, "companion_life", "companion_id state_json updated_at"),
     (4, "collection_adoptions", "preset_id companion_id favorite"),
+    // Optional for all earlier schema versions. Validate them whenever present.
+    (u32::MAX, "pet_profiles", "companion_id config image revision archived hidden"),
+    (u32::MAX, "pet_turns", "id companion_id question answer created_at"),
+    (u32::MAX, "pet_art_cleanup", "asset_id manifest_digest"),
 ];
 const MEMORY: &[Table] = &[
     (
@@ -225,6 +229,24 @@ mod tests {
             Connection::open(&path).unwrap().execute_batch(sql).unwrap();
             assert!(verify_database(&path,DATABASES[0]).is_err());
         }
+    }
+
+    #[test]
+    fn rejects_malformed_optional_pet_tables() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("app.sqlite3");
+        companion(&path);
+        verify_database(&path, DATABASES[0]).unwrap();
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("CREATE TABLE pet_turns(id,companion_id,question,answer,created_at)")
+            .unwrap();
+        verify_database(&path, DATABASES[0]).unwrap();
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("CREATE TABLE pet_art_cleanup(asset_id)")
+            .unwrap();
+        assert!(verify_database(&path, DATABASES[0]).is_err());
     }
 
     #[test]

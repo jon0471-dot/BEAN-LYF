@@ -28,7 +28,6 @@ fn decode(encoded: &str, consent: bool) -> Result<Vec<u8>, String> {
 pub(crate) async fn reference_generate(
     window: WebviewWindow,
     state: State<'_, Runtime>,
-    app_state: State<'_, crate::AppState>,
     request: ImageRequest,
     png_base64: String,
     consent: bool,
@@ -37,22 +36,7 @@ pub(crate) async fn reference_generate(
         return Err("Confirm image use on the artwork page.".into());
     }
     request.validate()?;
-    {
-        let db = app_state
-            .connection
-            .lock()
-            .map_err(|_| "Companion unavailable.")?;
-        let exists: bool = db
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM companions WHERE id=?)",
-                [&request.companion_id],
-                |row| row.get(0),
-            )
-            .map_err(|_| "Companion unavailable.")?;
-        if !exists {
-            return Err("Select an existing companion.".into());
-        }
-    }
+    use tauri::Manager;
     let permit = DECODER
         .try_acquire()
         .map_err(|_| "Another image is loading.")?;
@@ -61,6 +45,8 @@ pub(crate) async fn reference_generate(
     tauri::async_runtime::spawn_blocking(move || {
         let _permit = permit;
         let png = decode(&png_base64, consent)?;
+        let profile = window.state::<crate::AppState>();
+        let _guard = portrait_guard(&profile, &request.companion_id)?;
         engine
             .submit(&tx, "image.generate.start", json!(request), Some(png))
             .map_err(|_| "Reference generation unavailable.".into())

@@ -1,0 +1,37 @@
+# Chat and voice for individual pets
+
+Open **Pet Manager**, select a pet and choose **Chat**. In the header, use the sliders button for assistant, language, memory and speech settings. **Save settings** applies to this pet. Its greeting, personality, preferred topics and instructions come from Pet Studio. The assistant can follow conversational preferences but cannot run desktop commands.
+
+## Talking to your pet
+
+- Type a message and press **Enter**. Use **Shift+Enter** for a new line. Replies appear as the model generates text.
+- **Stop** or **Escape** interrupts the current turn. A stopped generation leaves the question available for retry. Stopping speech after a completed reply keeps the text. If microphone permission is still pending, Stop ends that request in the app and discards any later grant, even if the operating system prompt stays open.
+- **Copy** copies one reply. With eSpeak NG installed, **Read** plays a reply in the selected voice.
+- Turn on **Voice** for spoken replies. **Talk** starts microphone capture for a single turn. **Finish** ends capture early. The recording is transcribed locally and sent directly to this pet. Use typing for information that requires review.
+- Listening ends after a pause of about 0.9 seconds, ten seconds without speech, or 30 seconds total. Hiding the chat window stops the current voice turn. The microphone closes before transcription and playback. Each additional voice turn needs a new tap. Background sounds and long pauses can change the result.
+- Choose **Automatic**, English, Hindi, Kannada, Malayalam, Tamil or Telugu. Automatic speech synthesis switches by writing system. Recognition accuracy varies, especially for non-English speech.
+- Standard, F3 and M3 are local eSpeak NG voice variants. Speed uses words per minute from 100 to 280. Pitch is the eSpeak setting from 10 to 90. The animated vector face follows the phoneme timings of the actual audio. Imported images use the speaking state without articulated mouth tracking.
+
+## Memory and privacy
+
+| Setting | Previous turns available to the model | What happens on close |
+| --- | --- | --- |
+| Until closed (default) | Up to four recent turns in this chat | This session is discarded |
+| Each turn alone | None | This session is discarded |
+| Save on device | Up to six recent saved turns belonging to this pet | Completed pairs remain in the profile database |
+
+A byte budget limits how much prior text fits. Turn on **Save on device** before starting a chat you want to keep. Changing memory modes ends the current session. Earlier private messages are never added retroactively. Switching back to a private mode leaves any previously saved history in place.
+
+Use **Earlier messages** to page through saved exchanges. **Clear chat…** followed by **Clear permanently** removes both the current conversation and this pet’s saved messages, including any hidden by the current memory mode. When both Windows panels are open, the other panel receives a pet-specific clear signal without any chat content. Archiving keeps history. Deleting a pet removes its exchanges with the profile in one SQLite transaction. Existing backup snapshots can still contain older messages.
+
+The app stores one question and reply per row in `pet_turns`. The foreign key uses `ON DELETE CASCADE` against `companions.id`. Saving checks the profile revision before and after generation and rejects stale updates. The separate general-purpose assistant history is unchanged. Audio buffers do not enter the conversation table.
+
+## Local requirements
+
+See [native models and setup](NATIVE_MODELS.md) for files, placement, memory requirements and model limitations. RIISHE handles general chat. GIFTZ provides code assistance on the compatible compact model. The selector checks local configuration and the runtime verifies artifacts before inference. The GANZII audio route uses Whisper through FFmpeg for recognition and eSpeak NG on Windows for speech. Without the relevant weights or runtimes, the affected controls are disabled. You can still view, copy and clear saved messages offline.
+
+## Verification
+
+From `app`, run `node --test tests/pet-chat.test.mjs tests/native-controls.test.mjs` for UI interaction, activity detection wiring, cancellation and speech timing fixtures. From `app/src-tauri`, run `cargo test --locked -p bean-lyf-desktop --lib pet_chat::` for SQLite isolation, session memory and cancellation.
+
+On Windows with the pinned files installed, add `-- --include-ignored --test-threads=1` to that Rust command to exercise local Qwen generation through a Tauri channel, a temporary database, timed speech and confirmed clearing. Run `cargo test --locked -p bean-models speech:: -- --include-ignored --test-threads=1` to check the installed speech variants and timings. Neither command needs a live microphone or uses the owner's chat database.
