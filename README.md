@@ -4,6 +4,12 @@ BEAN LYF is a Windows-first, local-first personal desktop companion platform. Us
 
 The floating companion provides access to chat, speech and local creative tools. The main window handles identity review, projects, resources and permissions.
 
+## Make your first desktop pet
+
+Open **Pet Manager → Create Pet Studio** in the Windows app. Describe your pet and choose **Apply description**, or start with a species and adjust the design. Review a PNG, GIF, sprite strip or local LAXII preview before using it. Save your pet, make it active and choose **Show on desktop**.
+
+The [Pet Studio guide](docs/PET_STUDIO.md) covers the floating toolbar, tray recovery, display settings, archiving and permanent deletion. [Pet chat and voice](docs/PET_CHAT.md) explains local engine requirements, turn-based speech and the per-pet history setting.
+
 ## Active application
 
 The standalone desktop app is built in `app/` with:
