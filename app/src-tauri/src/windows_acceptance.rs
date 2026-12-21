@@ -35,6 +35,29 @@ fn check_desktop_preferences(
             corner: Some(Corner::TopLeft),
         });
         wait_until(|| pet.outer_position().is_ok_and(|p| [p.x, p.y] == [x, y]));
+        let compact = pet.outer_size().unwrap();
+        let area = pet.current_monitor().unwrap().unwrap().work_area().size;
+        companion_window::set_layout(pet, true, "auto").unwrap();
+        let expanded = pet.outer_size().unwrap();
+        // Move the real, expanded window without changing the user's pointer.
+        // Wait for persistence before collapse to catch saving chat dimensions.
+        let moved = tauri::PhysicalPosition::new(
+            x + area.width.saturating_sub(expanded.width).min(83) as i32,
+            y + area.height.saturating_sub(expanded.height).min(51) as i32,
+        );
+        pet.set_position(moved).unwrap();
+        wait_until(|| pet.outer_position().is_ok_and(|point| point == moved));
+        wait_until(|| {
+            let state = handle.state::<AppState>();
+            let db = state.connection.lock().unwrap();
+            companion_position(&db) == Some((moved.x, moved.y))
+        });
+        assert_eq!(preferences().size, [340, 390]);
+        companion_window::set_layout(pet, false, "auto").unwrap();
+        wait_until(|| {
+            pet.outer_position().is_ok_and(|point| point == moved)
+                && pet.outer_size().is_ok_and(|size| size == compact)
+        });
         companion_window::set_layout(pet, true, "auto").unwrap();
         apply(Action::Placement {
             screen: display.origin,
@@ -72,7 +95,7 @@ fn check_desktop_preferences(
     crate::open_main_window(handle.clone(), None).unwrap();
     wait_until(|| main.is_visible().unwrap() && !main.is_minimized().unwrap());
     assert_eq!(preferences().startup, before.startup);
-    println!("Checked tray minimize and restore, low-resource mode, topmost and corner placement on {} connected display(s).", before.displays.len());
+    println!("Checked tray minimize and restore, low-resource mode, topmost, expanded chat movement and corner placement on {} connected display(s).", before.displays.len());
 }
 
 // Run each interactive step exactly once. Only the DOM readiness conditions

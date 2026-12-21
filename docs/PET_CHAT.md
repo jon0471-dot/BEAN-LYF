@@ -7,7 +7,9 @@ Open **Pet Manager**, select a pet and choose **Chat**. In the header, use the s
 - Type a message and press **Enter**. Use **Shift+Enter** for a new line. Replies appear as the model generates text.
 - **Stop** or **Escape** interrupts the current turn. A stopped generation leaves the question available for retry. Stopping speech after a completed reply keeps the text. If microphone permission is still pending, Stop ends that request in the app and discards any later grant, even if the operating system prompt stays open.
 - **Copy** copies one reply. With eSpeak NG installed, **Read** plays a reply in the selected voice.
-- Turn on **Voice** for spoken replies. **Talk** starts microphone capture for a single turn. **Finish** ends capture early. The recording is transcribed locally and sent directly to this pet. Use typing for information that requires review.
+- Turn on **Voice** for spoken replies. **Talk** starts microphone capture for a single turn. **Finish** ends capture early. Transcription runs locally. Send or clear any existing draft before recording.
+- Under **After Talk**, **Review except English** sends English turns immediately and holds other transcripts for review. With Automatic language, this relies on the recognizer's language detection. A mix of English and supported Indic scripts also prompts review. Use **Always review** to check every recording, including English, or **Send immediately** to skip review. This choice belongs to the current pet.
+- Review the text in the message box, edit it and use **Send** or **Enter**. **Discard** removes a draft and lets you record again. No draft goes to the assistant or the saved conversation before you send it. A transcript over 2,000 characters always requires editing.
 - Listening ends after a pause of about 0.9 seconds, ten seconds without speech, or 30 seconds total. Hiding the chat window stops the current voice turn. The microphone closes before transcription and playback. Each additional voice turn needs a new tap. Background sounds and long pauses can change the result.
 - Choose **Automatic**, English, Hindi, Kannada, Malayalam, Tamil or Telugu. Automatic speech synthesis switches by writing system. Recognition accuracy varies, especially for non-English speech.
 - Standard, F3 and M3 are local eSpeak NG voice variants. Speed uses words per minute from 100 to 280. Pitch is the eSpeak setting from 10 to 90. The animated vector face follows the phoneme timings of the actual audio. Imported images use the speaking state without articulated mouth tracking.
@@ -35,3 +37,11 @@ See [native models and setup](NATIVE_MODELS.md) for files, placement, memory req
 From `app`, run `node --test tests/pet-chat.test.mjs tests/native-controls.test.mjs` for UI interaction, activity detection wiring, cancellation and speech timing fixtures. From `app/src-tauri`, run `cargo test --locked -p bean-lyf-desktop --lib pet_chat::` for SQLite isolation, session memory and cancellation.
 
 On Windows with the pinned files installed, add `-- --include-ignored --test-threads=1` to that Rust command to exercise local Qwen generation through a Tauri channel, a temporary database, timed speech and confirmed clearing. Run `cargo test --locked -p bean-models speech:: -- --include-ignored --test-threads=1` to check the installed speech variants and timings. Neither command needs a live microphone or uses the owner's chat database.
+
+For the full WebView2 audio test, build the UI and run the following in `app/src-tauri` with all local speech and chat files configured.
+
+```powershell
+cargo test --locked -p bean-lyf-desktop --lib --features tauri/custom-protocol windows_audio_round_trip -- --ignored --test-threads=1 --nocapture
+```
+
+It sends a synthetic English greeting through a MediaStream, the production audio worklet, pause detection, Whisper, local chat and timed eSpeak playback. The test checks the audio samples, track and context shutdown, cancellation and the temporary database. Playback is muted. For a personal microphone check, choose **Always review**, tap **Talk**, say a short phrase and check it before sending. **Discard** leaves the conversation unchanged. To test audible output, use **Read** on a reply.

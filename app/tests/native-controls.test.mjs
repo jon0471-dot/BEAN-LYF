@@ -232,6 +232,63 @@ test("dictation closes the microphone before native processing and abort discard
   dom.window.close();
 });
 
+test("Stop releases pending audio setup or decoding even if WebView2 never settles it", { timeout: 2000 }, async (t) => {
+  const { dom, load } = fixture();
+  t.after(() => dom.window.close());
+  const stalled = new Promise(() => {});
+  let phase, closed = 0, microphones = 0, syntheses = 0;
+  dom.window.navigator.mediaDevices = { getUserMedia() { microphones++; } };
+  dom.window.AudioWorkletNode = class {};
+  dom.window.AudioContext = class {
+    resume() { return phase.endsWith("resume") ? stalled : Promise.resolve(); }
+    audioWorklet = { addModule: () => stalled };
+    createBufferSource() { return {}; }
+    decodeAudioData() { return stalled; }
+    close() { closed++; this.state = "closed"; }
+  };
+  const { dictate, speak } = load("voice.ts", {
+    "./voice-capture.js?url&no-inline": { default: "capture.js" },
+    "@tauri-apps/api/core": { invoke: async () => { syntheses++; return { wav_base64: "AA==" }; } },
+  });
+  for (phase of ["capture resume", "capture worklet", "playback resume", "playback decode"]) {
+    const controller = new dom.window.AbortController();
+    const action = phase.startsWith("capture")
+      ? dictate("en", controller.signal, {})
+      : speak("hello", "en", controller.signal, assert.fail);
+    await tick();
+    controller.abort();
+    await assert.rejects(action, { name: "AbortError" });
+  }
+  assert.equal(closed, 4);
+  assert.equal(microphones, 0);
+  assert.equal(syntheses, 1);
+});
+
+test("a missing or already disconnected microphone never starts the capture timer", async (t) => {
+  const { dom, load } = fixture();
+  t.after(() => dom.window.close());
+  let closed = 0, releases = 0;
+  const ended = { readyState: "ended", stop() { releases++; } };
+  dom.window.AudioWorkletNode = class {};
+  dom.window.AudioContext = class {
+    async resume() {}
+    audioWorklet = { addModule: async () => {} };
+    close() { closed++; this.state = "closed"; }
+  };
+  const { dictate } = load("voice.ts", {
+    "./voice-capture.js?url&no-inline": { default: "capture.js" },
+    "@tauri-apps/api/core": { invoke: assert.fail },
+  });
+  for (const tracks of [[], [ended]]) {
+    dom.window.navigator.mediaDevices = { getUserMedia: async () => ({
+      getTracks: () => tracks, getAudioTracks: () => tracks,
+    }) };
+    await assert.rejects(dictate("en", new dom.window.AbortController().signal, { ready: assert.fail }), /Microphone disconnected/);
+  }
+  assert.equal(closed, 2);
+  assert.equal(releases, 1);
+});
+
 test("resource information is opt-in and keeps nullable readings distinct from zero", async () => {
   const { dom, root, get, tool } = fixture();
   let calls = 0;

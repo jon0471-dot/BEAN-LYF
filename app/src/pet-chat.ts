@@ -48,6 +48,11 @@ const panelMarkup = `
       <option value="default">Standard</option><option value="f3">Bright · F3</option>
       <option value="m3">Deep · M3</option>
     </select></label>
+    <label>After Talk<select name="voiceSend">
+      <option value="smart">Review except English</option>
+      <option value="review">Always review</option>
+      <option value="send">Send immediately</option>
+    </select></label>
     <label>Speed<input type="range" name="rate" min="100" max="280" step="5" value="175"><output></output></label>
     <label>Pitch<input type="range" name="pitch" min="10" max="90" value="50"><output></output></label>
     <div class="pet-chat-actions"><button type="button" data-erase>Clear chat…</button>
@@ -59,6 +64,7 @@ const panelMarkup = `
     </div>
   </form>
   <footer>
+    <button type="button" data-discard-voice hidden>Discard</button>
     <div data-chat-note role="status" aria-live="polite"></div>
     <form class="pet-composer">
       <textarea rows="1" maxlength="2000" aria-label="Message" placeholder="Write a message…" required></textarea>
@@ -74,6 +80,7 @@ function preferences(pet: PetProfile) {
   return {
     engine: c.engine || "RIISHE", language: c.language || "auto", memory: c.memory || "session",
     voice: c.voice || "default", rate: c.rate || "175", pitch: c.pitch || "50",
+    voiceSend: c.voiceSend === "send" || c.voiceSend === "review" ? c.voiceSend : "smart",
   };
 }
 
@@ -89,6 +96,7 @@ export function mountPetChat(
   const button = (name: string) => get<HTMLButtonElement>("[data-" + name + "]");
   const mode = button("mode"), options = button("options"), stop = button("stop-chat");
   const mic = button("mic"), send = button("send"), earlier = button("earlier");
+  const discard = button("discard-voice");
   const form = get<HTMLFormElement>(".pet-preferences");
   const composer = get<HTMLFormElement>(".pet-composer");
   const input = get<HTMLTextAreaElement>("textarea");
@@ -100,6 +108,7 @@ export function mountPetChat(
   let action: Action | undefined;
   let ended = false, loading = true;
   let finish: (() => void) | undefined;
+  let reviewing = false;
   let session: Turn[] = [];
   let before: number | null = null;
   const identity = () => ({ companionId: pet.id, revision: pet.revision });
@@ -118,13 +127,17 @@ export function mountPetChat(
     mode.title = voice ? "Turn off spoken replies" : "Turn on voice mode";
     options.setAttribute("aria-expanded", String(!form.hidden));
     mic.hidden = !voice || (!!action && !finish);
-    mic.disabled = !finish && (busy || !engine?.chat_available || !whisper?.route_available);
+    const hasDraft = !!input.value.trim();
+    mic.disabled = !finish && (busy || hasDraft || !engine?.chat_available || !whisper?.route_available);
+    mic.title = hasDraft ? "Send or clear the draft before recording" : "";
     mic.textContent = finish ? "Finish" : "Talk";
+    discard.hidden = !reviewing || busy || !form.hidden;
+    input.rows = reviewing ? 3 : 1;
     input.disabled = busy;
     input.hidden = !!action;
     stop.hidden = !action;
     send.hidden = !!action;
-    send.disabled = busy || !engine?.chat_available;
+    send.disabled = busy || !engine?.chat_available || input.value.length > input.maxLength;
     panel.querySelectorAll<HTMLButtonElement>(".pet-preferences button, [data-read]").forEach((b) => { b.disabled = busy; });
     controls.forEach((c) => { c.disabled = busy; });
     get("header strong").textContent = pet.name;
@@ -132,8 +145,11 @@ export function mountPetChat(
     get("header small").textContent = settings.engine + " · " + privacy;
     if (busy) return;
     note.textContent = !engine?.chat_available ? engine?.reason || "Local chat is unavailable."
+      : input.value.length > input.maxLength && form.hidden ? "Shorten this message to 2,000 characters before sending."
+      : reviewing && form.hidden ? "Review the text, then press Send."
       : voice && !whisper?.route_available ? whisper?.reason || "Whisper is unavailable. Type to chat."
       : voice && !status?.speech_available ? "Install eSpeak NG for spoken replies."
+      : voice && hasDraft ? "Send or clear this message before recording."
       : voice ? "Tap Talk for one turn. A pause ends recording."
       : settings.memory === "local" ? "Chat saved on this device." : "New messages stay here until closed.";
   }
@@ -209,6 +225,16 @@ export function mountPetChat(
   stop.onclick = cancel;
   mode.onclick = () => { voice = !voice; refresh(); };
   options.onclick = () => showOptions(form.hidden);
+  input.oninput = () => {
+    if (!input.value.trim()) reviewing = false;
+    refresh();
+  };
+  discard.onclick = () => {
+    reviewing = false;
+    input.value = "";
+    refresh();
+    input.focus();
+  };
 
   async function run(worker: (current: Action) => Promise<void>) {
     if (ended || action || loading) return;
@@ -351,6 +377,7 @@ export function mountPetChat(
   button("cancel-clear").onclick = () => { confirm.hidden = true; };
   function resetConversation() {
     session = [];
+    reviewing = false;
     input.value = "";
     before = null;
     earlier.hidden = true;
@@ -390,7 +417,10 @@ export function mountPetChat(
       complete = true;
       if (settings.memory === "session") session = [...session, { question, answer }].slice(-4);
       pending.article.replaceWith(response(answer));
-      if (input.value.trim() === question) input.value = "";
+      if (input.value.trim() === question) {
+        input.value = "";
+        reviewing = false;
+      }
       scroll();
       if (voice) await read(answer, current);
     } finally {
@@ -439,6 +469,16 @@ export function mountPetChat(
         },
       });
       signal.throwIfAborted();
+      // Language selection wins over an incorrect English detection. Mixed
+      // scripts and unknown detection also deserve a chance to correct text.
+      const language = settings.language === "auto" ? transcript.language : settings.language;
+      const english = language === "en" && !/[\u0900-\u0d7f]/u.test(transcript.text);
+      if (settings.voiceSend === "review" || (settings.voiceSend === "smart" && !english)
+          || transcript.text.length > input.maxLength) {
+        reviewing = true;
+        input.value = transcript.text;
+        return;
+      }
       await reply(transcript.text, current);
     });
   };

@@ -19,6 +19,8 @@ use tauri::{
 
 #[cfg(windows)]
 mod startup;
+#[cfg(windows)]
+pub(crate) use startup::model_registry;
 
 #[cfg(windows)]
 const LOW_RESOURCE: &str = "companion.window.low_resource";
@@ -192,7 +194,10 @@ pub(crate) fn pet_desktop_update(app: AppHandle, action: Action) -> Result<(), S
                 persist(COMPANION_TOP, enabled)?;
             }
         }
-        Action::Startup { enabled } => startup::set(enabled)?,
+        Action::Startup { enabled } => startup::set(
+            enabled,
+            &app.state::<crate::agent::Runtime>().pet_registry(),
+        )?,
     }
     // Other open surfaces can update without tearing down chat or recording.
     let _ = app.emit("pet-desktop-changed", ());
@@ -291,10 +296,7 @@ pub(super) fn setup(app: &tauri::App) {
         eprintln!("Tray unavailable: {error}");
         return;
     }
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == startup::FLAG)
-    {
+    if startup::requested() {
         let visible = app
             .state::<AppState>()
             .connection

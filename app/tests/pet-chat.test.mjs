@@ -119,10 +119,12 @@ test("saved history pages by pet and changing assistant preferences preserves un
   get("[name=engine]").value = "GIFTZ";
   get("[name=voice]").value = "m3";
   get("[name=pitch]").value = "67";
+  assert.equal(get("[name=voiceSend]").value, "smart");
+  get("[name=voiceSend]").value = "review";
   get(".pet-preferences [type=submit]").click();
   await tick();
   assert.deepEqual(plain(saved[0].config), {
-    memory: "local", skin: "amber", language: "ta", engine: "GIFTZ", voice: "m3", pitch: "67", rate: "175",
+    memory: "local", skin: "amber", language: "ta", engine: "GIFTZ", voice: "m3", pitch: "67", rate: "175", voiceSend: "review",
   });
   send("testing");
   assert.equal(calls.at(-1).args.input.revision, 8);
@@ -138,6 +140,74 @@ test("saved history pages by pet and changing assistant preferences preserves un
   assert.deepEqual(plain(calls.at(-1).args), { companionId: "meadow", revision: 8, confirmed: true });
   assert.equal(get(".pc-reply"), null);
 });
+
+test("a reviewed voice draft sends only the correction to this pet and protects typed drafts", async (t) => {
+  const spoken = [];
+  const audio = {
+    async dictate() { return { text: "Namaskara", language: "en" }; },
+    async speak(text) { spoken.push(text); },
+  };
+  const { get, calls, send } = await chat(t, { voice: true, audio, config: { language: "kn", memory: "local" } });
+  const input = get("textarea");
+  const mic = get("[data-mic]");
+  input.value = "unsent";
+  input.dispatchEvent(new input.ownerDocument.defaultView.Event("input"));
+  assert.equal(mic.disabled, true);
+  input.value = "";
+  input.dispatchEvent(new input.ownerDocument.defaultView.Event("input"));
+  mic.click();
+  await tick();
+  assert.equal(input.value, "Namaskara");
+  assert.match(get("[data-chat-note]").textContent, /Review/);
+  assert.equal(get(".pc-user"), null);
+  assert.deepEqual(spoken, []);
+  assert.equal(mic.disabled, true);
+  assert.equal(get("[data-discard-voice]").hidden, false);
+  get("[data-discard-voice]").click();
+  assert.equal(input.value, "");
+  assert.equal(mic.disabled, false);
+  mic.click();
+  await tick();
+  assert.equal(calls.some((c) => c.cmd === "pet_chat_turn"), false);
+  send("ನಮಸ್ಕಾರ");
+  await tick();
+  const exchanges = calls.filter((c) => c.cmd === "pet_chat_turn");
+  assert.equal(exchanges.length, 1);
+  assert.equal(exchanges[0].args.input.question, "ನಮಸ್ಕಾರ");
+  assert.deepEqual(plain(exchanges[0].args.input.recent), []);
+  assert.deepEqual(spoken, ["Hi"]);
+  assert.equal(input.value, "");
+  assert.equal(get("[data-discard-voice]").hidden, true);
+});
+
+for (const [label, config, language, text, expected] of [
+  ["detected Telugu", {}, "te", "Namaskaram", false],
+  ["detected Hindi", {}, "hi", "नमस्ते", false],
+  ["mixed script", {}, "en", "Hello வணக்கம்", false],
+  ["selected Malayalam", { language: "ml" }, "en", "Namaskaram", false],
+  ["unrecognized language", {}, undefined, "Hello", false],
+  ["English", {}, "en", "Hello", true],
+  ["English with mandatory review", { voiceSend: "review" }, "en", "Hello", false],
+  ["oversized dictation", { voiceSend: "send" }, "en", "x".repeat(2001), false],
+]) {
+  test("voice review policy handles " + label, async (t) => {
+    const audio = { async dictate() { return { text, language }; }, async speak() {} };
+    const { get, calls } = await chat(t, { voice: true, config, audio });
+    get("[data-mic]").click();
+    await tick();
+    assert.equal(calls.some((c) => c.cmd === "pet_chat_turn"), expected);
+    assert.equal(get("textarea").value, expected ? "" : text);
+    assert.equal(get("[data-send]").disabled, text.length > 2000);
+    if (!expected) {
+      get("[data-options]").click();
+      get("[data-erase]").click();
+      get("[data-clear-chat]").click();
+      await tick();
+      assert.equal(get("textarea").value, "");
+      assert.equal(get("[data-discard-voice]").hidden, true);
+    }
+  });
+}
 
 test("turn-based voice waits for a gesture and finishes recognition before generating and speaking", async (t) => {
   let done;
@@ -167,7 +237,7 @@ test("turn-based voice waits for a gesture and finishes recognition before gener
     return "Hello";
   };
   const { get, states } = await chat(t, {
-    voice: true, audio, turn, config: { language: "ta", voice: "f3", rate: "145", pitch: "72" },
+    voice: true, audio, turn, config: { language: "ta", voice: "f3", rate: "145", pitch: "72", voiceSend: "send" },
   });
   assert.deepEqual(events, []);
   get("[data-mic]").click();

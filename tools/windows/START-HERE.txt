@@ -16,8 +16,12 @@ CPU execution from supported adapters. No models are downloaded at launch.
 
 Open Pet Manager and choose Create Pet Studio. Save the pet, make it active
 and choose Show on desktop. Click your pet for chat. Voice works in turns.
-Use the gear in pet chat to choose a local assistant and memory mode.
+Use the sliders in pet chat to choose the assistant and memory mode.
+Set After Talk to Always review to edit each transcript before sending.
 Right-click the tray icon to show your pet again and restore clicks.
+Enable Start with Windows from a launch with your models configured.
+It remembers their local paths for sign-in. Disable it before moving
+the application or to forget those paths.
 See PET_STUDIO.md and PET_CHAT.md for controls, archive and safe deletion.
 
 Desktop actions includes permission-gated Notepad operations and local
