@@ -1652,7 +1652,7 @@ function renderShell(): void {
     const page = appRoot.querySelector<HTMLElement>("#page-content");
     if (page) void bindCreatorStudio(page, toast, () => navigate("my-characters"));
   }
-  if (currentPage === "my-characters" || currentPage === "companions") {
+  if (currentPage === "my-characters") {
     const page = appRoot.querySelector<HTMLElement>("#page-content");
     if (page) void bindMyCharacters(page, toast, (profile) => {
       prepareCreatorEdit(profile);
