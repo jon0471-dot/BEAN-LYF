@@ -21,6 +21,7 @@ mod pet_chat;
 mod pet_desktop;
 mod pet_life;
 mod pets;
+mod studio_sessions;
 
 mod agent;
 mod hardware;
@@ -253,6 +254,7 @@ fn open_database(data_dir: &Path) -> Result<Connection, Box<dyn std::error::Erro
     creator::migrate(&connection)?;
     pets::install(&connection)?;
     pet_chat::install(&connection)?;
+    studio_sessions::install(&connection)?;
     if pets::cleanup(&connection, data_dir).is_err() {
         eprintln!("Some deleted pet artwork is still awaiting verified cleanup.");
     }
@@ -1444,6 +1446,11 @@ fn desktop_builder(isolated: Option<PathBuf>) -> tauri::Builder<tauri::Wry> {
             pet_chat::pet_chat_stop,
             pet_chat::pet_chat_history,
             pet_chat::pet_chat_clear,
+            studio_sessions::studio_store,
+            studio_sessions::studio_publish,
+            studio_sessions::studio_load,
+            studio_sessions::studio_list,
+            studio_sessions::studio_delete,
             pet_desktop::pet_desktop_settings,
             pet_desktop::pet_desktop_update,
             list_companions,

@@ -33,6 +33,7 @@ const COMPANION: &[Table] = &[
     // Optional for all earlier schema versions. Validate them whenever present.
     (u32::MAX, "pet_profiles", "companion_id config image revision archived hidden"),
     (u32::MAX, "pet_turns", "id companion_id question answer created_at"),
+    (u32::MAX, "studio_sessions", "id companion_id title data revision updated_at"),
     (u32::MAX, "pet_art_cleanup", "asset_id manifest_digest"),
 ];
 const MEMORY: &[Table] = &[
