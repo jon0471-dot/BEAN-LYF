@@ -16,6 +16,11 @@ use tauri::{
     Window, WindowEvent,
 };
 
+#[cfg(windows)]
+mod display_events;
+#[cfg(all(test, windows))]
+pub(super) mod test_displays;
+
 const SIZE_KEY: &str = "companion.window.logical_size";
 const DEFAULT_SIZE: LogicalSize<f64> = LogicalSize::new(340., 390.);
 
@@ -54,20 +59,62 @@ impl Expanded {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+enum View {
+    #[default]
+    Compact,
+    // A small work area may cap the window. The cap is temporary and must
+    // never replace the user's preferred size in SQLite.
+    Fitted {
+        preferred: LogicalSize<f64>,
+        applied: LogicalSize<f64>,
+    },
+    Chat(Expanded),
+}
+
+impl View {
+    fn compact(area: WorkArea, preferred: LogicalSize<f64>) -> Self {
+        let fitted = area.fit(preferred);
+        if fitted == preferred.to_physical::<u32>(area.scale) {
+            Self::Compact
+        } else {
+            Self::Fitted {
+                preferred,
+                applied: fitted.to_logical(area.scale),
+            }
+        }
+    }
+
+    fn measured(&mut self, physical: PhysicalSize<u32>, scale: f64) -> LogicalSize<f64> {
+        if let Self::Fitted { preferred, applied } = *self {
+            if applied.to_physical::<u32>(scale) == physical {
+                return preferred;
+            }
+            // Resizing the compact window manually sets a new preference.
+            *self = Self::Compact;
+        }
+        physical.to_logical(scale)
+    }
+}
+
 #[derive(Default)]
 struct Layout {
-    expanded: Mutex<Option<Expanded>>,
+    view: Mutex<View>,
     queued: AtomicBool,
+    #[cfg(windows)]
+    reflow: AtomicBool,
 }
 
 pub(super) fn prepare(app: &AppHandle) -> Result<(), String> {
     app.manage(Layout::default());
     let layout = app.state::<Layout>();
     layout.queued.store(false, Ordering::Relaxed);
+    #[cfg(windows)]
+    layout.reflow.store(false, Ordering::Relaxed);
     *layout
-        .expanded
+        .view
         .lock()
-        .map_err(|_| "Companion layout unavailable")? = None;
+        .map_err(|_| "Companion layout unavailable")? = View::Compact;
     Ok(())
 }
 
@@ -205,23 +252,30 @@ fn best_area(areas: impl Iterator<Item = WorkArea>, pet: Collapsed) -> Option<Wo
         })
 }
 
+fn areas(app: &AppHandle) -> Result<Vec<WorkArea>, String> {
+    #[cfg(all(test, windows))]
+    if let Some(stub) = app.try_state::<test_displays::Screens>() {
+        if let Some(screens) = stub.0.lock().unwrap().clone() {
+            return Ok(screens);
+        }
+    }
+    let monitors = app.available_monitors().map_err(|e| e.to_string())?;
+    Ok(monitors.iter().map(WorkArea::from).collect())
+}
+
 fn area_for(window: &WebviewWindow, pet: Collapsed) -> Result<WorkArea, String> {
-    let monitors = window.available_monitors().map_err(|e| e.to_string())?;
-    best_area(monitors.iter().map(WorkArea::from), pet)
+    best_area(areas(window.app_handle())?.into_iter(), pet)
         .ok_or_else(|| "No desktop monitor available".into())
 }
 
-fn compact_bounds(window: &WebviewWindow, expanded: Option<Expanded>) -> Result<Collapsed, String> {
+fn compact_bounds(window: &WebviewWindow, view: &mut View) -> Result<Collapsed, String> {
     let origin = window.outer_position().map_err(|e| e.to_string())?;
     let scale = window.scale_factor().map_err(|e| e.to_string())?;
-    Ok(match expanded {
-        Some(chat) => chat.compact_at(origin, scale),
-        None => Collapsed {
+    Ok(match *view {
+        View::Chat(chat) => chat.compact_at(origin, scale),
+        _ => Collapsed {
             origin,
-            size: window
-                .outer_size()
-                .map_err(|e| e.to_string())?
-                .to_logical(scale),
+            size: view.measured(window.outer_size().map_err(|e| e.to_string())?, scale),
             left: false,
         },
     })
@@ -241,6 +295,13 @@ pub(super) fn restore(
     saved: Option<(i32, i32)>,
     size: LogicalSize<f64>,
 ) -> Result<(), String> {
+    #[cfg(windows)]
+    display_events::install(window);
+    let layout = window.state::<Layout>();
+    let mut view = layout
+        .view
+        .try_lock()
+        .map_err(|_| "Companion layout is busy")?;
     let origin = match saved {
         Some((x, y)) => PhysicalPosition::new(x, y),
         None => window.outer_position().map_err(|e| e.to_string())?,
@@ -254,7 +315,9 @@ pub(super) fn restore(
         },
     )?;
     let physical = area.fit(size);
-    apply_bounds(window, area.clamp(origin, physical), physical)
+    apply_bounds(window, area.clamp(origin, physical), physical)?;
+    *view = View::compact(area, size);
+    Ok(())
 }
 
 // A compact pet and its expanded chat share one native window. Keep the
@@ -270,27 +333,21 @@ pub(super) fn place(
     if !valid_size(width, height) {
         return Err("Invalid pet size".into());
     }
-    let area = app
-        .available_monitors()
-        .map_err(|e| e.to_string())?
-        .iter()
-        .map(WorkArea::from)
+    let area = areas(app)?
+        .into_iter()
         .find(|area| [area.origin.x, area.origin.y] == screen)
         .ok_or("The display changed. Reopen desktop settings.")?;
     let window = app.get_webview_window("companion");
     let layout = app.try_state::<Layout>();
     let mut lock = layout
         .as_ref()
-        .map(|l| l.expanded.try_lock())
+        .map(|l| l.view.try_lock())
         .transpose()
         .map_err(|_| "Pet is moving")?;
-    let expanded = lock
-        .as_deref()
-        .copied()
-        .flatten()
-        .zip(window.as_ref())
-        .map(|(chat, w)| compact_bounds(w, Some(chat)))
-        .transpose()?;
+    let expanded = match (lock.as_deref_mut(), &window) {
+        (Some(view @ View::Chat(_)), Some(w)) => Some(compact_bounds(w, view)?),
+        _ => None,
+    };
     let logical = LogicalSize::new(width as f64, height as f64);
     let physical = area.fit(logical);
     let origin = if let Some(corner) = corner {
@@ -312,7 +369,7 @@ pub(super) fn place(
         };
         area.clamp(position, physical)
     };
-    let mut updated = None;
+    let mut updated = View::compact(area, logical);
     if let Some(window) = &window {
         let (point, bounds) = match expanded {
             Some(pet) => {
@@ -324,7 +381,7 @@ pub(super) fn place(
                     },
                     if pet.left { "left" } else { "right" },
                 );
-                updated = Some(pet);
+                updated = View::Chat(pet);
                 (point, bounds)
             }
             None => (origin, physical),
@@ -372,10 +429,10 @@ pub(super) fn set_layout(
     }
     let layout = window.state::<Layout>();
     let mut locked = layout
-        .expanded
+        .view
         .try_lock()
         .map_err(|_| "Companion layout is busy")?;
-    let pet = compact_bounds(window, *locked)?;
+    let pet = compact_bounds(window, &mut locked)?;
     let area = area_for(window, pet)?;
     let (chat, origin, size) = if expanded {
         let (chat, point, size) = area.expand(pet, side);
@@ -383,7 +440,7 @@ pub(super) fn set_layout(
     } else {
         let size = area.fit(pet.size);
         let point = area.clamp(pet.origin, size);
-        if locked.is_none()
+        if !matches!(*locked, View::Chat(_))
             && point == pet.origin
             && window.outer_size().map_err(|e| e.to_string())? == size
         {
@@ -392,12 +449,13 @@ pub(super) fn set_layout(
         (None, point, size)
     };
     if let Err(error) = apply_bounds(window, origin, size) {
-        if locked.is_none() {
+        if !matches!(*locked, View::Chat(_)) {
+            drop(locked);
             let _ = restore(window, Some((pet.origin.x, pet.origin.y)), pet.size);
         }
         return Err(error);
     }
-    *locked = chat;
+    *locked = chat.map_or_else(|| View::compact(area, pet.size), View::Chat);
     Ok(if chat.map_or(pet.left, |v| v.pet.left) {
         "left"
     } else {
@@ -446,11 +504,11 @@ fn persist(app: &AppHandle) -> bool {
         return true;
     }
     let layout = app.state::<Layout>();
-    let lock = match layout.expanded.try_lock() {
+    let mut lock = match layout.view.try_lock() {
         Ok(lock) => lock,
         Err(e) => return !matches!(e, std::sync::TryLockError::WouldBlock),
     };
-    let Ok(pet) = compact_bounds(&window, *lock) else {
+    let Ok(pet) = compact_bounds(&window, &mut lock) else {
         return true;
     };
     let size = [
@@ -467,6 +525,25 @@ fn persist(app: &AppHandle) -> bool {
         return true;
     };
     let origin = area.clamp(pet.origin, area.fit(pet.size));
+    // Windows may leave the old physical coordinates in place on an unplug
+    // or a work-area resize. Reposition the live window, including open chat,
+    // without closing it or acquiring focus. Never snap ordinary mid-drag moves.
+    #[cfg(windows)]
+    if layout.reflow.swap(false, Ordering::AcqRel) {
+        let (point, bounds, view) = match *lock {
+            View::Chat(_) => {
+                let side = if pet.left { "left" } else { "right" };
+                let (chat, point, bounds) = area.expand(pet, side);
+                (point, bounds, View::Chat(chat))
+            }
+            _ => (origin, area.fit(pet.size), View::compact(area, pet.size)),
+        };
+        if let Err(error) = apply_bounds(&window, point, bounds) {
+            eprintln!("Could not fit pet to display: {error}");
+            return true;
+        }
+        *lock = view;
+    }
     let state = app.state::<AppState>();
     let db = match state.connection.try_lock() {
         Ok(db) => db,
@@ -523,6 +600,25 @@ mod tests {
             size: DEFAULT_SIZE,
             left: false,
         }
+    }
+
+    #[test]
+    fn temporary_display_limits_preserve_size_across_scale_changes_until_manual_resize() {
+        let small = WorkArea {
+            size: PhysicalSize::new(480, 528),
+            ..LEFT
+        };
+        let mut view = View::compact(small, DEFAULT_SIZE);
+        assert_eq!(view.measured(small.size, 1.5), DEFAULT_SIZE);
+        assert_eq!(view.measured(PhysicalSize::new(320, 352), 1.), DEFAULT_SIZE);
+        assert_eq!(
+            view.measured(PhysicalSize::new(300, 330), 1.),
+            LogicalSize::new(300., 330.)
+        );
+        assert_eq!(
+            view.measured(PhysicalSize::new(320, 352), 1.),
+            LogicalSize::new(320., 352.)
+        );
     }
 
     #[test]
