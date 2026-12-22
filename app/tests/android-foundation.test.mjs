@@ -66,16 +66,21 @@ test("mobile development binds Vite to the network only when Tauri supplies a mo
 });
 
 
-test("phone navigation keeps key destinations visible and exposes remaining pages in More", () => {
+test("phone navigation exposes the focused five-destination companion workspace", () => {
+  assert.ok(mainSource.includes("const navItems"));
   assert.ok(mainSource.includes("const mobilePrimaryNav"));
   assert.ok(mainSource.includes('class="mobile-nav"'));
-  assert.ok(mainSource.includes('class="mobile-more-panel"'));
-  for (const page of ["home", "create", "companions", "pet-life"]) {
-    assert.ok(mainSource.includes('id: "' + page + '"') || mainSource.includes('data-page="' + page + '"'));
-  }
-  for (const page of ["creator-studio", "my-characters", "riishe", "pet-home", "collection", "ai-team", "library", "settings"]) {
-    assert.ok(mainSource.includes('id: "' + page + '"'));
-  }
+  assert.ok(mainSource.includes('label: "Create a Companion"'));
+  assert.ok(mainSource.includes('label: "My Companions"'));
+  assert.ok(mainSource.includes('label:"Pet Manager"'));
+  assert.ok(mainSource.includes('id: "settings"'));
+  assert.ok(mainSource.includes('${mobileMoreItems.length ?'));
+  const navStart = mainSource.indexOf("const navItems:");
+  const navEnd = mainSource.indexOf("const hasStudio", navStart);
+  const primary = mainSource.slice(navStart, navEnd);
+  assert.equal((primary.match(/\{ id: "/g) || []).length, 4);
+  assert.ok(!primary.includes("pet-life"));
+  assert.ok(!primary.includes("ai-team"));
   assert.ok(styles.includes("@media (max-width: 680px)"));
   assert.ok(styles.includes("env(safe-area-inset-bottom)"));
   assert.ok(styles.includes(".sidebar { display: none; }"));
