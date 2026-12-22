@@ -9,8 +9,8 @@ const source = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8').
 const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
 const tick = () => new Promise(resolve => setTimeout(resolve, 25));
 const owner = { id:'owner-beryl', name:'Beryl', appearance:'Original owner Beryl', personality:'The original personality', purpose:'Company', accent:'#a58bc7', isActive:true, createdAt:'before', updatedAt:'before', resting:false, interactionCount:0, lastInteractedAt:null };
-const ids = ['beryl','kumo','pip','lumi','moss','nova'];
-test('six distinct free illustrations preview first, then explicit adoption, favorite and restore', async () => {
+const ids = ['beryl','kumo','pip','lumi','moss','nova','nori','taffy','cinder','puddle','pebble','orbit','fable','coral'];
+test('fourteen distinct free illustrations preview first, then explicit adoption, favorite and restore', async () => {
  const dom = new JSDOM('<!doctype html><body><div id="app"></div></body>', { url:'http://localhost/', runScripts:'outside-only', pretendToBeVisual:true });
  const calls=[]; let current=owner.id, adopted=false, favorite=false;
  const library=()=>ids.map(presetId=>({ presetId, name:presetId, appearance:`An original ${presetId} silhouette`, personality:'gentle', purpose:'company', description:`Meet ${presetId}`, preferredInteraction:'gentle pets', accent:'#a58bc7', companionId:presetId==='kumo'&&adopted?'builtin-kumo':null, favorite:presetId==='kumo'&&favorite, isActive:current===`builtin-${presetId}` }));
@@ -28,7 +28,7 @@ test('six distinct free illustrations preview first, then explicit adoption, fav
  dom.window.eval(`${installLatestElementRequestGuard(dom.window)}\nconst invoke=window.__invoke; const isTauri=()=>true;\n${js}`);
  await tick();
  dom.window.document.querySelector('[data-page="collection"]').click(); await tick();
- assert.equal(dom.window.document.querySelectorAll('.free-creature-tile').length,6);
+ assert.equal(dom.window.document.querySelectorAll('.free-creature-tile').length,14);
  assert.equal(new Set([...dom.window.document.querySelectorAll('.free-creature-tile img')].map(img=>img.getAttribute('src'))).size,6);
  assert.equal(calls.some(c=>c.method==='adopt_free_creature'),false);
  dom.window.document.querySelector('[data-preview-preset="kumo"]').click();
