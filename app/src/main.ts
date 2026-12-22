@@ -74,31 +74,22 @@ const isDesktop = isTauri();
 const companionSurface = document.body.dataset.surface === "companion" || new URLSearchParams(window.location.search).get("surface") === "companion";
 const navItems: Array<{ id: Page; label: string; icon: string }> = [
   { id: "home", label: "Home", icon: "⌂" },
-  { id: "create", label: "Create a companion", icon: "✳" },
-  { id: "creator-studio", label: "Create Studio", icon: "✧" },
-  { id: "my-characters", label: "My Characters", icon: "◈" },
-  { id: "gallery", label: "Gallery", icon: "▧" },
-  { id: "riishe", label: "RIISHE 0611", icon: "✧" },
-  { id: "desktop", label: "Desktop actions", icon: "⌘" },
-  { id: "companions", label: "My companions", icon: "◉" },
-  { id: "pet-life", label: "Pet Life", icon: "♡" },
-  { id: "pet-home", label: "Pet Home", icon: "⌂" },
-  { id: "collection", label: "Free creatures", icon: "✦" },
-  { id: "ai-team", label: "AI team", icon: "✧" },
-  { id: "library", label: "Library", icon: "▤" },
+  { id: "create", label: "Create a Companion", icon: "✳" },
+  { id: "companions", label: "My Companions", icon: "◉" },
   { id: "settings", label: "Settings", icon: "⚙" },
 ];
 
 const hasStudio = isDesktop && typeof mountManager === "function";
-if (hasStudio && !/Android/i.test(navigator.userAgent)) navItems.splice(1,0,{id:"pets",label:"Pet Manager",icon:"✿"});
+if (hasStudio && !/Android/i.test(navigator.userAgent)) navItems.splice(3,0,{id:"pets",label:"Pet Manager",icon:"✿"});
 let destination: Destination = "manager";
 let unmountManager: (()=>void)|undefined;
 let studioPet: PetProfile | undefined;
 const mobilePrimaryNav: Array<{ id: Page; label: string; icon: string }> = [
   { id: "home", label: "Home", icon: "⌂" },
   { id: "create", label: "Create", icon: "✳" },
-  { id: "companions", label: "Pets", icon: "◉" },
-  { id: "pet-life", label: "Pet Life", icon: "♡" },
+  { id: "companions", label: "Companions", icon: "◉" },
+  ...(hasStudio && !/Android/i.test(navigator.userAgent) ? [{ id: "pets" as Page, label: "Pet Manager", icon: "✿" }] : []),
+  { id: "settings", label: "Settings", icon: "⚙" },
 ];
 
 let currentPage: Page = "home";
@@ -211,7 +202,7 @@ async function refreshData(): Promise<void> {
   };
 }
 
-const builtInIds = new Set(["beryl", "kumo", "pip", "lumi", "moss", "nova"]);
+const builtInIds = new Set(["beryl", "kumo", "pip", "lumi", "moss", "nova", "nori", "taffy", "cinder", "puddle", "pebble", "orbit", "fable", "coral"]);
 function builtInImage(presetId: string, name: string): string {
   return builtInIds.has(presetId) ? '<img src="/creatures/' + presetId + '.svg" alt="Original 2D illustration of ' + escapeHtml(name) + '" draggable="false" />' : "";
 }
@@ -277,7 +268,7 @@ function pageMarkup(active: Companion | undefined): string {
     case "gallery": return creatorGalleryPageMarkup();
     case "riishe": return chatPageMarkup();
     case "desktop": return desktopPageMarkup() + projectsMarkup();
-    case "companions": return studio + companionsPageMarkup();
+    case "companions": return companionsPageMarkup() + freeCollectionPageMarkup() + myCharactersPageMarkup();
     case "pet-life": return petLifePageMarkup();
     case "pet-home": return petHomePageMarkup();
     case "collection": return freeCollectionPageMarkup();
@@ -306,20 +297,41 @@ function homePageMarkup(active: Companion | undefined): string {
 }
 
 function createPageMarkup(): string {
+  creationMode = true;
   return `
-    <div class="page-intro"><div class="eyebrow">THE FIRST HELLO</div><h1>Imagine your <em>companion.</em></h1><p class="lead">Start with a feeling, a creature or a wild idea. You can shape the details as you go.</p></div>
-    <section class="creation-path"><div><span class="eyebrow">CREATE WITH RIISHE</span><h2>Start with your idea, not a form.</h2><p>Talk through the details, review RIISHE’s proposed identity, then choose whether to save it. A local model is required; nothing is saved automatically.</p></div><button class="primary-button" type="button" id="create-with-riishe">Start a conversation →</button></section>
-    <p class="manual-label">OR CREATE MANUALLY · THE ORIGINAL IDENTITY FORM</p>
-    <form class="create-layout" id="create-form">
-      <div class="form-panel"><div class="form-step"><span>01</span><div><h2>Give them a name</h2><p>What should we call your new friend?</p></div></div><label class="field-label" for="companion-name">COMPANION NAME</label><input id="companion-name" name="name" maxlength="48" required placeholder="e.g. Miso" autocomplete="off" />
-      <div class="form-step second"><span>02</span><div><h2>Describe their look</h2><p>Write what you picture. This is your creative brief.</p></div></div><label class="field-label" for="companion-appearance">APPEARANCE NOTES</label><textarea id="companion-appearance" name="appearance" maxlength="1200" required rows="4" placeholder="A tiny cloud fox with soft round ears, warm amber eyes and a tail that glows like a lantern..."></textarea>
-      <div class="two-fields"><div><label class="field-label" for="companion-personality">PERSONALITY</label><input id="companion-personality" name="personality" maxlength="500" required placeholder="Curious, gentle, playful" /><p class="personality-feedback" id="personality-feedback" role="status">Their personality will shape their little habits and reactions.</p></div><div><label class="field-label" for="companion-purpose">PURPOSE</label><input id="companion-purpose" name="purpose" maxlength="500" required placeholder="Keep me company while I work" /></div></div>
-      <div class="field-label">SIGNATURE COLOUR</div><div class="colour-row"><label class="colour-choice selected"><input type="radio" name="accent" value="#c99b52" checked /><span style="--swatch:#c99b52"></span>Amber</label><label class="colour-choice"><input type="radio" name="accent" value="#7da9a0" /><span style="--swatch:#7da9a0"></span>Sage</label><label class="colour-choice"><input type="radio" name="accent" value="#a58bc7" /><span style="--swatch:#a58bc7"></span>Lavender</label><label class="colour-choice"><input type="radio" name="accent" value="#d98788" /><span style="--swatch:#d98788"></span>Rose</label></div>
-      <div class="form-footer"><span>Saved locally on this device.</span><button class="primary-button" type="submit">Save companion identity <span>→</span></button></div></div>
-      <aside class="creation-preview"><div class="preview-label">A LITTLE PREVIEW</div><div class="preview-stage" id="creation-avatar">${avatarMarkup("#c99b52", "hero")}</div><div class="preview-caption"><strong id="preview-name">Your new friend</strong><span id="preview-mood">Waiting to meet you</span></div><div class="preview-note">This illustrated starter appearance is a UI preview, not AI-generated artwork.</div></aside>
-    </form>`;
+    <div class="codex-create-workspace">
+      <aside class="codex-project-rail" aria-label="Character project">
+        <div class="codex-rail-brand"><span class="codex-rail-mark">✳</span><div><strong>COMPANION STUDIO</strong><small>LOCAL CREATION PROJECT</small></div></div>
+        <div class="codex-rail-label">WORKSPACE</div>
+        <button class="codex-rail-action active" type="button"><span>✧</span> New creation <kbd>⌘ N</kbd></button>
+        <button class="codex-rail-action" type="button" data-go="companions"><span>◈</span> My companions</button>
+        <div class="codex-rail-label">CREATION FLOW</div>
+        <ol class="codex-workflow-list">
+          <li class="current"><span>01</span><div><strong>Describe</strong><small>Tell RIISHE your idea</small></div></li>
+          <li><span>02</span><div><strong>Shape identity</strong><small>Refine the character brief</small></div></li>
+          <li><span>03</span><div><strong>Review</strong><small>Approve the saved identity</small></div></li>
+          <li><span>04</span><div><strong>Bring to desktop</strong><small>Make it a companion</small></div></li>
+        </ol>
+        <div class="codex-rail-bottom"><span class="codex-online-dot"></span><div><strong>LOCAL WORKSPACE</strong><small>Your project stays on this device.</small></div></div>
+      </aside>
+      <main class="codex-chat-column">${chatPageMarkup(true)}</main>
+      <aside class="codex-inspector" aria-label="Creation inspector">
+        <div class="codex-inspector-head"><div><span class="eyebrow">PROJECT INSPECTOR</span><h2>Creation details</h2></div><span class="codex-inspector-icon">⌘</span></div>
+        <section class="codex-inspector-section"><div class="codex-section-title">CURRENT IDENTITY <span id="creator-inspector-state">DRAFT</span></div><div id="creator-live-inspector"><div class="codex-empty-preview"><span>✧</span><strong>Your character starts here</strong><p>Describe a creature or character and refine its identity with RIISHE.</p></div></div></section>
+        <section class="codex-inspector-section"><div class="codex-section-title">SPECIALIST CAPABILITIES</div>
+          <div class="codex-engine-row"><span class="codex-engine-dot active"></span><div><strong>RIISHE</strong><small>Local conversation and identity planning</small></div><em>CHAT</em></div>
+          <div class="codex-engine-row"><span class="codex-engine-dot"></span><div><strong>LAXII</strong><small>Portrait preview when its local model is configured</small></div><em>CONDITIONAL</em></div>
+          <div class="codex-engine-row"><span class="codex-engine-dot"></span><div><strong>GIFTZ</strong><small>Local coding assistance through the configured text route</small></div><em>LIMITED</em></div>
+          <div class="codex-engine-row"><span class="codex-engine-dot"></span><div><strong>JAZMII</strong><small>Deterministic camera-motion export</small></div><em>LIMITED</em></div>
+          <div class="codex-engine-row"><span class="codex-engine-dot"></span><div><strong>NIIKI</strong><small>Portrait relief-mesh export</small></div><em>LIMITED</em></div>
+          <div class="codex-engine-row"><span class="codex-engine-dot"></span><div><strong>GANGZII</strong><small>Speech and voice utilities, not SFX generation</small></div><em>LIMITED</em></div>
+        </section>
+        <div class="codex-inspector-note"><strong>Generation status</strong><p>RIISHE can create and review a text identity brief now. Artwork, animation, general 3D and sound effects appear here only after their real local generation routes return validated files.</p></div>
+      </aside>
+    </div>`;
 }
 
+function companionsPageMarkup(): string {
 function companionsPageMarkup(): string {
   if (!companions.length) return `<div class="page-intro"><div class="eyebrow">YOUR CREATURES</div><h1>My <em>companions.</em></h1><p class="lead">Every companion begins with an idea.</p></div><div class="empty-state"><div class="empty-symbol">◉</div><h2>No companions yet</h2><p>Create your first identity to see it here.</p><button class="primary-button" data-go="create">Create a companion →</button></div>`;
   return `<div class="page-intro"><div class="eyebrow">YOUR CREATURES</div><h1>My <em>companions.</em></h1><p class="lead">The identities you have created and saved on this device.</p></div><div class="companion-list">${companions.map((item) => `<article class="companion-list-card"><div class="list-avatar" data-portrait="${escapeHtml(item.id)}">${avatarMarkup(item.accent, "small", item.id, item.name)}</div><div class="list-copy"><div class="list-title-row"><h2>${escapeHtml(item.name)}</h2>${item.isActive ? '<span class="active-pill">ACTIVE</span>' : ""}</div><p>${escapeHtml(item.personality)}</p><small>${escapeHtml(item.appearance)}</small></div><div class="list-actions"><button class="secondary-button" data-review="${escapeHtml(item.id)}" type="button" aria-label="Review artwork for ${escapeHtml(item.name)}">Review artwork</button>${item.isActive ? '<span class="current-label">CURRENT COMPANION</span>' : `<button class="secondary-button" data-activate="${item.id}">Make active</button>`}</div></article>`).join("")}</div><section id="artwork-review" class="artwork-review" aria-label="Companion artwork review" aria-live="polite"></section><button class="secondary-button add-another" data-go="create">+ Create another companion</button>`;
@@ -652,8 +664,8 @@ function freeCollectionPageMarkup(): string {
         '<button class="secondary-button" data-favorite="' + escapeHtml(chosen.presetId) + '" aria-pressed="' + String(chosen.favorite) + '">' + (chosen.favorite ? '★ Favorited' : '☆ Favorite') + '</button>') +
     '</div></div></article>'
   ) : '';
-  return '<div class="page-intro"><div class="eyebrow">NO PURCHASE REQUIRED</div><h1>Meet the <em>free creatures.</em></h1>' +
-    '<p class="lead">Six original, locally bundled 2D friends. Preview before choosing; your existing companions stay yours.</p></div>' +
+  return '<div class="page-intro collection-heading"><div class="eyebrow">ORIGINAL CHARACTER COLLECTION</div><h1>Meet your next <em>companion.</em></h1>' +
+    '<p class="lead">Fourteen original, locally bundled 2D characters. Preview a friend before choosing; your existing companions stay yours.</p></div>' +
     '<section id="free-collection" aria-label="Free creature collection">' +
     (freeCreatures.length ? '<div class="free-creature-grid">' + tiles + '</div>' : '<p>Loading free creatures from this device…</p>') +
     preview + '<button class="secondary-button" data-restore-companion' + (!isDesktop ? ' disabled' : '') + '>Restore previous companion</button>' +
@@ -664,7 +676,7 @@ async function loadFreeCollection(): Promise<void> {
   if (!isDesktop) { freeCreatures = []; return; }
   try {
     freeCreatures = await invoke<FreeCreature[]>("list_free_creatures");
-    if (currentPage === "collection") renderShell();
+    if (currentPage === "collection" || currentPage === "companions") renderShell();
   } catch (error) {
     toast("Free creature collection unavailable: " + String(error));
   }
@@ -735,24 +747,21 @@ async function riishe(method: string, params: Record<string, unknown>): Promise<
   return invoke<ChatReply>("riishe_request", { method, params });
 }
 
-function chatPageMarkup(): string {
-  return `<div class="page-intro"><div class="eyebrow">RIISHE 0611</div><h1>Work with <em>RIISHE.</em></h1><p class="lead">Chat with a local specialist or switch to companion creation to refine an identity before saving.</p></div>
-    <div class="chat-panel"><p id="chat-readiness" role="status">Checking local AI…</p>
+function chatPageMarkup(creatorWorkspace = false): string {
+  const inCreation = creatorWorkspace || creationMode;
+  return `<div class="page-intro codex-chat-intro"><div class="eyebrow">${inCreation ? "CHARACTER STUDIO · RIISHE" : "RIISHE 0611"}</div><h1>${inCreation ? "Create something <em>alive.</em>" : "Work with <em>RIISHE.</em>"}</h1><p class="lead">${inCreation ? "Describe the companion in your imagination. RIISHE will help shape its identity, then ask you to review before anything is saved." : "Chat with RIISHE using the local conversation runtime."}</p></div>
+    <div class="chat-panel codex-chat-panel"><p id="chat-readiness" role="status">Checking local AI…</p>
     <section id="chat-model-setup" aria-label="Local RIISHE model setup" hidden></section>
-    <label><input type="checkbox" id="chat-consent" ${chatConsent ? "checked" : ""}> Save and read this conversation on this device</label>
-    <div><button class="secondary-button" id="chat-history">Read saved conversation</button> <button class="secondary-button" id="chat-list">Saved conversations</button> <button class="secondary-button" id="chat-new">New conversation</button></div>
-    <label for="chat-specialist">AI team</label><select id="chat-specialist" aria-describedby="chat-specialist-status">
+    ${inCreation ? "" : `<label><input type="checkbox" id="chat-consent" ${chatConsent ? "checked" : ""}> Save and read this conversation on this device</label>
+    <div><button class="secondary-button" id="chat-history">Read saved conversation</button> <button class="secondary-button" id="chat-list">Saved conversations</button> <button class="secondary-button" id="chat-new">New conversation</button></div>`}
+    <label class="codex-hidden-specialist" for="chat-specialist">Conversation engine</label><select id="chat-specialist" aria-label="Conversation engine" aria-describedby="chat-specialist-status">
       <option value="RIISHE">RIISHE · local conversation and coordination</option>
-      <option value="GIFTZ">GIFTZ · coding</option>
-      <option value="LAXII">LAXII · images</option>
-      <option value="JAZMII">JAZMII · motion</option>
-      <option value="NIIKI">NIIKI · 3D</option>
-      <option value="GANGZII">GANZII · audio</option>
-    </select><p id="chat-specialist-status" role="status">Checking available local routes…</p>
-    <div id="chat-saved" aria-label="Saved local conversations"></div>
-    ${creationMode ? `<section class="creation-brief"><span class="eyebrow">EVOLVING BRIEF · IN THIS SESSION</span><p id="creation-brief-text"></p><div class="chat-actions"><button type="button" class="secondary-button" id="chat-propose">Prepare identity for review</button><button type="button" class="secondary-button" id="chat-reject">Reject proposal</button><button type="button" class="secondary-button" id="chat-return">Return to chat</button></div><div id="chat-proposal"></div></section>` : `<button class="secondary-button" type="button" id="chat-create">Create with RIISHE</button>`}
+      ${inCreation ? "" : `<option value="GIFTZ">GIFTZ · coding</option><option value="LAXII">LAXII · images</option><option value="JAZMII">JAZMII · motion</option><option value="NIIKI">NIIKI · 3D</option><option value="GANGZII">GANGZII · audio</option>`}
+    </select><p id="chat-specialist-status" role="status">Checking RIISHE availability…</p>
+    <div id="chat-saved" aria-label="Saved local conversations" ${inCreation ? "hidden" : ""}></div>
+    ${inCreation ? `<section class="creation-brief"><span class="eyebrow">IDENTITY WORKFLOW</span><p id="creation-brief-text"></p><div class="chat-actions"><button type="button" class="secondary-button" id="chat-propose">Review identity proposal</button><button type="button" class="secondary-button" id="chat-reject">Discard proposal</button></div><div id="chat-proposal"></div></section>` : `<button class="secondary-button" type="button" id="chat-create">Create with RIISHE</button>`}
     <div class="chat-messages" id="chat-messages" aria-live="polite"></div>
-    <form id="chat-form"><label for="chat-prompt">Your message</label><textarea id="chat-prompt" maxlength="14000" required placeholder="Write a message…"></textarea><div class="chat-actions"><button class="primary-button" type="submit" id="chat-send" disabled>Send</button><button class="secondary-button" type="button" id="chat-stop" disabled>Stop</button></div></form></div>`;
+    <form id="chat-form"><label for="chat-prompt">${inCreation ? "DESCRIBE YOUR COMPANION" : "YOUR MESSAGE"}</label><textarea id="chat-prompt" maxlength="14000" required placeholder="${inCreation ? "Imagine a creature, character or little world. Describe how it looks, feels and behaves…" : "Write a message…"}"></textarea><div class="chat-actions"><button class="primary-button" type="submit" id="chat-send" disabled>Send <span>→</span></button><button class="secondary-button" type="button" id="chat-stop" disabled>Stop</button></div></form></div>`;
 }
 
 function renderChatMessages(): void {
@@ -776,6 +785,17 @@ function renderCreationReview(): void {
       !m.content.startsWith("Please propose the companion identity based on our conversation.")).slice(-4);
     brief.textContent = ownerTurns.length ? ownerTurns.map((m) => m.content).join(" · ").slice(0, 1800)
       : "Describe the companion you imagine. RIISHE can ask follow-up questions; this brief stays in memory unless you opt into history.";
+  }
+  const inspector = appRoot?.querySelector<HTMLElement>("#creator-live-inspector");
+  const inspectorState = appRoot?.querySelector<HTMLElement>("#creator-inspector-state");
+  if (inspector) {
+    if (proposedDraft) {
+      if (inspectorState) inspectorState.textContent = "REVIEW";
+      inspector.innerHTML = '<div class="codex-identity-preview"><div class="codex-identity-avatar">✧</div><h3>' + escapeHtml(proposedDraft.name) + '</h3><p>' + escapeHtml(proposedDraft.appearance) + '</p><dl><dt>PERSONALITY</dt><dd>' + escapeHtml(proposedDraft.personality) + '</dd><dt>PURPOSE</dt><dd>' + escapeHtml(proposedDraft.purpose) + '</dd></dl><p class="codex-draft-note">Text identity proposal · not generated artwork</p></div>';
+    } else {
+      if (inspectorState) inspectorState.textContent = "DRAFT";
+      inspector.innerHTML = '<div class="codex-empty-preview"><span>✧</span><strong>Your character starts here</strong><p>Describe a creature or character. RIISHE will help refine its identity before you approve it.</p></div>';
+    }
   }
   const panel = appRoot?.querySelector<HTMLElement>("#chat-proposal");
   if (!panel) return;
@@ -1604,7 +1624,7 @@ function openPetManager(go:Destination) {
 function navigate(page: Page): void {
   currentPage = page;
   renderShell();
-  if (page === "collection") void loadFreeCollection();
+  if (page === "collection" || page === "companions") void loadFreeCollection();
   if (page === "pet-life" || page === "pet-home") void loadPetLife();
 }
 
@@ -1618,7 +1638,7 @@ function renderShell(): void {
     unmountManager=mountManager(appRoot.querySelector<HTMLElement>("#pet-manager")!,destination,refreshData,toast);
     destination="manager";
   }
-  if (currentPage === "collection") bindFreeCollection();
+  if (currentPage === "collection" || currentPage === "companions") bindFreeCollection();
   if (currentPage === "desktop") { bindDesktop(appRoot, isDesktop); bindProjects(appRoot, isDesktop); }
   if (currentPage === "library") bindKnowledge(appRoot, isDesktop);
   if (currentPage === "settings") {
@@ -1631,7 +1651,7 @@ function renderShell(): void {
     const page = appRoot.querySelector<HTMLElement>("#page-content");
     if (page) void bindCreatorStudio(page, toast, () => navigate("my-characters"));
   }
-  if (currentPage === "my-characters") {
+  if (currentPage === "my-characters" || currentPage === "companions") {
     const page = appRoot.querySelector<HTMLElement>("#page-content");
     if (page) void bindMyCharacters(page, toast, (profile) => {
       prepareCreatorEdit(profile);
