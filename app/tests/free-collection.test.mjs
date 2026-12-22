@@ -27,7 +27,7 @@ test('fourteen distinct free illustrations preview first, then explicit adoption
  };
  dom.window.eval(`${installLatestElementRequestGuard(dom.window)}\nconst invoke=window.__invoke; const isTauri=()=>true;\n${js}`);
  await tick();
- dom.window.document.querySelector('[data-page="collection"]').click(); await tick();
+ dom.window.document.querySelector('[data-page="companions"]').click(); await tick();
  assert.equal(dom.window.document.querySelectorAll('.free-creature-tile').length,14);
  assert.equal(new Set([...dom.window.document.querySelectorAll('.free-creature-tile img')].map(img=>img.getAttribute('src'))).size,6);
  assert.equal(calls.some(c=>c.method==='adopt_free_creature'),false);
