@@ -92,7 +92,7 @@ const navItems: Array<{ id: Page; label: string; icon: string }> = [
 ];
 
 const hasStudio = isDesktop && typeof mountManager === "function";
-const workspaceEnabled = hasStudio && typeof mountWorkspace === "function";
+const workspaceEnabled = hasStudio && !/Android/i.test(navigator.userAgent) && typeof mountWorkspace === "function";
 let closeWorkspace: (()=>void) | undefined;
 if (hasStudio && !/Android/i.test(navigator.userAgent)) navItems.splice(1,0,{id:"pets",label:"Pet Manager",icon:"✿"});
 let destination: Destination = "manager";
