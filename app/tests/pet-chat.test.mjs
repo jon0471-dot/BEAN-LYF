@@ -141,6 +141,122 @@ test("saved history pages by pet and changing assistant preferences preserves un
   assert.equal(get(".pc-reply"), null);
 });
 
+test("mic and voice checks use unsaved settings without creating a turn or altering a draft", async (t) => {
+  const played = [];
+  const audio = {
+    async dictate(language, signal, ui) {
+      assert.equal(language, "ta");
+      assert.equal(ui.handsFree, true);
+      assert.equal(ui.meterOnly, false);
+      await new Promise((resolve) => { ui.ready(resolve); ui.level(.25); });
+      ui.processing();
+      return { text: "வணக்கம் <script>test</script>", language };
+    },
+    async speak(text, language, signal, playing, options) {
+      played.push({ text, language, options });
+      playing();
+    },
+  };
+  const { get, calls, states, saved } = await chat(t, { audio, config: { memory: "local", voiceSend: "send" } });
+  get("textarea").value = "A private draft.";
+  get("[data-options]").click();
+  get("[name=language]").value = "ta";
+  get("[name=rate]").value = "130";
+  get("[name=pitch]").value = "26";
+  get("[name=voice]").value = "m3";
+  const mic = get("[data-test-mic]"), level = get("[data-level]");
+  assert.equal(level.hidden, true);
+  mic.click();
+  assert.equal(states.at(-1), "listening");
+  assert.equal(mic.textContent, "Finish");
+  assert.equal(level.hidden, false);
+  assert.equal(level.value, .5);
+  assert.equal(get("[data-test-stop]").disabled, false);
+  assert.equal(get("[name=language]").disabled, true);
+  mic.click();
+  await tick();
+  assert.equal(level.hidden, true);
+  assert.equal(level.value, 0);
+  assert.equal(get("[data-test-result]").textContent, "வணக்கம் <script>test</script>");
+  assert.equal(get("script"), null);
+  const doc = mic.ownerDocument;
+  Object.defineProperty(doc, "hidden", { value: true, configurable: true });
+  doc.dispatchEvent(new doc.defaultView.Event("visibilitychange"));
+  assert.equal(get("[data-test-result]").textContent, "");
+  Object.defineProperty(doc, "hidden", { value: false });
+  mic.click();
+  mic.click();
+  await tick();
+  assert.equal(get("[data-test-clear]").hidden, false);
+  get("[data-test-clear]").click();
+  assert.equal(get("[data-test-result]").textContent, "");
+  get("[data-test-voice]").click();
+  await tick();
+  assert.equal(played.length, 1);
+  assert.match(played[0].text, /வணக்கம்/);
+  assert.equal(played[0].language, "ta");
+  assert.deepEqual(plain(played[0].options.voice), { variant: "m3", rate: 130, pitch: 26 });
+  assert.deepEqual(states.slice(-3), ["thinking", "speaking", "idle"]);
+  get("[data-options]").click();
+  assert.equal(get("textarea").value, "A private draft.");
+  assert.equal(get("[data-test-result]").textContent, "");
+  get("[data-options]").click();
+  assert.equal(get("[name=language]").value, "auto");
+  assert.deepEqual(saved, []);
+  assert.deepEqual(calls.map(c => c.cmd), ["riishe_request", "pet_chat_history"]);
+});
+
+test("speaker preview is disabled without eSpeak and mic level works without chat or Whisper", async (t) => {
+  let checked = false;
+  const audio = {
+    async dictate(language, signal, ui) {
+      assert.equal(ui.meterOnly, true);
+      checked = true;
+      return { text: "", language };
+    },
+  };
+  const { get, calls } = await chat(t, { audio, installed: false });
+  get("[data-options]").click();
+  assert.equal(get("[data-test-voice]").disabled, true);
+  assert.match(get("[data-test-help]").textContent, /Mic level only/);
+  get("[data-test-mic]").click();
+  await tick();
+  assert.equal(checked, true);
+  assert.match(get("[data-test-result]").textContent, /Transcription is off/);
+  assert.deepEqual(calls.map(c => c.cmd), ["riishe_request"]);
+});
+
+for (const action of ["Stop", "hide", "Escape", "close"]) {
+  test(action + " cancels a mic test even with voice mode off and ignores late recognition", async (t) => {
+    let release, current;
+    const audio = {
+      async dictate(language, signal, ui) {
+        current = signal;
+        ui.processing();
+        await new Promise(resolve => { release = resolve; });
+        return { text: "late", language };
+      },
+    };
+    const { get, calls, host } = await chat(t, { audio });
+    const result = get("[data-test-result]");
+    get("[data-options]").click();
+    get("[data-test-mic]").click();
+    const doc = host.ownerDocument;
+    if (action === "Stop") get("[data-test-stop]").click();
+    if (action === "hide") {
+      Object.defineProperty(doc, "hidden", { value: true });
+      doc.dispatchEvent(new doc.defaultView.Event("visibilitychange"));
+    }
+    if (action === "Escape") get("form").dispatchEvent(new doc.defaultView.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    if (action === "close") get("[data-close-chat]").click();
+    assert.equal(current.aborted, true);
+    release();
+    await tick();
+    assert.equal(result.textContent, "");
+    assert.deepEqual(calls.map(c => c.cmd), ["riishe_request", "voice_stop"]);
+  });
+}
+
 test("a reviewed voice draft sends only the correction to this pet and protects typed drafts", async (t) => {
   const spoken = [];
   const audio = {

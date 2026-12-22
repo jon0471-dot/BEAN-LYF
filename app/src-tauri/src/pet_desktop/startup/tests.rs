@@ -1,5 +1,27 @@
 use super::*;
+use std::{
+    io::{Read, Seek},
+    process::{Child, Command},
+    sync::OnceLock,
+    time::{Duration, Instant},
+};
+use uuid::Uuid;
 use winreg::enums::{KEY_ALL_ACCESS, REG_CREATED_NEW_KEY, REG_OPTION_VOLATILE};
+
+static TEST_ID: OnceLock<Uuid> = OnceLock::new();
+const CASE: &str = "BEAN_TEST_SIGN_IN_CASE";
+const KEY_ID: &str = "BEAN_TEST_SIGN_IN_KEY_ID";
+
+fn paths_for(id: Uuid) -> (String, String) {
+    (
+        format!(r"Software\BEAN-LYF-test-{id}-run"),
+        format!(r"Software\BEAN-LYF-test-{id}-paths"),
+    )
+}
+
+pub(super) fn private_paths() -> (String, String) {
+    paths_for(*TEST_ID.get_or_init(Uuid::new_v4))
+}
 
 struct PrivateKey(String);
 impl PrivateKey {
@@ -98,48 +120,101 @@ fn startup_round_trip_in_private_volatile_keys() {
     }
 }
 
+fn wait_bounded(child: &mut Child, timeout: Duration) -> Option<std::process::ExitStatus> {
+    let started = Instant::now();
+    while started.elapsed() < timeout {
+        if let Some(status) = child.try_wait().unwrap() {
+            return Some(status);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // A worker's handle.exit() can itself block when the event loop is stuck.
+    let _ = child.kill();
+    child.wait().unwrap();
+    None
+}
+
+fn launch_case(
+    case: &str,
+    id: Uuid,
+    timeout: Duration,
+) -> (Option<std::process::ExitStatus>, String) {
+    // Own the volatile keys and the entire disposable profile in the parent,
+    // so a timed-out or crashing child cannot skip their cleanup.
+    let (run, settings) = paths_for(id);
+    let _run = PrivateKey::create(&run);
+    let _settings = PrivateKey::create(&settings);
+    let temp = tempfile::tempdir().unwrap();
+    let mut log = tempfile::tempfile().unwrap();
+    let mut child = Command::new(std::env::current_exe().unwrap());
+    child
+        .args([
+            "--exact",
+            "pet_desktop::startup::tests::windows_sign_in",
+            "--ignored",
+            "--nocapture",
+            "--",
+            FLAG,
+        ])
+        .env(CASE, case)
+        .env(KEY_ID, id.to_string())
+        .env("TEMP", temp.path())
+        .env("TMP", temp.path())
+        .env("WEBVIEW2_USER_DATA_FOLDER", temp.path().join("webview"))
+        .stdout(log.try_clone().unwrap())
+        .stderr(log.try_clone().unwrap())
+        .env_remove("BEAN_LLAMA");
+    if case == "extra" {
+        child.arg("--unexpected");
+    }
+    let status = wait_bounded(&mut child.spawn().unwrap(), timeout);
+    log.rewind().unwrap();
+    let mut output = String::new();
+    log.read_to_string(&mut output).unwrap();
+    (status, output)
+}
+
+#[test]
+fn startup_watchdog_reaps_stalled_child_and_cleans_private_keys() {
+    let id = Uuid::new_v4();
+    let (status, _) = launch_case("stalled", id, Duration::from_millis(500));
+    assert!(status.is_none());
+    let (run, settings) = paths_for(id);
+    for key in [run, settings] {
+        let result = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(key, KEY_QUERY_VALUE);
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::NotFound);
+    }
+}
+
 #[test]
 #[ignore = "needs Windows desktop, WebView2, built assets and tauri/custom-protocol"]
 fn windows_sign_in() {
-    // Tauri allows a single event loop per process. Each child gets an empty
-    // app profile, its own WebView2 storage and private volatile registry keys.
-    const CASE: &str = "BEAN_TEST_SIGN_IN_CASE";
+    // Tauri allows a single event loop per process.
     if let Ok(case) = std::env::var(CASE) {
+        TEST_ID
+            .set(std::env::var(KEY_ID).unwrap().parse().unwrap())
+            .unwrap();
+        if case == "stalled" {
+            std::thread::sleep(Duration::from_secs(30));
+            return;
+        }
         verify_sign_in(&case);
         println!("Verified sign-in case {case}");
         return;
     }
     for case in ["visible", "hidden", "archived", "empty", "extra"] {
-        let webview = tempfile::tempdir().unwrap();
-        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
-        child
-            .args([
-                "--exact",
-                "pet_desktop::startup::tests::windows_sign_in",
-                "--ignored",
-                "--nocapture",
-                "--",
-                FLAG,
-            ])
-            .env(CASE, case)
-            .env("WEBVIEW2_USER_DATA_FOLDER", webview.path())
-            .env_remove("BEAN_LLAMA");
-        if case == "extra" {
-            child.arg("--unexpected");
-        }
-        let output = child.output().unwrap();
-        let stdout = String::from_utf8_lossy(&output.stdout);
+        let (status, log) = launch_case(case, Uuid::new_v4(), Duration::from_secs(60));
+        let status = status.unwrap_or_else(|| panic!("Sign-in case {case} timed out: {log}"));
         assert!(
-            output.status.success() && stdout.contains(&format!("Verified sign-in case {case}")),
-            "Sign-in case {case} failed: {stdout}\n{}",
-            String::from_utf8_lossy(&output.stderr)
+            status.success() && log.contains(&format!("Verified sign-in case {case}")),
+            "Sign-in case {case} failed ({status}): {log}"
         );
         println!("Sign-in case {case} passed.");
     }
 }
 
 fn verify_sign_in(case: &str) {
-    use std::{sync::mpsc, time::Duration};
+    use std::sync::mpsc;
     use tauri::{Listener, Manager};
 
     assert!(matches!(
@@ -165,16 +240,14 @@ fn verify_sign_in(case: &str) {
     }
     // Simulate a launcher with files outside the app data directory. A
     // correctly sized dummy executable can be discovered, never executed.
-    let entry = Entry::current().unwrap();
-    let _run = PrivateKey::create(&entry.run);
-    let _settings = PrivateKey::create(&entry.settings);
     let source = folder.join("local kit");
     let llama = source.join("runtime/llama/llama-completion.exe");
     std::fs::create_dir_all(llama.parent().unwrap()).unwrap();
     std::fs::write(&llama, [0; 10240]).unwrap();
     let registry = Registry::discover(&source);
     set(true, &registry).unwrap();
-    let mut context = tauri::generate_context!();
+    let mut context = crate::pet_desktop::launch_context(tauri::generate_context!());
+    assert_eq!(context.config().app.windows[0].visible, !requested());
     context.config_mut().identifier = "ai.bean.lyf.signin-acceptance".into();
     let app = crate::desktop_builder(Some(folder.to_owned()))
         .any_thread()
@@ -225,8 +298,18 @@ fn verify_sign_in(case: &str) {
         result
     });
     assert_eq!(
-        app.run_return(move |_, event| {
+        app.run_return(move |handle, event| {
             if matches!(event, tauri::RunEvent::Ready) {
+                assert!(handle.get_webview_window("companion").is_none());
+                assert_eq!(
+                    handle
+                        .get_webview_window("main")
+                        .unwrap()
+                        .is_visible()
+                        .unwrap(),
+                    !launched
+                );
+                crate::pet_desktop::on_run_event(handle, event);
                 let _ = ready.send(());
             }
         }),

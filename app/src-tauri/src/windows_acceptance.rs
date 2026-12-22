@@ -143,6 +143,105 @@ fn pet_step(window: &tauri::WebviewWindow, rx: &mpsc::Receiver<String>, step: &s
     println!("WebView2 checked {step}.");
 }
 
+// On a single display the OS cannot report a real unplug. Split its work
+// area into two test areas and deliver the corresponding Windows messages
+// to the isolated pet. Use the real WebView2 controls and Tauri command path.
+fn check_display_changes(pet: &tauri::WebviewWindow, rx: &mpsc::Receiver<String>) {
+    use companion_window::test_displays::{notify, set, Change};
+    use tauri::{LogicalSize, PhysicalSize};
+
+    let monitor = pet.current_monitor().unwrap().unwrap();
+    let area = monitor.work_area();
+    let scale = monitor.scale_factor();
+    let (x, y) = (area.position.x, area.position.y);
+    let (w, h) = (area.size.width, area.size.height);
+    let small = LogicalSize::new(320., 370.).to_physical::<u32>(scale);
+    let preferred = LogicalSize::new(430., 470.);
+    let normal: PhysicalSize<u32> = preferred.to_physical(scale);
+    if w < small.width + normal.width + 24 || h < normal.height {
+        println!("Work area too small for the additional two-screen fixture.");
+        return;
+    }
+    let wide = w - small.width;
+    let split = x + wide as i32;
+    let first = ([x, y], [wide, h]);
+    let second = ([split, y], [small.width, small.height]);
+    set(pet, &[first, second]);
+    let command = format!(
+        "window.__TAURI_INTERNALS__.invoke('pet_desktop_update', {{action: {{kind:'placement',screen:[{split},{y}],size:[430,470],corner:'topRight'}}}})"
+    );
+    let place_small = || {
+        pet_step(
+            pet,
+            rx,
+            "placement on a constrained second work area",
+            &format!("await {command};"),
+        );
+        wait_until(|| {
+            pet.outer_position().is_ok_and(|p| [p.x, p.y] == [split, y])
+                && pet.outer_size().unwrap() == small
+        });
+    };
+    place_small();
+    pet.set_position(tauri::PhysicalPosition::new(x, y))
+        .unwrap();
+    wait_until(|| pet.outer_position().unwrap() == area.position);
+    notify(pet, Change::EndMove);
+    wait_until(|| pet.outer_size().unwrap() == normal);
+    place_small();
+    pet_step(
+        pet,
+        rx,
+        "open chat on the smaller screen",
+        r#"
+        click('[data-pet-panel=chat]');
+        await until(()=>q('.bean-pet-chat textarea:enabled'),'chat composer');
+        input('.bean-pet-chat textarea','unsent during screen removal');
+    "#,
+    );
+    set(pet, &[first]);
+    notify(pet, Change::Unplug);
+    wait_until(|| {
+        let p = pet.outer_position().unwrap();
+        let size = pet.outer_size().unwrap();
+        p.x >= x && p.x + size.width as i32 <= split && size.width > small.width
+    });
+    pet_step(
+        pet,
+        rx,
+        "draft survival across a display change",
+        r#"
+        check(q('.bean-pet-chat textarea')?.value==='unsent during screen removal','Chat was reset');
+        click('[data-close-chat]');
+    "#,
+    );
+    let left = split - normal.width as i32;
+    wait_until(|| pet.outer_position().unwrap().x == left && pet.outer_size().unwrap() == normal);
+    // A vertical taskbar now consumes another 24 physical pixels.
+    set(pet, &[([x, y], [wide - 24, h])]);
+    notify(pet, Change::WorkArea);
+    wait_until(|| {
+        let state = pet.state::<AppState>();
+        let db = state.connection.lock().unwrap();
+        companion_position(&db) == Some((left - 24, y))
+            && companion_window::saved_size(&db) == preferred
+    });
+    assert_eq!(pet.outer_position().unwrap().x, left - 24);
+    pet_step(
+        pet,
+        rx,
+        "rejection of a stale display selection",
+        &format!("check(await {command}.then(()=>false,()=>true),'Removed display accepted');"),
+    );
+    // Reopen against the saved coordinates of a now missing display.
+    companion_window::restore(pet, Some((split, y)), preferred).unwrap();
+    wait_until(|| {
+        pet.outer_position().unwrap().x == left - 24 && pet.outer_size().unwrap() == normal
+    });
+    set(pet, &[]);
+    println!("Verified live display removal and taskbar changes using simulated work areas.");
+}
+
 const CREATE_PET: &str = r#"
     click('.sidebar [data-page=pets]');
     await until(()=>active('Kumo'), 'existing companion');
@@ -386,6 +485,7 @@ fn windows_webview_launch() {
                 "pet chat, voice controls and notifications",
                 CHECK_TOOLBAR,
             );
+            check_display_changes(&pet, &rx);
             pet_step(
                 &main,
                 &rx,

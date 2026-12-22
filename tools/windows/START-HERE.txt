@@ -18,6 +18,8 @@ Open Pet Manager and choose Create Pet Studio. Save the pet, make it active
 and choose Show on desktop. Click your pet for chat. Voice works in turns.
 Use the sliders in pet chat to choose the assistant and memory mode.
 Set After Talk to Always review to edit each transcript before sending.
+Use Test mic or Preview voice in the sliders panel to try these settings
+without adding anything to chat. Choose Save settings to keep changes.
 Right-click the tray icon to show your pet again and restore clicks.
 Enable Start with Windows from a launch with your models configured.
 It remembers their local paths for sign-in. Disable it before moving
