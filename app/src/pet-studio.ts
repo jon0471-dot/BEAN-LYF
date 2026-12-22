@@ -109,7 +109,7 @@ export async function readPicture(file: File): Promise<Picture> {
 }
 
 type Reply = { status: string; request_id?: string; error?: string; events?: { kind: string; data_uri?: string }[] };
-async function generate(draft: PetProfile, cancelled: () => boolean) {
+export async function generate(draft: PetProfile, cancelled: () => boolean) {
   const request = (method: string, params: Record<string, unknown>) => invoke<Reply>("riishe_request", { method, params });
   const started = await request("image.generate.start", {
     companion_id: "studio-draft", preview_only: true, name: draft.name.trim() || "Bean",

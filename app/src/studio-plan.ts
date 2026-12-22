@@ -1,0 +1,423 @@
+import { invoke } from "@tauri-apps/api/core";
+import { baseLook, species } from "./pet-art";
+import { describePet, generate } from "./pet-studio";
+import { mesh } from "./studio-mesh";
+import { makeSound } from "./studio-effects";
+import type { PetProfile } from "./pet-types";
+
+export type Engine = "RIISHE" | "LAXII" | "JAZMII" | "NIIKI" | "GIFTZ" | "GANGZII";
+export type Step = {
+  id: string;
+  engine: Engine;
+  label: string;
+  state: "waiting" | "running" | "done" | "failed" | "stopped";
+  detail?: string;
+};
+export type Turn = {
+  id: string;
+  text: string;
+  source: number;
+  steps: Step[];
+  note: string;
+  attachment?: string;
+  result?: number;
+  retry?: boolean;
+};
+export type Artifact = { engine: Engine | "Import" | "Editor"; task: string; input: string; version: number };
+export type Snapshot = {
+  name: string;
+  appearance: string;
+  personality: string;
+  accent: string;
+  config: Record<string, string>;
+  imageKey?: string;
+  concept?: string;
+  files?: Record<string, Artifact>;
+};
+export type Project = {
+  turns: Turn[];
+  versions: Snapshot[];
+  images: Record<string, string>;
+  cursor: number;
+  published?: number;
+  petRevision: number;
+};
+export type Row = { id: string; petId: string | null; revision: number; title: string; data?: string };
+export const fresh = (): Project => ({ turns: [], versions: [], images: {}, cursor: -1, petRevision: 0 });
+export function profile(p: Project, row: Row, s: Snapshot): PetProfile {
+  return {
+    id: row.petId || "",
+    revision: p.petRevision,
+    name: s.name,
+    appearance: s.appearance,
+    personality: s.personality,
+    accent: s.accent,
+    config: { ...s.config },
+    image: s.imageKey ? p.images[s.imageKey] : null,
+    hidden: false,
+    isActive: false,
+    archived: false,
+  };
+}
+export function snapshot(pet: PetProfile, imageKey?: string, concept?: string): Snapshot {
+  const { name, appearance, personality, accent, config } = pet;
+  return { name, appearance, personality, accent, config: { ...config }, imageKey, concept };
+}
+export const actions: Record<string, string[]> = {
+  motion: ["fly", "walk", "dance", "idle", "jump", "sleep", "run"],
+  studioEffect: ["fire", "lightning", "magic", "water", "none"],
+  sound: ["roar", "deep", "fire", "wings", "magic", "steps", "laugh", "breath", "landing", "none"],
+  follow: ["yes", "no"],
+};
+export function behavior(config: Record<string, string>) {
+  return Object.fromEntries([...Object.keys(actions), "speed"].filter((k) => config[k]).map((k) => [k, config[k]]));
+}
+export function checkedRules(raw: string): Record<string, string> {
+  const value = JSON.parse(raw);
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw Error("Expected a rule object.");
+  for (const [k, v] of Object.entries(value)) {
+    if (
+      typeof v !== "string" ||
+      !(k === "speed" ? Number(v) >= 0.3 && Number(v) <= 3 : Object.hasOwn(actions, k) && actions[k].includes(v))
+    )
+      throw Error("Unsupported rule " + k + ". Use the listed values and a speed from 0.3 to 3.");
+  }
+  return value;
+}
+
+type Response = {
+  status: string;
+  error?: string;
+  request_id?: string;
+  has_more?: boolean;
+  events?: { kind: string; text: string }[];
+};
+const ask = (method: string, params: object) => invoke<Response>("riishe_request", { method, params });
+export async function reason(engine: "RIISHE" | "GIFTZ", prompt: string, signal: AbortSignal) {
+  const start = await ask("specialist.chat.start", {
+    specialist_id: engine,
+    conversation_id: crypto.randomUUID(),
+    prompt,
+    creation_mode: engine === "RIISHE",
+    proposal_mode: false,
+    history_consent: false,
+  });
+  if (!start.request_id || start.status !== "accepted") throw Error(start.error || "Local model unavailable");
+  const args = { request_id: start.request_id };
+  const cancel = () => void ask("chat.cancel", args).catch(() => {});
+  signal.addEventListener("abort", cancel, { once: true });
+  let text = "";
+  try {
+    const until = Date.now() + 240000;
+    while (Date.now() < until) {
+      if (signal.aborted) {
+        cancel();
+        signal.throwIfAborted();
+      }
+      const r = await ask("chat.poll", args);
+      for (const event of r.events || []) if (event.kind === "token") text += event.text;
+      if (r.status !== "running" && !r.has_more) {
+        if (r.status !== "completed") throw Error(r.error || r.status);
+        const object = text.match(/\{[^{}]*\}/)?.[0];
+        if (!object) throw Error("Model returned no structured plan");
+        return JSON.parse(object) as Record<string, unknown>;
+      }
+      await new Promise((r) => setTimeout(r, 180));
+    }
+    cancel();
+    throw Error("Local planning timed out");
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    await ask("chat.close", args).catch(() => {});
+  }
+}
+export function revise(previous: PetProfile, text: string, hints: Record<string, unknown> = {}) {
+  const first = !previous.config.species;
+  const desc = describePet(previous, text);
+  const c = desc.config;
+  const dragon = /\bdragon\b/i.test(text);
+  if (!c.species)
+    Object.assign(c, {
+      ...baseLook(species.includes(String(hints.species)) ? String(hints.species) : "Creature"),
+      ...c,
+    });
+  if (dragon) {
+    c.studioDragon = "yes";
+    if (first && c.skin === baseLook(c.species).skin) c.skin = "#966DCD";
+    c.wings = "Bat";
+    c.horns = "Pointed";
+  } else if (c.species !== "Fantasy") delete c.studioDragon;
+  const name = text.match(/\b(?:named|call (?:it|him|her)|rename (?:it )?to)\s+["']?([\p{L}\p{N}_-]{1,40})/iu)?.[1];
+  const hint = (k: string) => (typeof hints[k] === "string" ? String(hints[k]).trim() : "");
+  desc.name = name || previous.name || hint("name").slice(0, 40) || (dragon ? "Ember" : "Pip");
+  desc.appearance = first ? text.slice(0, 1200) : (previous.appearance + " · " + text).slice(-1200);
+  if (first && hint("personality") && desc.personality === "Friendly")
+    desc.personality = hint("personality").slice(0, 180);
+  const eye = text.match(
+    /\beyes?\s+(?:to\s+|are\s+)?(gold|silver|red|blue|purple|green|pink|cyan|orange|black|white|yellow)\b/i,
+  );
+  if (eye) {
+    c.eyeColor = describePet(previous, eye[1] + " eyes").config.eyeColor;
+    if (!first) c.skin = previous.config.skin;
+  }
+  if (/\b(fly|flies|flying|flight)\b/i.test(text)) c.motion = "fly";
+  for (const move of ["sleep", "jump", "walk", "run", "dance", "idle"])
+    if (new RegExp("\\b" + move.slice(0, move === "dance" ? 4 : move.length) + "(s|n?ing|e)?\\b", "i").test(text))
+      c.motion = move;
+  if (/\b(faster|speed up)\b/i.test(text)) c.speed = String(Math.min(3, Number(c.speed || 1) * 1.5));
+  if (/\b(slower|slow down)\b/i.test(text)) c.speed = String(Math.max(0.3, Number(c.speed || 1) / 1.5));
+  if (/follow.*(mouse|cursor|pointer)/i.test(text)) c.follow = /stop|don't|remove/i.test(text) ? "no" : "yes";
+  const effect = text.match(/\b(fire|flames?|lightning|water|magic)\b/i)?.[1]?.toLowerCase();
+  if (effect) c.studioEffect = effect.startsWith("flame") ? "fire" : effect;
+  if (/remove (?:the )?(?:effect|attack)|no effects/i.test(text)) c.studioEffect = "none";
+  if (/roar|growl/i.test(text)) c.sound = "roar";
+  if (/footsteps|walking sound/i.test(text)) c.sound = "steps";
+  if (/laugh|giggle/i.test(text)) c.sound = "laugh";
+  if (/breathing sound/i.test(text)) c.sound = "breath";
+  if (/landing sound/i.test(text)) c.sound = "landing";
+  if (/deeper|deep roar/i.test(text)) c.sound = "deep";
+  else if (/mute|silent|remove.*(roar|sound)/i.test(text)) c.sound = "none";
+  else if (/wing.*sound/i.test(text)) c.sound = "wings";
+  else if (effect && !c.sound) c.sound = effect === "fire" || effect.startsWith("flame") ? "fire" : "magic";
+  if (/3d|mesh|obj\b/i.test(text) || (first && dragon)) c.mesh = "yes";
+  if (/no 3d|remove.*mesh/i.test(text)) delete c.mesh;
+  // Restrict model choices to supported data, never commands or expressions.
+  // Explicitly requested changes and existing choices take precedence.
+  for (const k of ["motion", "studioEffect", "sound"]) {
+    const v = hint(k);
+    if (
+      !c[k] &&
+      actions[k].includes(v) &&
+      v !== "none" &&
+      v !== "idle" &&
+      (first || /animate|ability|action|sound|effect|move/i.test(text))
+    )
+      c[k] = v;
+  }
+  if (first)
+    for (const k of ["skin", "eyeColor"])
+      if (/^#[a-f\d]{6}$/i.test(hint(k)) && c[k] === baseLook(c.species)[k]) c[k] = hint(k);
+  return desc;
+}
+
+export async function execute(
+  p: Project,
+  row: Row,
+  t: Turn,
+  signal: AbortSignal,
+  available: Set<string>,
+  render: () => void,
+) {
+  const base = p.versions[t.source];
+  const input = base
+    ? profile(p, row, base)
+    : {
+        id: "",
+        name: "",
+        config: {},
+        revision: 0,
+        appearance: "",
+        accent: "#c99b52",
+        personality: "Friendly",
+        image: null,
+        isActive: false,
+        hidden: false,
+        archived: false,
+      };
+  function plan(engine: Engine, label: string) {
+    const task: Step = { id: crypto.randomUUID(), engine, label, state: "waiting" };
+    t.steps.push(task);
+    return task;
+  }
+  async function run<T>(step: Step, work: () => Promise<T> | T) {
+    signal.throwIfAborted();
+    step.state = "running";
+    render();
+    try {
+      const result = await work();
+      signal.throwIfAborted();
+      step.state = "done";
+      return result;
+    } catch (err) {
+      step.state = signal.aborted ? "stopped" : "failed";
+      step.detail = String(err);
+      throw err;
+    } finally {
+      render();
+    }
+  }
+  const failed = p.turns.find(
+    (item) =>
+      item.result === t.source &&
+      item.retry &&
+      item.steps.some((x) => x.engine === "LAXII" && x.state === "failed"),
+  );
+  if (base && failed && t.text === failed.text && !t.attachment) {
+    const task = plan("LAXII", "Retry the missing concept");
+    const art = await run(task, () => generate(input, () => signal.aborted));
+    signal.throwIfAborted();
+    p.images[task.id] = art.uri;
+    const file = { engine: task.engine, task: task.id, input: t.id, version: p.versions.length + 1 };
+    t.result = p.cursor =
+      p.versions.push({ ...base, concept: task.id, files: { ...base.files, "concept.png": file } }) - 1;
+    t.retry = false;
+    t.note = "Concept ready. Kept the existing controller, mesh and audio.";
+    return;
+  }
+  const planning = plan("RIISHE", "Interpret the brief");
+  const hints: Record<string, unknown> = await run(planning, async () => {
+    if (available.has("RIISHE")) {
+      try {
+        return await reason(
+          "RIISHE",
+          `Design this companion. Return only one JSON object with name, species, personality, skin (hex), eyeColor (hex), plan (one concise design intention), and only the abilities requested: motion, studioEffect or sound chosen from ${JSON.stringify(actions)}. No tool actions. Existing: ${JSON.stringify(base?.config || {}).slice(0, 800)}. Recent: ${p.turns
+            .slice(-4, -1)
+            .map((item) => item.text.slice(0, 180))
+            .join(" / ")}. Request: ${t.text}`,
+          signal,
+        );
+      } catch (e) {
+        signal.throwIfAborted();
+        planning.detail = String(e) + ". Used local phrase matching.";
+      }
+    } else planning.detail = "Local phrase matching. RIISHE weights unavailable.";
+    return {};
+  });
+  const pet = revise(input, t.text, hints);
+  const c = pet.config;
+  const prev = input.config as Record<string, string>;
+  let imageKey = t.attachment || base?.imageKey,
+    concept = base?.concept;
+  const changed = (...keys: string[]) => keys.some((key) => prev[key] !== c[key]);
+  const artwork =
+    !t.attachment &&
+    ((!base && available.has("LAXII")) ||
+      /concept art|generate.*(?:image|art|portrait)|redraw|repaint|new portrait/i.test(t.text));
+  const image = artwork ? plan("LAXII", "Render a private concept PNG") : undefined;
+  const motion = changed("motion", "studioEffect", "speed", "animation")
+    ? plan("JAZMII", "Build motion and action cues")
+    : undefined;
+  const model =
+    c.mesh === "yes" && changed("mesh", "skin", "eyeColor", "species", "studioDragon")
+      ? plan("NIIKI", "Build a procedural 3D mesh")
+      : undefined;
+  const sound =
+    c.sound && c.sound !== "none" && changed("sound") ? plan("GANGZII", "Synthesize a reaction sound") : undefined;
+  const code =
+    changed("sound", "motion", "studioEffect", "follow", "speed") ||
+    /behaviou?r|on click|when i|on tap/i.test(t.text)
+      ? plan("GIFTZ", "Compile safe interaction rules")
+      : undefined;
+  const final = plan("RIISHE", "Check and assemble the draft");
+  render();
+  const workers: Promise<unknown>[] = [];
+  if (image)
+    workers.push(
+      run(image, async () => {
+        const art = await generate(
+          { ...pet, config: { ...c, appearanceBrief: pet.appearance } },
+          () => signal.aborted,
+        );
+        signal.throwIfAborted();
+        p.images[image.id] = art.uri;
+        concept = image.id;
+      }),
+    );
+  if (model)
+    workers.push(
+      run(model, () => {
+        if (!mesh(c).includes("\nf ")) throw Error("Missing mesh faces");
+      }),
+    );
+  if (sound)
+    workers.push(
+      run(sound, () => {
+        if (makeSound(c.sound).size <= 44) throw Error("Missing sound samples");
+      }),
+    );
+  if (motion)
+    workers.push(
+      run(motion, () => {
+        checkedRules(JSON.stringify(behavior(c)));
+        motion.detail = "Procedural desktop animation";
+      }),
+    );
+  await Promise.allSettled(workers);
+  signal.throwIfAborted();
+  if (code)
+    await run(code, async () => {
+      const rules = behavior(c);
+      if (available.has("GIFTZ")) {
+        try {
+          const suggestion = await reason(
+            "GIFTZ",
+            `Compile this pet request to a flat JSON controller. Request: ${t.text}
+Output one JSON object only. Use one string per key. No arrays or functions. For motion choose fly, walk, run, jump, dance, idle or sleep. For studioEffect choose fire, lightning, magic, water or none. For sound choose roar, deep, fire, magic, wings or none. For follow choose yes or no. Preserve these required values: ${JSON.stringify(rules)}`,
+            signal,
+          );
+          // Extract the controller only. Model descriptions, names and extra
+          // fields never get copied into the pet or interpreted as instructions.
+          const patch: Record<string, string> = {};
+          for (const k of [...Object.keys(actions), "speed"]) {
+            const raw = suggestion[k];
+            if (typeof raw !== "string" && typeof raw !== "number") continue;
+            const v = String(raw).trim().toLowerCase();
+            if (rules[k] === v || (!c[k] && t.text.toLowerCase().includes(v) && actions[k]?.includes(v)))
+              patch[k] = v;
+          }
+          if (!Object.keys(patch).length) throw Error("No compatible generated rule");
+          Object.assign(c, checkedRules(JSON.stringify(patch)));
+          code.detail = "Local code model · " + JSON.stringify(patch);
+        } catch (err) {
+          signal.throwIfAborted();
+          code.detail = String(err) + ". Using the built-in rule compiler.";
+        }
+      } else code.detail = "Built-in rule compiler";
+      checkedRules(JSON.stringify(behavior(c)));
+    });
+  await run(final, async () => {
+    if (t.attachment) {
+      c.source = "Imported";
+      for (const key of Object.keys(c)) if (key.startsWith("frame_") || key === "frames") delete c[key];
+      const uri = p.images[t.attachment];
+      if (uri?.startsWith("data:image/")) {
+        const pic = new Image();
+        pic.src = uri;
+        await pic.decode();
+        c.pixelWidth = String(pic.naturalWidth);
+        c.pixelHeight = String(pic.naturalHeight);
+      }
+    }
+    if (!pet.name.trim() || !pet.appearance.trim() || (imageKey && !p.images[imageKey]))
+      throw Error("Incomplete companion.");
+    const s = snapshot(pet, imageKey, concept);
+    const files = (s.files = { ...base?.files });
+    const record = (key: string, step: Step | undefined) => {
+      if (step?.state === "done")
+        files[key] = { engine: step.engine, task: step.id, input: t.id, version: p.versions.length + 1 };
+    };
+    record("concept.png", image);
+    record("motion.json", motion);
+    record("companion.obj", model);
+    record("reaction.wav", sound);
+    record("behavior.json", code);
+    files["companion.json"] = { engine: "RIISHE", task: final.id, input: t.id, version: p.versions.length + 1 };
+    if (t.attachment)
+      files["reference"] = { engine: "Import", task: planning.id, input: t.id, version: p.versions.length + 1 };
+    if (c.mesh !== "yes") delete files["companion.obj"];
+    if (c.sound === "none") delete files["reaction.wav"];
+    p.cursor = p.versions.push(s) - 1;
+    t.result = p.cursor;
+    t.retry = t.steps.some((x) => x.state === "failed");
+    const unsupported =
+      /rigg|skeleton|music|listen.*beat|follow.*(?:desktop|screen)|screen edge|arbitrary code/i.test(t.text);
+    t.note = [
+      typeof hints.plan === "string" ? hints.plan.slice(0, 250) : "",
+      pet.name + " is ready for review.",
+      unsupported ? "Rigging, music detection and system-wide control are unavailable." : "",
+      t.retry ? "Some assets failed. Inspect the tasks or retry." : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  });
+}
