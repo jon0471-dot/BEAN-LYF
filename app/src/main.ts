@@ -247,13 +247,13 @@ function shellMarkup(): string {
       </main>
       <nav class="mobile-nav" aria-label="Mobile navigation">
         ${mobilePrimaryNav.map((item) => `<button type="button" class="mobile-nav-item ${currentPage === item.id ? "active" : ""}" data-page="${item.id}" aria-current="${currentPage === item.id ? "page" : "false"}"><span class="nav-icon">${item.icon}</span><span>${item.label}</span></button>`).join("")}
-        <details class="mobile-more ${mobileMoreActive ? "active" : ""}">
+        ${mobileMoreItems.length ? `<details class="mobile-more ${mobileMoreActive ? "active" : ""}">
           <summary aria-label="More pages" title="More pages" aria-controls="mobile-more-panel" aria-expanded="false"><span class="nav-icon">⋯</span><span>More</span></summary>
           <div class="mobile-more-panel" id="mobile-more-panel">
             <div class="mobile-more-heading">MORE WORKSPACE</div>
             ${mobileMoreItems.map((item) => `<button type="button" class="mobile-nav-item ${currentPage === item.id ? "active" : ""}" data-page="${item.id}" aria-current="${currentPage === item.id ? "page" : "false"}"><span class="nav-icon">${item.icon}</span><span>${item.label}</span></button>`).join("")}
           </div>
-        </details>
+        </details>` : ""}
       </nav>
     </div>`;
 }
@@ -282,20 +282,21 @@ function pageMarkup(active: Companion | undefined): string {
 function homePageMarkup(active: Companion | undefined): string {
   if (!active) {
     return `
-      <div class="welcome-row"><div><div class="eyebrow">A NEW KIND OF DESKTOP COMPANION</div><h1>Make room for a little <em>life.</em></h1><p class="lead">Imagine a creature that feels like yours. Give it a name, a personality and a place in your day.</p></div><div class="welcome-orbit"><div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><div class="orbit-creature">${avatarMarkup("#c99b52", "hero")}</div></div></div>
-      <div class="empty-create-card"><div class="empty-symbol">✳</div><div><h2>Your story starts with a creature.</h2><p>Create your first companion and give it an identity.</p></div><button class="primary-button" data-go="create">Create your companion <span>→</span></button></div>
-      <div class="section-heading"><div><div class="eyebrow">THE BEAN LYF PROMISE</div><h2>A companion, not another app to manage.</h2></div></div>
-      <div class="feature-grid"><article class="feature-card"><span>01</span><h3>Made around you</h3><p>Describe the creature you imagine. Shape its identity in your own words.</p></article><article class="feature-card"><span>02</span><h3>Lives on your desktop</h3><p>Keep a small, expressive companion close while you work and create.</p></article><article class="feature-card"><span>03</span><h3>Yours to keep</h3><p>Identity and companion records are saved locally on this device.</p></article></div>`;
+      <div class="welcome-row"><div><div class="eyebrow">BEAN LYF · COMPANION STUDIO</div><h1>Imagine a little <em>life.</em></h1><p class="lead">Describe a character, shape its identity with RIISHE and keep the companion you create on your desktop.</p></div><div class="welcome-orbit"><div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><div class="orbit-creature">${avatarMarkup("#D6B77A", "hero")}</div></div></div>
+      <div class="empty-create-card"><div class="empty-symbol">✳</div><div><h2>Your next character begins with an idea.</h2><p>Open Companion Studio and describe the creature you want to create.</p></div><button class="primary-button" data-go="create">Create a companion <span>→</span></button></div>
+      <div class="section-heading"><div><div class="eyebrow">YOUR CREATIVE WORKSPACE</div><h2>From imagination to companion.</h2></div></div>
+      <div class="feature-grid"><article class="feature-card"><span>01</span><h3>Describe with RIISHE</h3><p>Start with a natural-language idea and refine the identity before saving.</p></article><article class="feature-card"><span>02</span><h3>Explore original characters</h3><p>Preview fourteen locally bundled companions and adopt the ones you like.</p></article><article class="feature-card"><span>03</span><h3>Keep it yours</h3><p>Your approved companion identities and local data stay on this device.</p></article></div>`;
   }
   return `
-    <div class="welcome-row compact"><div><div class="eyebrow">YOUR LITTLE UNIVERSE</div><h1>Good to see you <em>again.</em></h1><p class="lead">A little company makes the day better.</p></div></div>
+    <div class="welcome-row compact"><div><div class="eyebrow">YOUR LITTLE UNIVERSE</div><h1>Good to see you <em>again.</em></h1><p class="lead">Your creative workspace is ready whenever inspiration arrives.</p></div></div>
     <div class="companion-hero-card">
-      <div class="companion-copy"><div class="eyebrow">YOUR ACTIVE COMPANION</div><div class="companion-name-row"><h2>${escapeHtml(active.name)}</h2><span class="active-pill">${active.resting ? "RESTING" : "AT HOME"}</span></div><p>${escapeHtml(active.personality)}</p><div class="companion-meta"><span>✧ ${escapeHtml(active.purpose)}</span><span>♡ ${active.interactionCount} little hello${active.interactionCount === 1 ? "" : "s"}</span><span>◉ Saved on this device</span></div><div class="hero-actions"><button class="primary-button" data-action="open-companion">Bring ${escapeHtml(active.name)} to desktop <span>↗</span></button><button class="quiet-button" data-page="companions">View identity</button></div></div>
+      <div class="companion-copy"><div class="eyebrow">YOUR ACTIVE COMPANION</div><div class="companion-name-row"><h2>${escapeHtml(active.name)}</h2><span class="active-pill">${active.resting ? "RESTING" : "AT HOME"}</span></div><p>${escapeHtml(active.personality)}</p><div class="companion-meta"><span>✧ ${escapeHtml(active.purpose)}</span><span>♡ ${active.interactionCount} little hello${active.interactionCount === 1 ? "" : "s"}</span><span>◉ Saved on this device</span></div><div class="hero-actions"><button class="primary-button" data-action="open-companion">Bring ${escapeHtml(active.name)} to desktop <span>↗</span></button><button class="quiet-button" data-page="companions">My companions</button></div></div>
       <div class="hero-art" style="--creature-accent:${safeAccent(active.accent)}"><div data-portrait="${escapeHtml(active.id)}">${avatarMarkup(active.accent, "hero", active.id, active.name)}</div><div class="hero-art-caption"><span class="online-dot"></span> YOUR COMPANION</div></div>
     </div>
-    <div class="dashboard-grid"><article class="dashboard-card"><div class="card-kicker">IDENTITY</div><h3>One of a kind.</h3><p>${escapeHtml(active.appearance)}</p><button class="text-button" data-page="companions">Open companion profile →</button></article><article class="dashboard-card"><div class="card-kicker">AI TEAM</div><h3>Creation is a team effort.</h3><p>RIISHE coordinates your ideas with the BEAN specialist systems.</p><button class="text-button" data-page="ai-team">Explore the team →</button></article><article class="dashboard-card"><div class="card-kicker">YOUR LIBRARY</div><h3>${companions.length} companion ${companions.length === 1 ? "identity" : "identities"}</h3><p>Your saved companions and their portable identity packages.</p><button class="text-button" data-page="library">Open library →</button></article></div>`;
+    <div class="dashboard-grid"><article class="dashboard-card"><div class="card-kicker">IDENTITY</div><h3>${escapeHtml(active.name)}</h3><p>${escapeHtml(active.appearance)}</p><button class="text-button" data-page="companions">Open companion library →</button></article><article class="dashboard-card"><div class="card-kicker">CREATE</div><h3>Imagine another friend.</h3><p>Start a new character from a blank canvas with RIISHE.</p><button class="text-button" data-page="create">Open Companion Studio →</button></article><article class="dashboard-card"><div class="card-kicker">YOUR COLLECTION</div><h3>${companions.length} saved companion ${companions.length === 1 ? "identity" : "identities"}</h3><p>Browse your saved companions, original presets and character concepts.</p><button class="text-button" data-page="companions">My Companions →</button></article></div>`;
 }
 
+function createPageMarkup(): string {
 function createPageMarkup(): string {
   creationMode = true;
   return `
@@ -303,7 +304,7 @@ function createPageMarkup(): string {
       <aside class="codex-project-rail" aria-label="Character project">
         <div class="codex-rail-brand"><span class="codex-rail-mark">✳</span><div><strong>COMPANION STUDIO</strong><small>LOCAL CREATION PROJECT</small></div></div>
         <div class="codex-rail-label">WORKSPACE</div>
-        <button class="codex-rail-action active" type="button"><span>✧</span> New creation <kbd>⌘ N</kbd></button>
+        <div class="codex-rail-action active"><span>✧</span> New creation <kbd>⌘ N</kbd></div>
         <button class="codex-rail-action" type="button" data-go="companions"><span>◈</span> My companions</button>
         <div class="codex-rail-label">CREATION FLOW</div>
         <ol class="codex-workflow-list">
