@@ -63,6 +63,86 @@ pub const PRESETS: &[Preset] = &[
         interaction: "Happy taps and little celebrations",
         accent: "#e3bd77",
     },
+    Preset {
+        id: "nori",
+        name: "Nori",
+        appearance: "A little dusk fox with oversized ears, a cream muzzle and a crescent-tipped tail.",
+        personality: "Clever, affectionate and quietly mischievous",
+        purpose: "Bring curiosity and playful company to the desktop",
+        description: "A moonlit fox with a pocketful of secrets.",
+        interaction: "Gentle head pats and little games",
+        accent: "#c98eaa",
+    },
+    Preset {
+        id: "taffy",
+        name: "Taffy",
+        appearance: "A tiny mushroom sprite with a coral cap, pale spots and a soft mossy collar.",
+        personality: "Cheerful, patient and a little dreamy",
+        purpose: "Make ordinary workdays feel more magical",
+        description: "A tiny forest friend who grows on you.",
+        interaction: "Friendly taps and quiet check-ins",
+        accent: "#df947f",
+    },
+    Preset {
+        id: "cinder",
+        name: "Cinder",
+        appearance: "A young phoenix with ember-orange feathers, a golden crest and a curling flame plume.",
+        personality: "Brave, enthusiastic and encouraging",
+        purpose: "Celebrate fresh starts and small wins",
+        description: "A little flame that never gives up.",
+        interaction: "Excited clicks and victory celebrations",
+        accent: "#e18b52",
+    },
+    Preset {
+        id: "puddle",
+        name: "Puddle",
+        appearance: "A round aqua axolotl with frilled coral gills, tiny feet and bright curious eyes.",
+        personality: "Soft-hearted, curious and playful",
+        purpose: "Keep the workspace calm and cheerful",
+        description: "A pocket-sized splash of happiness.",
+        interaction: "Gentle taps and water-inspired play",
+        accent: "#77c9c1",
+    },
+    Preset {
+        id: "pebble",
+        name: "Pebble",
+        appearance: "A small friendly stone golem with rounded rock plates, moss freckles and a glowing chest crystal.",
+        personality: "Steady, loyal and thoughtful",
+        purpose: "Offer grounded company during focused work",
+        description: "A sturdy little friend with a bright heart.",
+        interaction: "Slow pats and quiet encouragement",
+        accent: "#9aab91",
+    },
+    Preset {
+        id: "orbit",
+        name: "Orbit",
+        appearance: "A floating midnight jelly with a translucent bell, starry freckles and ribbon-like tentacles.",
+        personality: "Wonder-filled, gentle and observant",
+        purpose: "Bring a little cosmic wonder to the desktop",
+        description: "A tiny visitor from a very kind galaxy.",
+        interaction: "Follow its glow and say hello",
+        accent: "#8e9cdb",
+    },
+    Preset {
+        id: "fable",
+        name: "Fable",
+        appearance: "A small tawny owl with a heart-shaped face, soft feather tufts and round spectacles.",
+        personality: "Wise, curious and softly humorous",
+        purpose: "Keep thoughtful company while you learn",
+        description: "A tiny librarian of curious things.",
+        interaction: "Little greetings and thoughtful pauses",
+        accent: "#c6a477",
+    },
+    Preset {
+        id: "coral",
+        name: "Coral",
+        appearance: "A baby sea dragon with teal scales, fin-like ears, pearl freckles and a flowing fin tail.",
+        personality: "Adventurous, friendly and expressive",
+        purpose: "Add a splash of adventure to the day",
+        description: "A little ocean explorer from a hidden reef.",
+        interaction: "Water-themed taps and playful waves",
+        accent: "#70b9b5",
+    },
 ];
 
 pub struct Preset {
@@ -210,6 +290,21 @@ mod tests {
     use rusqlite::Connection;
 
     use super::migrate;
+
+    #[test]
+    fn catalog_has_fourteen_unique_original_presets() {
+        use std::collections::HashSet;
+        let ids: HashSet<_> = super::PRESETS.iter().map(|item| item.id).collect();
+        let names: HashSet<_> = super::PRESETS.iter().map(|item| item.name).collect();
+        assert_eq!(super::PRESETS.len(), 14);
+        assert_eq!(ids.len(), 14);
+        assert_eq!(names.len(), 14);
+        assert!(super::PRESETS.iter().all(|item| {
+            item.id.chars().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-')
+                && item.accent.len() == 7
+                && item.accent.starts_with('#')
+        }));
+    }
 
     #[test]
     fn collection_migration_rejects_incompatible_existing_table() {
