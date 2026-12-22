@@ -85,9 +85,9 @@ test("main UI, companion helper and native save command share the same field lim
   const rustSource = readFileSync(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8");
 
   assert.match(mainSource, /maxlength="14000"/);
-  assert.match(mainSource, /boundedString\\(draft\\.appearance, 1200\\)/);
-  assert.match(mainSource, /boundedString\\(draft\\.personality, 500\\)/);
-  assert.match(mainSource, /boundedString\\(draft\\.purpose, 500\\)/);
+  assert.match(mainSource, /boundedString\\(item\\.appearance, 1200\\)/);
+  assert.match(mainSource, /boundedString\\(item\\.personality, 500\\)/);
+  assert.match(mainSource, /boundedString\\(item\\.purpose, 500\\)/);
   assert.match(mainSource, /boundedString\(item\.appearance, 1200\)/);
   assert.match(mainSource, /boundedString\(item\.personality, 500\)/);
   assert.match(mainSource, /boundedString\(item\.purpose, 500\)/);
