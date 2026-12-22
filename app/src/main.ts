@@ -296,7 +296,6 @@ function homePageMarkup(active: Companion | undefined): string {
 }
 
 function createPageMarkup(): string {
-function createPageMarkup(): string {
   creationMode = true;
   return `
     <div class="codex-create-workspace">
@@ -331,7 +330,6 @@ function createPageMarkup(): string {
     </div>`;
 }
 
-function companionsPageMarkup(): string {
 function companionsPageMarkup(): string {
   if (!companions.length) return `<div class="page-intro"><div class="eyebrow">YOUR CREATURES</div><h1>My <em>companions.</em></h1><p class="lead">Every companion begins with an idea.</p></div><div class="empty-state"><div class="empty-symbol">◉</div><h2>No companions yet</h2><p>Create your first identity to see it here.</p><button class="primary-button" data-go="create">Create a companion →</button></div>`;
   return `<div class="page-intro"><div class="eyebrow">YOUR CREATURES</div><h1>My <em>companions.</em></h1><p class="lead">The identities you have created and saved on this device.</p></div><div class="companion-list">${companions.map((item) => `<article class="companion-list-card"><div class="list-avatar" data-portrait="${escapeHtml(item.id)}">${avatarMarkup(item.accent, "small", item.id, item.name)}</div><div class="list-copy"><div class="list-title-row"><h2>${escapeHtml(item.name)}</h2>${item.isActive ? '<span class="active-pill">ACTIVE</span>' : ""}</div><p>${escapeHtml(item.personality)}</p><small>${escapeHtml(item.appearance)}</small></div><div class="list-actions"><button class="secondary-button" data-review="${escapeHtml(item.id)}" type="button" aria-label="Review artwork for ${escapeHtml(item.name)}">Review artwork</button>${item.isActive ? '<span class="current-label">CURRENT COMPANION</span>' : `<button class="secondary-button" data-activate="${item.id}">Make active</button>`}</div></article>`).join("")}</div><section id="artwork-review" class="artwork-review" aria-label="Companion artwork review" aria-live="polite"></section><button class="secondary-button add-another" data-go="create">+ Create another companion</button>`;
