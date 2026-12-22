@@ -302,7 +302,7 @@ function createPageMarkup(): string {
       <aside class="codex-project-rail" aria-label="Character project">
         <div class="codex-rail-brand"><span class="codex-rail-mark">✳</span><div><strong>COMPANION STUDIO</strong><small>LOCAL CREATION PROJECT</small></div></div>
         <div class="codex-rail-label">WORKSPACE</div>
-        <div class="codex-rail-action active"><span>✧</span> New creation <kbd>⌘ N</kbd></div>
+        <div class="codex-rail-action active"><span>✧</span> New creation</div>
         <button class="codex-rail-action" type="button" data-go="companions"><span>◈</span> My companions</button>
         <div class="codex-rail-label">CREATION FLOW</div>
         <ol class="codex-workflow-list">
@@ -1620,6 +1620,7 @@ function openPetManager(go:Destination) {
 }
 
 function navigate(page: Page): void {
+  if (page !== "create") creationMode = false;
   currentPage = page;
   renderShell();
   if (page === "collection" || page === "companions") void loadFreeCollection();
