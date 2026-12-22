@@ -8,6 +8,8 @@ import { bindCompanionControls } from "./companion-controls";
 import { mountManager, readPet, type Destination } from "./pet-manager";
 import { initPetDesktop } from "./pet-desktop";
 import { bindPetToolbar } from "./pet-toolbar";
+import { workspaceFrame, mountWorkspace } from "./workspace";
+import { installEffects } from "./studio-effects";
 import { petArt } from "./pet-art";
 import type { PetProfile } from "./pet-types";
 import { analyzePersonality } from "./behavior";
@@ -90,6 +92,8 @@ const navItems: Array<{ id: Page; label: string; icon: string }> = [
 ];
 
 const hasStudio = isDesktop && typeof mountManager === "function";
+const workspaceEnabled = hasStudio && !/Android/i.test(navigator.userAgent) && typeof mountWorkspace === "function";
+let closeWorkspace: (()=>void) | undefined;
 if (hasStudio && !/Android/i.test(navigator.userAgent)) navItems.splice(1,0,{id:"pets",label:"Pet Manager",icon:"✿"});
 let destination: Destination = "manager";
 let unmountManager: (()=>void)|undefined;
@@ -1610,12 +1614,19 @@ function navigate(page: Page): void {
 
 function renderShell(): void {
   if (!appRoot) return;
+  closeWorkspace?.();
   unmountManager?.();
   unmountManager=undefined;
-  appRoot.innerHTML = shellMarkup();
+  appRoot.innerHTML = workspaceEnabled
+    ? workspaceFrame(currentPage,beanLyfAppIcon,()=>pageMarkup(activeCompanion()))
+    : shellMarkup();
+  if(workspaceEnabled) closeWorkspace=mountWorkspace(appRoot,currentPage, id=>navigate(id as Page),refreshData,toast,companions);
   bindShellEvents();
   if(currentPage==="pets" && hasStudio) {
-    unmountManager=mountManager(appRoot.querySelector<HTMLElement>("#pet-manager")!,destination,refreshData,toast);
+    unmountManager=mountManager(appRoot.querySelector<HTMLElement>("#pet-manager")!,destination,async()=>{
+      await refreshData();
+      appRoot?.querySelector(".bean-workspace")?.dispatchEvent(new Event("bean-library-change"));
+    },toast);
     destination="manager";
   }
   if (currentPage === "collection") bindFreeCollection();
@@ -1780,6 +1791,7 @@ async function renderCompanionWindow(): Promise<void> {
 }
 
 async function start(): Promise<void> {
+  if(typeof installEffects==="function") installEffects(document.body);
   if(hasStudio) initPetDesktop();
   if (companionSurface) {
     await renderCompanionWindow();
@@ -1798,8 +1810,8 @@ async function start(): Promise<void> {
     toast(`Local data could not be loaded: ${String(error)}`);
   }
 
-  // Refresh the initial shell with the local companion and collection state.
-  renderShell();
+  // A fast click during native startup must not discard the draft.
+  if (!workspaceEnabled || currentPage==="home") renderShell();
 }
 
 window.addEventListener("bean-pet-portraits",event=>{

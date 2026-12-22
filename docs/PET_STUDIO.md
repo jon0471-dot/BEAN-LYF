@@ -1,4 +1,25 @@
-# Create Pet Studio and the floating companion
+# Companion Creation Studio
+
+The installed app has five primary destinations. **Home** shows the active pet, recent companions, previous sessions and local model availability. **Create a Companion** opens the conversation workspace. **My Companions** opens saved projects. **Pet Manager** handles individual pets and their detailed appearance, voice and memory. **Settings** controls the application and defaults for new creations. Use the sidebar toggle on narrow screens and the preview toggle at the upper right.
+
+## Create with RIISHE
+
+1. Choose **New creation**. Enter a description or select a suggestion to edit it. Attach a PNG or GIF to use as the draft's artwork. The local import limit is 4 MiB and 2,048 pixels per side. Enter submits and Shift+Enter adds a line.
+2. Try “Create a cute purple dragon named Cinder that flies, roars and breathes fire.” Expand the task log to inspect real outcomes. **Stop** interrupts the run. A retry starts from that instruction's input revision. Editing an instruction sends a new request and preserves earlier results.
+3. The vector character supports expressions, motion and click reactions. Use **Test** for its action and sound. A generated PNG is a concept until you choose **Use concept**. Choose vector artwork for articulated features. A still image does not gain a skeleton. GIF playback uses the browser decoder.
+4. Try “Change the dragon's eyes to gold”, “Make it fly faster”, “Add a lightning attack” or “Replace the old roar with a deeper one”. Use the revision selector to return to an earlier draft. Select **3D** and drag to rotate the unrigged mesh. Export OBJ, WAV, PNG and the session JSON when available. Project JSON contains instructions and embedded images. Treat it as private.
+5. Inspect **behavior.json** for motion, reaction, sound, local pointer tracking and speed. Only listed string values and speeds from 0.3 through 3 are accepted. **Validate & stage** creates a revision. The application never evaluates free-form scripts. **Sources & history** links generated assets to a task, input and revision.
+6. Name the draft and select **Save companion**. Inspect changes before **Approve & save**. The active pet updates on the desktop. Use Pet Manager to activate another saved pet. Deleting a session removes that local revision history and leaves the saved companion in place. Permanently deleting the pet also removes its linked sessions. Unlinked drafts remain independent.
+
+## Runtime boundaries
+
+The workspace runs inside the installed Tauri shell. Its session record is limited to 16 MiB. Local SQLite stores revisions, task outcomes, input images and replayable configuration. Procedural assets are reconstructed for preview and export. RIISHE and GIFTZ use the installed chat model when available. Local rules handle known requests when the model is missing or its output cannot be validated. **Settings → AI routing** can select lightweight rules. LAXII generates private concepts through the installed image model. An attached picture supplies artwork directly. Pixel-guided regeneration remains available through the saved pet's portrait tools.
+
+For this workflow JAZMII uses procedural animation and effects, NIIKI builds a low-poly OBJ, and GANGZII synthesizes short reaction sounds. These adapters are deterministic. They do not perform neural video generation, arbitrary mesh reconstruction, rigging, system-wide cursor tracking or music analysis. GIFTZ edits the companion's constrained controller only. The existing isolated project and portrait tools remain separate.
+
+For an installed-model acceptance run set the existing [runtime paths](NATIVE_MODELS.md), set `BEAN_STUDIO_MODELS=1`, then run the WebView2 test below. This additionally requires the model planner, PNG generation and compatible model-produced behavior rules. All tests use disposable profiles.
+
+## Manual editor and floating companion
 
 Open **Pet Manager** in the installed Windows app or extracted portable build. The original identity form, character studio, free creatures, Pet Life and gallery remain available. Pet Manager works with existing companions, including those created before this update.
 

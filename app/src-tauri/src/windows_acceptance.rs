@@ -119,7 +119,7 @@ fn pet_step(window: &tauri::WebviewWindow, rx: &mpsc::Receiver<String>, step: &s
             node.click();
         };
         const until = async (test,label) => {
-            const end=performance.now()+6000;
+            const end=performance.now()+(label.startsWith('studio ')?240000:6000);
             while (!test()) {
                 check(performance.now()<end, 'Timeout waiting for ' + label);
                 await new Promise(resolve=>setTimeout(resolve,35));
@@ -137,7 +137,11 @@ fn pet_step(window: &tauri::WebviewWindow, rx: &mpsc::Receiver<String>, step: &s
     })()"#.replace("__ACTIONS__", actions);
     window.eval(script).unwrap();
     let result = rx
-        .recv_timeout(Duration::from_secs(22))
+        .recv_timeout(Duration::from_secs(if step == "dragon project" {
+            540
+        } else {
+            22
+        }))
         .unwrap_or_else(|error| panic!("WebView2 {step} did not finish: {error}"));
     assert_eq!(result, "\"pet-step-ok\"", "{step}: {result}");
     println!("WebView2 checked {step}.");
@@ -241,6 +245,46 @@ fn check_display_changes(pet: &tauri::WebviewWindow, rx: &mpsc::Receiver<String>
     set(pet, &[]);
     println!("Verified live display removal and taskbar changes using simulated work areas.");
 }
+
+const DRAGON: &str = r#"
+    const api=window.__TAURI_INTERNALS__.invoke;
+    check(document.querySelectorAll('.ws-rail nav [data-page]').length===5,'Navigation');
+    click('[data-new]');
+    await until(()=>q('.ws-compose textarea:enabled'),'composer');
+    input('.ws-compose textarea','Create a cute dragon named Cinder with purple scales that flies, roars and breathes fire');
+    click('[data-send]');
+    await until(()=>q('[data-save]:enabled')||q('[data-retry]'),'studio dragon');
+    const activity=q('.ws-log').textContent;
+    check(!q('[data-retry]')&&q('.wyrm-wing')&&q('[data-attack=fire]')&&q('[data-sfx=roar]'),activity);
+    check(q('[data-obj]')&&q('[data-wav]')&&q('[data-code]'),'missing files '+activity);
+    if(__REQUIRE_STUDIO_MODELS__){
+      check(q('[data-runtime]').textContent.includes('RIISHE')&&q('[data-png]') && !activity.includes('Used local phrase matching'),activity);
+      check(activity.includes('Local code model'),activity);
+    }
+    if(!q('[data-save]').getClientRects().length)click('[data-pane]');
+    click('[data-mesh]');
+    const ctx=q('.ws-stage canvas').getContext('2d');
+    check(ctx.getImageData(0,0,540,540).data.some(x=>x>0),'empty mesh');
+    click('[data-mesh]');
+    click('[data-save]');click('dialog .ws-gold');
+    await until(()=>q('[data-history]')?.selectedOptions[0]?.textContent.includes('Saved'),'approval');
+    click('[data-page=home]');
+    await until(()=>q('.ws-library [data-open]'),'session history');
+    click('.ws-library [data-open]');
+    await until(()=>q('.ws-compose textarea:enabled'),'restore');
+    input('.ws-compose textarea',"Change the dragon's eyes to gold and make it fly faster.");
+    click('[data-send]');
+    await until(()=>qAllRevisions()===2,'studio revision');
+    function qAllRevisions(){return q('[data-history]')?.options.length;}
+    const [row]=await api('studio_list');
+    const data=JSON.parse((await api('studio_load',{id:row.id})).data);
+    const [a,b]=data.versions;
+    check(a.concept===b.concept&&a.config.skin===b.config.skin&&b.config.eyeColor==='#e9b754'&&b.config.speed==='1.5','reuse and delta');
+    const petRow=await api('pet_profile',{id:row.petId});
+    check(petRow.name==='Cinder' && !petRow.config.speed,'unapproved edit');
+    await api('pet_action',{id:row.petId,revision:petRow.revision,action:'delete',confirmation:petRow.name});
+    check(!(await api('studio_list')).length,'project cleanup');
+"#;
 
 const CREATE_PET: &str = r#"
     click('.sidebar [data-page=pets]');
@@ -497,6 +541,17 @@ fn windows_webview_launch() {
                 r#"if(document.querySelector('[data-name=Kumo] [data-pet-panel=chat]')) window.__TAURI_INTERNALS__.invoke('plugin:event|emit',{event:'bean-ui-check',payload:'kumo-restored'});"#,
                 "kumo-restored",
             );
+            let models = std::env::var_os("BEAN_STUDIO_MODELS").is_some();
+            let dragon = DRAGON.replace(
+                "__REQUIRE_STUDIO_MODELS__",
+                if models { "true" } else { "false" },
+            );
+            pet_step(&main, &rx, "dragon project", &dragon);
+            if models {
+                println!(
+                    "Verified local RIISHE planning, LAXII concept and GIFTZ rule generation."
+                );
+            }
             println!("Windows main and companion WebView2 ready, toolbar, transparent body, topmost, sizing, click-through toggle and hide/show checked.");
         }));
         handle.exit(0);

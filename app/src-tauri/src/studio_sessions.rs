@@ -1,0 +1,310 @@
+//! Studio drafts live in the profile DB. Linking a draft to a pet is one-way.
+use crate::{
+    pets::{after_save, save_in, PetProfile},
+    timestamp, AppState,
+};
+use rusqlite::{params, Connection, Row};
+use serde::Serialize;
+use tauri::State;
+
+pub(super) fn install(db: &Connection) -> rusqlite::Result<()> {
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS studio_sessions (
+            id TEXT PRIMARY KEY NOT NULL,
+            companion_id TEXT REFERENCES companions(id) ON DELETE CASCADE,
+            title TEXT NOT NULL, data TEXT NOT NULL,
+            revision INTEGER NOT NULL CHECK(revision > 0),
+            updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS studio_by_pet ON studio_sessions(companion_id);
+        CREATE INDEX IF NOT EXISTS studio_recent ON studio_sessions(updated_at DESC);",
+    )
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Session {
+    id: String,
+    pet_id: Option<String>,
+    title: String,
+    revision: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    data: Option<String>,
+}
+
+fn session(row: &Row<'_>) -> rusqlite::Result<Session> {
+    Ok(Session {
+        id: row.get(0)?,
+        pet_id: row.get(1)?,
+        title: row.get(2)?,
+        revision: row.get(3)?,
+        data: row.get(4)?,
+    })
+}
+
+const STALE: &str = "This creation session was changed or deleted. Reopen it before editing.";
+
+fn store(
+    db: &Connection,
+    id: &str,
+    pet: Option<&str>,
+    title: &str,
+    data: &str,
+    revision: i64,
+) -> Result<i64, String> {
+    if id.is_empty()
+        || id.len() > 128
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        || title.trim().is_empty()
+        || title.chars().count() > 200
+        || title.contains('\0')
+        || !(0..i64::MAX).contains(&revision)
+    {
+        return Err("Invalid creation session identity, title or revision.".into());
+    }
+    if data.len() > 16 * 1024 * 1024 {
+        return Err("Creation exceeds 16 MiB. Reduce attachments before saving.".into());
+    }
+    serde_json::from_str::<serde::de::IgnoredAny>(data).map_err(|_| "Invalid creation data.")?;
+    // A stale update must never reinsert a session deleted by a cascade.
+    let sql = if revision == 0 {
+        "INSERT INTO studio_sessions(id,companion_id,title,data,updated_at,revision)
+         VALUES (?1,?2,?3,?4,?5,?6+1) ON CONFLICT(id) DO NOTHING"
+    } else {
+        "UPDATE studio_sessions SET companion_id=?2,title=?3,data=?4,updated_at=?5,revision=revision+1
+         WHERE id=?1 AND revision=?6 AND (companion_id IS NULL OR companion_id=?2)"
+    };
+    match db.execute(sql, params![id, pet, title, data, timestamp(), revision]) {
+        Ok(1) => Ok(revision + 1),
+        Ok(_) => Err(STALE.into()),
+        Err(e) => Err(format!("Could not save creation session: {e}")),
+    }
+}
+
+fn load(db: &Connection, id: &str) -> Result<Session, String> {
+    db.query_row(
+        "SELECT id,companion_id,title,revision,data FROM studio_sessions WHERE id=?1",
+        [id],
+        session,
+    )
+    .map_err(|e| e.to_string())
+}
+
+fn list(db: &Connection) -> Result<Vec<Session>, String> {
+    let mut stmt = db.prepare(
+        "SELECT id,companion_id,title,revision,NULL FROM studio_sessions ORDER BY updated_at DESC,rowid DESC"
+    ).map_err(|e| e.to_string())?;
+    let sessions = stmt.query_map([], session).map_err(|e| e.to_string())?;
+    sessions
+        .collect::<rusqlite::Result<_>>()
+        .map_err(|e| e.to_string())
+}
+
+fn delete(db: &Connection, id: &str, revision: i64) -> Result<(), String> {
+    match db.execute(
+        "DELETE FROM studio_sessions WHERE id=?1 AND revision=?2",
+        params![id, revision],
+    ) {
+        Ok(1) => Ok(()),
+        Ok(_) => Err(STALE.into()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn connection(state: &AppState) -> Result<std::sync::MutexGuard<'_, Connection>, String> {
+    state
+        .connection
+        .lock()
+        .map_err(|_| "Database unavailable".to_owned())
+}
+
+#[tauri::command]
+pub(super) async fn studio_store(
+    state: State<'_, AppState>,
+    id: String,
+    pet_id: Option<String>,
+    data: String,
+    title: String,
+    revision: i64,
+) -> Result<i64, String> {
+    store(
+        &*connection(&state)?,
+        &id,
+        pet_id.as_deref(),
+        &title,
+        &data,
+        revision,
+    )
+}
+#[tauri::command]
+pub(super) async fn studio_load(state: State<'_, AppState>, id: String) -> Result<Session, String> {
+    load(&*connection(&state)?, &id)
+}
+#[tauri::command]
+pub(super) async fn studio_list(state: State<'_, AppState>) -> Result<Vec<Session>, String> {
+    list(&*connection(&state)?)
+}
+#[tauri::command]
+pub(super) async fn studio_delete(
+    state: State<'_, AppState>,
+    id: String,
+    revision: i64,
+) -> Result<(), String> {
+    delete(&*connection(&state)?, &id, revision)
+}
+
+fn publish(
+    db: &mut Connection,
+    id: &str,
+    revision: i64,
+    title: &str,
+    data: &str,
+    draft: PetProfile,
+) -> anyhow::Result<PetProfile> {
+    anyhow::ensure!(
+        revision > 0 && data.len() <= 16 * 1024 * 1024,
+        "Invalid session revision or data size"
+    );
+    let mut body: serde_json::Map<String, serde_json::Value> = serde_json::from_str(data)?;
+    let tx = db.transaction()?;
+    let owner = (!draft.id.is_empty()).then_some(draft.id.as_str());
+    let matches:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM studio_sessions WHERE id=?1 AND revision=?2 AND companion_id IS ?3)",params![id,revision,owner],|row|row.get(0))?;
+    anyhow::ensure!(matches, STALE);
+    let pet = save_in(&tx, draft)?;
+    body.insert("petRevision".into(), pet.revision.into());
+    store(
+        &tx,
+        id,
+        Some(&pet.id),
+        title,
+        &serde_json::to_string(&body)?,
+        revision,
+    )
+    .map_err(anyhow::Error::msg)?;
+    tx.commit()?;
+    Ok(pet)
+}
+
+#[tauri::command]
+pub(super) async fn studio_publish(
+    state: State<'_, AppState>,
+    window: tauri::WebviewWindow,
+    id: String,
+    revision: i64,
+    title: String,
+    data: String,
+    draft: PetProfile,
+) -> Result<PetProfile, String> {
+    let pet = publish(
+        &mut *connection(&state)?,
+        &id,
+        revision,
+        &title,
+        &data,
+        draft,
+    )
+    .map_err(|e| e.to_string())?;
+    after_save(&window, &pet);
+    Ok(pet)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn publication_links_once_and_rolls_back_on_either_conflict() {
+        let root = tempfile::tempdir().unwrap();
+        let mut db = crate::open_database(root.path()).unwrap();
+        let draft = PetProfile {
+            id: String::new(),
+            name: "Ivy".into(),
+            personality: "Gentle".into(),
+            appearance: "Dragon".into(),
+            accent: "#6699cc".into(),
+            is_active: false,
+            archived: false,
+            hidden: false,
+            revision: 0,
+            config: Default::default(),
+            image: None,
+        };
+        store(&db, "s", None, "First", "{}", 0).unwrap();
+        let first = publish(&mut db, "s", 1, "First", "{}", draft.clone()).unwrap();
+        assert!(publish(&mut db, "s", 1, "Stale", "{}", draft.clone()).is_err());
+        assert!(publish(&mut db, "s", 2, "Unbound", "{}", draft).is_err());
+        let saved = load(&db, "s").unwrap();
+        assert_eq!(saved.pet_id.as_ref(), Some(&first.id));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&saved.data.unwrap()).unwrap()["petRevision"],
+            first.revision
+        );
+        let mut changed = first.clone();
+        changed.name = "Maple".into();
+        assert!(publish(&mut db, "s", 2, "", "{}", changed.clone()).is_err());
+        assert_eq!(crate::pets::profile(&db, &first.id).unwrap().name, "Ivy");
+        let second = publish(&mut db, "s", 2, "Change", "{}", changed).unwrap();
+        assert_eq!(second.name, "Maple");
+        assert!(publish(&mut db, "s", 3, "Stale", "{}", first).is_err());
+        assert_eq!(load(&db, "s").unwrap().revision, 3);
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM companions", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn prior_profile_gains_sessions_and_full_backup_restores_revisions() {
+        let source = tempfile::tempdir().unwrap();
+        let output = tempfile::tempdir().unwrap();
+        let db = crate::open_database(source.path()).unwrap();
+        db.execute_batch("DROP TABLE studio_sessions;
+            INSERT INTO companions(id,name,appearance,personality,purpose,accent,created_at,updated_at)
+            VALUES ('pip','Pip','','','','','','')").unwrap();
+        drop(db);
+        let db = crate::open_database(source.path()).unwrap();
+        let data = r#"{"history":["Dragon","Gold eyes"],"animation":"fly"}"#;
+        store(&db, "flight", None, "Flight", "{}", 0).unwrap();
+        store(&db, "flight", Some("pip"), "Flight", data, 1).unwrap();
+        drop(db);
+        let copy = bean_profile::backup(source.path(), output.path()).unwrap();
+        bean_profile::verify(&copy.folder, &copy.manifest_sha256).unwrap();
+        let restored =
+            bean_profile::restore(&copy.folder, output.path(), &copy.manifest_sha256).unwrap();
+        let db = crate::open_database(&restored.folder).unwrap();
+        let session = load(&db, "flight").unwrap();
+        assert_eq!(session.revision, 2);
+        assert_eq!(session.pet_id.as_deref(), Some("pip"));
+        assert_eq!(session.data.as_deref(), Some(data));
+    }
+    #[test]
+    fn isolated_drafts_survive_restart_and_follow_only_their_owner() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = crate::open_database(temp.path()).unwrap();
+        db.execute_batch("INSERT INTO companions(id,name,appearance,personality,purpose,accent,created_at,updated_at) VALUES('a','A','','','','','',''),('b','B','','','','','','')").unwrap();
+        assert_eq!(store(&db, "one", None, "First", "{}", 0).unwrap(), 1);
+        assert!(store(&db, "one", None, "Other", "{}", 0).is_err());
+        assert_eq!(store(&db, "one", Some("a"), "First", "[1]", 1).unwrap(), 2);
+        assert!(store(&db, "one", Some("b"), "Other", "{}", 2).is_err());
+        assert!(store(&db, "one", None, "Other", "{}", 2).is_err());
+        assert!(store(&db, "one", Some("a"), "Other", "{}", 1).is_err());
+        store(&db, "two", Some("b"), "Second", "{}", 0).unwrap();
+        drop(db);
+        let db = crate::open_database(temp.path()).unwrap();
+        assert_eq!(load(&db, "one").unwrap().data.as_deref(), Some("[1]"));
+        let recent = list(&db).unwrap();
+        assert_eq!(recent[0].id, "two");
+        assert!(recent[0].data.is_none());
+        db.execute("DELETE FROM companions WHERE id='a'", [])
+            .unwrap();
+        assert!(load(&db, "one").is_err());
+        assert!(store(&db, "one", None, "Other", "{}", 2).is_err());
+        assert!(delete(&db, "two", 2).is_err());
+        delete(&db, "two", 1).unwrap();
+        assert!(list(&db).unwrap().is_empty());
+    }
+}

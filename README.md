@@ -6,6 +6,8 @@ The floating companion provides access to chat, speech and local creative tools.
 
 ## Make your first desktop pet
 
+Choose **Create a Companion** for the conversation workspace. Describe a pet, review the live preview and select **Save companion → Approve & save**. Return through **My Companions** to continue editing. The [Studio guide](docs/PET_STUDIO.md) covers sessions, project files, local model routing and supported effects.
+
 Open **Pet Manager → Create Pet Studio** in the Windows app. Describe your pet and choose **Apply description**, or start with a species and adjust the design. Review a PNG, GIF, sprite strip or local LAXII preview before using it. Save your pet, make it active and choose **Show on desktop**.
 
 The [Pet Studio guide](docs/PET_STUDIO.md) covers the floating toolbar, tray recovery, display settings, archiving and permanent deletion. [Pet chat and voice](docs/PET_CHAT.md) explains local engine requirements, turn-based speech and the per-pet history setting.

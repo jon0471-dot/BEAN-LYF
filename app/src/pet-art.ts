@@ -136,16 +136,41 @@ function character(pet: PetProfile, state: string): string {
   </svg>`;
 }
 
+function dragon(c: PetProfile["config"]) {
+  const skin=color(c.body,color(c.skin,"#9263ce")), iris=color(c.eyes,color(c.eyeColor,"#edc679"));
+  const wing='<path class="wyrm-wing" d="M86 130Q66 71 6 77Q27 91 11 117Q39 108 43 134Q62 119 86 144Z M12 81Q47 85 67 126 M18 114Q43 101 68 126" />';
+  const eye='<g class="wyrm-eye"><ellipse rx="12" ry="16" fill="#23172d"/><ellipse rx="9" ry="12" fill="'+iris+'"/><ellipse rx="4" ry="10" fill="#15111b"/><circle cx="-4" cy="-6" r="4" fill="white" stroke="none"/></g>';
+  return `<svg viewBox="0 0 220 220" fill="${skin}" stroke="#23172d" stroke-width="3" stroke-linejoin="round">
+    ${wing}<g transform="translate(220) scale(-1 1)">${wing}</g>
+    <path d="M125 164Q176 190 191 140Q203 210 119 190Z"/>
+    <path fill="#efd693" d="M190 150L178 139L195 122L201 145Z"/>
+    <ellipse cx="110" cy="149" rx="41" ry="47"/>
+    <ellipse cx="110" cy="160" rx="27" ry="34" fill="#f6dca5"/>
+    <path fill="none" stroke-opacity=".35" d="M85 156Q110 166 135 156M86 171Q110 181 134 171"/>
+    <ellipse cx="72" cy="147" rx="14" ry="20"/><ellipse cx="148" cy="147" rx="14" ry="20"/>
+    <ellipse cx="80" cy="185" rx="19" ry="15"/><ellipse cx="140" cy="185" rx="19" ry="15"/>
+    <path d="M64 95Q35 90 31 50L76 68M156 95Q185 90 189 50L144 68"/>
+    <path fill="#efd693" d="M88 53Q59 54 57 13Q75 37 95 34M132 53Q161 54 163 13Q145 37 125 34"/>
+    <path d="M49 87Q48 32 110 32Q172 32 171 87Q180 134 110 134Q40 134 49 87"/>
+    <path fill="#fff" opacity=".32" d="M89 51l9 7 8-7M114 51l9 7 8-7M101 64l9 7 9-7M102 40l8 6 8-6"/>
+    <g transform="translate(81 87)">${eye}</g><g transform="translate(139 87)">${eye}</g>
+    <g stroke="none" fill="#ffba99" opacity=".62"><ellipse cx="68" cy="107" rx="11" ry="5"/><ellipse cx="152" cy="107" rx="11" ry="5"/></g>
+    <path class="pet-art-mouth" d="M98 111Q110 130 122 111Z" fill="#703346"/>
+  </svg>`;
+}
+
 export function petArt(pet: PetProfile, state = "idle"): string {
   const c = pet.config;
   const emotion = expressions.includes(state) ? state : "idle";
   const animation = ["Float", "Sway", "Bounce", "Still"].includes(c.animation) ? c.animation : "Float";
   const backdrop = ["Halo", "Bubble"].includes(c.background) ? c.background : "None";
   const fx = ["Stars", "Fireflies", "Glow"].includes(c.effect) ? c.effect : "None";
-  const art = pet.image && imagePattern.test(pet.image) ? imported(pet.image, c, emotion) : character(pet, emotion);
+  const art = pet.image && imagePattern.test(pet.image) ? imported(pet.image, c, emotion) : c.studioDragon==="yes" ? dragon(c) : character(pet, emotion);
+  const token=(value:string)=>/^[a-z]{1,12}$/.test(value || "") ? value : "";
+  const speed = Math.max(.3, Math.min(3, Number(c.speed) || 1));
   const symbol = ({thinking:"•••", sleeping:"Zz", excited:"✦", listening:"❩❩", happy:"♥", sad:"☂", speaking:"♫"} as Record<string, string>)[emotion];
   return `<span class="pet-art" role="img" aria-label="${emotion} pet" data-state="${emotion}" data-motion="${animation}" data-back="${backdrop}" data-effect="${fx}" style="--pet-tint:${color(pet.accent, "#c99b52")}">
-    <span class="pet-motion">${art}</span>${symbol ? `<span class="pet-signal">${symbol}</span>` : ""}
+    <span class="pet-motion"><span class="studio-body" data-move="${token(c.motion)}" data-attack="${token(c.studioEffect || c.effect)}" data-sfx="${token(c.sound)}" data-follow="${c.follow==="yes"}" style="--beat:${1/speed}s">${art}</span></span>${symbol ? `<span class="pet-signal">${symbol}</span>` : ""}
     ${fx === "Stars" || fx === "Fireflies" ? '<i></i><i></i><i></i>' : ""}
   </span>`;
 }

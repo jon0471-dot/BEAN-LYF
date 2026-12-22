@@ -33,6 +33,7 @@
   place-items: center;
   transform-origin: 50% 89%;
 }
+.pet-art .studio-body { display: grid; position: absolute; inset: 0; place-items: center; }
 .pet-art svg { display: block; height: 100%; width: 100%; overflow: visible; }
 .pet-art .pet-crop { display: block; overflow: hidden; }
 .pet-art .pet-crop img { display: block; height: 100%; max-width: none; object-fit: contain; }
