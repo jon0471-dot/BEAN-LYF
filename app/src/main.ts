@@ -262,7 +262,7 @@ function pageMarkup(active: Companion | undefined): string {
   const studio = hasStudio ? '<button class="pm-link" data-pet-go="create">＋ Create Pet Studio</button><button class="pm-link" data-pet-go="manager">Pet Manager</button>' : "";
   switch (currentPage) {
     case "pets": return '<div id="pet-manager"></div>';
-    case "create": return studio + createPageMarkup();
+    case "create": return createPageMarkup();
     case "creator-studio": return creatorStudioPageMarkup();
     case "my-characters": return myCharactersPageMarkup();
     case "gallery": return creatorGalleryPageMarkup();
