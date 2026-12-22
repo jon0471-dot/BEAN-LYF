@@ -14,6 +14,15 @@ Open **Pet Manager**, select a pet and choose **Chat**. In the header, use the s
 - Choose **Automatic**, English, Hindi, Kannada, Malayalam, Tamil or Telugu. Automatic speech synthesis switches by writing system. Recognition accuracy varies, especially for non-English speech.
 - Standard, F3 and M3 are local eSpeak NG voice variants. Speed uses words per minute from 100 to 280. Pitch is the eSpeak setting from 10 to 90. The animated vector face follows the phoneme timings of the actual audio. Imported images use the speaking state without articulated mouth tracking.
 
+## Test a microphone or preview the voice
+
+Open the sliders in the chat header. These checks work independently of the pet's chat model and leave your message draft alone.
+
+1. Choose a language, voice, speed and pitch. Use **Preview voice** to hear a short local greeting with these settings. Automatic uses an English sample. Playback requires eSpeak NG. A finished preview means playback ended, without confirming the speaker was audible.
+2. **Test mic** requests the microphone for one turn. Say a short phrase and pause, or select **Finish**. The meter shows the input level. When Whisper is configured, its local transcript appears only in this panel. With no Whisper model the test measures input and skips transcription.
+3. **Clear result** erases the displayed sample. Another test or closing settings also clears it. Test audio and text stay out of chat, even with **Send immediately** and **Save on device**. Nothing is saved to this pet until you choose **Save settings**.
+4. **Stop**, **Escape**, hiding the window or closing chat cancels a running check. If the input disconnects, mutes mid-sentence or stops producing audio, check the selected Windows device before retrying.
+
 ## Memory and privacy
 
 | Setting | Previous turns available to the model | What happens on close |
@@ -44,4 +53,4 @@ For the full WebView2 audio test, build the UI and run the following in `app/src
 cargo test --locked -p bean-lyf-desktop --lib --features tauri/custom-protocol windows_audio_round_trip -- --ignored --test-threads=1 --nocapture
 ```
 
-It sends a synthetic English greeting through a MediaStream, the production audio worklet, pause detection, Whisper, local chat and timed eSpeak playback. The test checks the audio samples, track and context shutdown, cancellation and the temporary database. Playback is muted. For a personal microphone check, choose **Always review**, tap **Talk**, say a short phrase and check it before sending. **Discard** leaves the conversation unchanged. To test audible output, use **Read** on a reply.
+It sends a synthetic English greeting through a MediaStream, the production audio worklet, pause detection, Whisper, local chat and timed eSpeak playback. The same test checks the mic meter, test transcription and a Tamil voice preview. It checks for non-silent samples, ended tracks, closed contexts and a single real exchange in the temporary database. The WebView2 output is muted and no physical microphone is opened.
