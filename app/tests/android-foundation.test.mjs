@@ -74,7 +74,7 @@ test("phone navigation exposes the focused five-destination companion workspace"
   assert.ok(mainSource.includes('label: "My Companions"'));
   assert.ok(mainSource.includes('label:"Pet Manager"'));
   assert.ok(mainSource.includes('id: "settings"'));
-  assert.ok(mainSource.includes('if (mobileMoreItems.length)'));
+  assert.ok(mainSource.includes('${mobileMoreItems.length ?'));
   const navStart = mainSource.indexOf("const navItems:");
   const navEnd = mainSource.indexOf("const hasStudio", navStart);
   const primary = mainSource.slice(navStart, navEnd);
