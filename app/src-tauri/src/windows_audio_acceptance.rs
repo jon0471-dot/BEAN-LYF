@@ -82,7 +82,7 @@ fn windows_audio_round_trip() {
                 if recv.recv_timeout(Duration::from_millis(200)).is_ok() {
                     pet.eval(AUDIO_CHECK).unwrap();
                     let message = recv
-                        .recv_timeout(Duration::from_secs(210))
+                        .recv_timeout(Duration::from_secs(360))
                         .expect("WebView2 voice turn timed out");
                     assert!(
                         message.starts_with("\"ok "),
@@ -218,7 +218,39 @@ const AUDIO_CHECK: &str = r#"(async()=>{
         check(tracks.length===2 && tracks.every(t=>t.readyState==='ended'),'Unexpected microphone restart');
         check(contexts.length===4 && contexts.every(c=>c.state==='closed'),'AudioContext leak');
         check(/hello/i.test(q('.pc-user')?.textContent),'Unexpected transcript');
-        await report('ok '+elapsed+'ms endpoint, '+shapes.size+' mouth shapes, peak '+peak.toFixed(3)+', '+contexts.length+' closed contexts');
+
+        // The device checks must use the draft voice, bypass pet inference
+        // and leave the only saved turn and the unsent message untouched.
+        q('textarea').value='unsent';
+        q('[data-options]').click();
+        const result=q('[data-test-result]');
+        q('[data-test-mic]').click();
+        await until(()=>!q('[data-level]').hidden && q('[data-level]').value>.05,'input meter');
+        await until(()=>tracks[2]?.readyState==='ended','test mic endpoint');
+        await until(()=>q('[data-test-stop]').hidden,'recognition test',130000);
+        check(/hello/i.test(result.textContent),'Test mic never reached local recognition');
+        check(q('[data-level]').value===0 && q('[data-level]').hidden,'Live meter after capture');
+        q('[data-test-clear]').click();
+        check(result.hidden && !result.textContent,'Uncleared test result');
+        q('[name=language]').value='ta';
+        q('[name=voice]').value='f3';
+        q('[name=rate]').value='150';
+        q('[name=pitch]').value='60';
+        q('[data-test-voice]').click();
+        await until(()=>art()==='speaking','Tamil preview');
+        const previewSamples=new Float32Array(meter.fftSize);
+        await until(()=>{
+            meter.getFloatTimeDomainData(previewSamples);
+            return previewSamples.some(s=>Math.abs(s)>.005);
+        },'silent preview waveform');
+        await until(()=>q('[data-test-stop]').hidden && idle(),'preview completion');
+        check(result.textContent==='Preview finished.','Preview did not complete');
+        q('[data-options]').click();
+        check(!result.textContent && q('textarea').value==='unsent','Settings leaked into chat');
+        check(document.querySelectorAll('.pc-user').length===1,'Device check sent a message');
+        check(tracks.length===3 && tracks.every(t=>t.readyState==='ended'),'Leaked test capture');
+        check(contexts.length===6 && contexts.every(c=>c.state==='closed'),'Leaked test audio context');
+        await report('ok '+elapsed+'ms endpoint, '+shapes.size+' mouth shapes, peak '+peak.toFixed(3)+', '+contexts.length+' closed contexts, input meter and Tamil preview');
     }catch(error){
         await report(String(error)+' | '+status());
     }finally{

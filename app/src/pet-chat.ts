@@ -13,6 +13,15 @@ interface Route {
 interface Status { specialists: Route[]; speech_available: boolean }
 interface Action { controller: AbortController; id: string }
 
+const greetings: Record<string, string> = {
+  en: "Hello! How are you today?",
+  hi: "नमस्ते! आज आप कैसे हैं?",
+  ta: "வணக்கம்! இன்று நீங்கள் எப்படி இருக்கிறீர்கள்?",
+  te: "నమస్కారం! ఈ రోజు మీరు ఎలా ఉన్నారు?",
+  kn: "ನಮಸ್ಕಾರ! ಇಂದು ನೀವು ಹೇಗಿದ್ದೀರಿ?",
+  ml: "നമസ്കാരം! ഇന്ന് നിങ്ങൾക്ക് സുഖമാണോ?",
+};
+
 const panelMarkup = `
 <section class="bean-pet-chat" aria-label="Pet chat">
   <header>
@@ -55,6 +64,17 @@ const panelMarkup = `
     </select></label>
     <label>Speed<input type="range" name="rate" min="100" max="280" step="5" value="175"><output></output></label>
     <label>Pitch<input type="range" name="pitch" min="10" max="90" value="50"><output></output></label>
+    <div class="pc-check" role="group" aria-label="Test voice settings">
+      <div class="pc-check-controls">
+        <button type="button" data-test-mic>Test mic</button>
+        <button type="button" data-test-voice>Preview voice</button>
+        <button type="button" data-test-stop hidden>Stop</button>
+      </div>
+      <meter data-level min="0" max="1" value="0" aria-label="Mic level" hidden></meter>
+      <small data-test-help></small>
+      <div data-test-result role="status" hidden></div>
+      <button type="button" data-test-clear hidden>Clear result</button>
+    </div>
     <div class="pet-chat-actions"><button type="button" data-erase>Clear chat…</button>
       <button type="submit" class="pc-primary">Save settings</button></div>
     <div data-confirm-clear hidden>
@@ -97,6 +117,10 @@ export function mountPetChat(
   const mode = button("mode"), options = button("options"), stop = button("stop-chat");
   const mic = button("mic"), send = button("send"), earlier = button("earlier");
   const discard = button("discard-voice");
+  const testMic = button("test-mic"), preview = button("test-voice"), stopTest = button("test-stop");
+  const level = get<HTMLMeterElement>("[data-level]");
+  const sample = get("[data-test-result]"), clearSample = button("test-clear");
+  const testHelp = get("[data-test-help]");
   const form = get<HTMLFormElement>(".pet-preferences");
   const composer = get<HTMLFormElement>(".pet-composer");
   const input = get<HTMLTextAreaElement>("textarea");
@@ -108,6 +132,7 @@ export function mountPetChat(
   let action: Action | undefined;
   let ended = false, loading = true;
   let finish: (() => void) | undefined;
+  let checking: "mic" | "voice" | undefined;
   let reviewing = false;
   let session: Turn[] = [];
   let before: number | null = null;
@@ -140,13 +165,26 @@ export function mountPetChat(
     send.disabled = busy || !engine?.chat_available || input.value.length > input.maxLength;
     panel.querySelectorAll<HTMLButtonElement>(".pet-preferences button, [data-read]").forEach((b) => { b.disabled = busy; });
     controls.forEach((c) => { c.disabled = busy; });
+    testMic.hidden = !!checking && !finish;
+    testMic.textContent = finish && checking === "mic" ? "Finish" : "Test mic";
+    testMic.disabled = busy && !(finish && checking === "mic");
+    preview.hidden = !!checking;
+    preview.disabled = busy || !status?.speech_available;
+    stopTest.hidden = !checking;
+    stopTest.disabled = !checking || !!action?.controller.signal.aborted;
+    level.hidden = !(checking === "mic" && finish);
+    testHelp.textContent = (whisper?.route_available
+      ? "Say a short phrase and pause. Test text stays out of chat."
+      : "Mic level only. Install Whisper for transcription.")
+      + (status?.speech_available ? "" : " Install eSpeak NG for playback.");
     get("header strong").textContent = pet.name;
     const privacy = settings.memory === "local" ? "Saved here" : settings.memory === "off" ? "Memory off" : "Session";
     get("header small").textContent = settings.engine + " · " + privacy;
     if (busy) return;
-    note.textContent = !engine?.chat_available ? engine?.reason || "Local chat is unavailable."
-      : input.value.length > input.maxLength && form.hidden ? "Shorten this message to 2,000 characters before sending."
-      : reviewing && form.hidden ? "Review the text, then press Send."
+    note.textContent = !form.hidden ? "Try the settings here before saving them for this pet."
+      : !engine?.chat_available ? engine?.reason || "Local chat is unavailable."
+      : input.value.length > input.maxLength ? "Shorten this message to 2,000 characters before sending."
+      : reviewing ? "Review the text, then press Send."
       : voice && !whisper?.route_available ? whisper?.reason || "Whisper is unavailable. Type to chat."
       : voice && !status?.speech_available ? "Install eSpeak NG for spoken replies."
       : voice && hasDraft ? "Send or clear this message before recording."
@@ -154,7 +192,14 @@ export function mountPetChat(
       : settings.memory === "local" ? "Chat saved on this device." : "New messages stay here until closed.";
   }
 
+  function showSample(text = "") {
+    sample.textContent = text;
+    sample.hidden = clearSample.hidden = !text;
+    level.value = 0;
+  }
+  clearSample.onclick = () => showSample();
   function showOptions(open: boolean) {
+    showSample();
     if (open) {
       for (const field of controls) {
         field.value = settings[field.name as keyof typeof settings];
@@ -181,7 +226,7 @@ export function mountPetChat(
     if (!action || action.controller.signal.aborted) return;
     const requestId = action.id;
     action.controller.abort();
-    void invoke("pet_chat_stop", { companionId: pet.id, requestId }).catch(() => {});
+    if (!checking) void invoke("pet_chat_stop", { companionId: pet.id, requestId }).catch(() => {});
     void invoke("voice_stop", { requestId }).catch(() => {});
     if (!ended) note.textContent = "Stopping…";
   }
@@ -192,13 +237,16 @@ export function mountPetChat(
     window.removeEventListener("pagehide", dispose);
     peer?.close();
     cancel();
+    showSample();
     setState("idle");
     panel.remove();
     session = [];
   }
   function exit() { dispose(); close(); }
   function onVisibility() {
-    if (document.hidden && (voice || finish)) cancel();
+    if (!document.hidden) return;
+    showSample();
+    if (voice || finish || checking) cancel();
   }
   document.addEventListener("visibilitychange", onVisibility);
   window.addEventListener("pagehide", dispose);
@@ -222,7 +270,7 @@ export function mountPetChat(
       else exit();
     }
   });
-  stop.onclick = cancel;
+  stop.onclick = stopTest.onclick = cancel;
   mode.onclick = () => { voice = !voice; refresh(); };
   options.onclick = () => showOptions(form.hidden);
   input.oninput = () => {
@@ -236,10 +284,12 @@ export function mountPetChat(
     input.focus();
   };
 
-  async function run(worker: (current: Action) => Promise<void>) {
+  async function run(worker: (current: Action) => Promise<void>, test?: "mic" | "voice") {
     if (ended || action || loading) return;
     const current = { controller: new AbortController(), id: crypto.randomUUID() };
     action = current;
+    checking = test;
+    if (checking) showSample();
     refresh();
     let problem: unknown;
     try {
@@ -249,16 +299,18 @@ export function mountPetChat(
     } finally {
       action = undefined;
       finish = undefined;
+      checking = undefined;
       if (!ended) {
         setState("idle");
         refresh();
         if (current.controller.signal.aborted) note.textContent = "Stopped.";
         else if (problem) error(problem);
-        input.focus();
+        if (test) (test === "mic" ? testMic : preview).focus();
+        else input.focus();
       }
     }
   }
-  async function read(text: string, current: Action) {
+  async function read(text: string, current: Action, voiceSettings = settings) {
     if (!status?.speech_available) return;
     const signal = current.controller.signal;
     const chars = Array.from(text);
@@ -268,14 +320,26 @@ export function mountPetChat(
       if (!chunk) continue;
       note.textContent = "Preparing speech…";
       setState("thinking");
-      await speak(chunk, settings.language, signal, () => {
+      await speak(chunk, voiceSettings.language, signal, () => {
         if (!signal.aborted) { setState("speaking"); note.textContent = "Speaking…"; }
       }, {
         requestId: current.id,
-        voice: { variant: settings.voice, rate: Number(settings.rate), pitch: Number(settings.pitch) },
+        voice: { variant: voiceSettings.voice, rate: Number(voiceSettings.rate), pitch: Number(voiceSettings.pitch) },
       });
     }
   }
+
+  function draftConfig() {
+    const config = { ...pet.config };
+    for (const field of controls) config[field.name] = field.value;
+    return config;
+  }
+  preview.onclick = () => void run(async (current) => {
+    const draft = preferences({ ...pet, config: draftConfig() });
+    await read(greetings[draft.language] ?? greetings.en, current, draft);
+    current.controller.signal.throwIfAborted();
+    showSample("Preview finished.");
+  }, "voice");
 
   function message(text: string, user = false) {
     const article = document.createElement("article");
@@ -352,9 +416,7 @@ export function mountPetChat(
     event.preventDefault();
     if (!confirm.hidden) return;
     void transact(async () => {
-      const config = { ...pet.config };
-      for (const field of controls) config[field.name] = field.value;
-      const updated = await save({ ...pet, config });
+      const updated = await save({ ...pet, config: draftConfig() });
       if (ended) return;
       if (updated.id !== pet.id) throw new Error("Reopen this pet to change settings.");
       pet = updated;
@@ -442,13 +504,19 @@ export function mountPetChat(
       if (!send.disabled) composer.requestSubmit();
     }
   };
-  mic.onclick = () => {
+  function record(test: boolean) {
     if (finish) { finish(); return; }
     void run(async (current) => {
       note.textContent = "Waiting for microphone permission…";
       const signal = current.controller.signal;
-      const transcript = await dictate(settings.language, signal, {
+      const meterOnly = test && !routes("GANGZII")?.route_available;
+      const languageChoice = test ? draftConfig().language : settings.language;
+      const transcript = await dictate(languageChoice, signal, {
         handsFree: true,
+        meterOnly,
+        level: test ? (peak) => {
+          if (action === current && !signal.aborted) level.value = Math.sqrt(peak);
+        } : undefined,
         requestId: current.id,
         ready: (done) => {
           if (signal.aborted) return;
@@ -469,6 +537,10 @@ export function mountPetChat(
         },
       });
       signal.throwIfAborted();
+      if (test) {
+        showSample(meterOnly ? "Audio captured. Transcription is off." : transcript.text);
+        return;
+      }
       // Language selection wins over an incorrect English detection. Mixed
       // scripts and unknown detection also deserve a chance to correct text.
       const language = settings.language === "auto" ? transcript.language : settings.language;
@@ -480,8 +552,10 @@ export function mountPetChat(
         return;
       }
       await reply(transcript.text, current);
-    });
-  };
+    }, test ? "mic" : undefined);
+  }
+  mic.onclick = () => record(false);
+  testMic.onclick = () => record(true);
 
   refresh();
   note.textContent = "Checking local models…";

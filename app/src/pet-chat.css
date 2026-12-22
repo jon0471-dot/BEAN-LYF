@@ -80,6 +80,20 @@
 .bean-pet-chat .pet-preferences input { width: 52%; accent-color: var(--pc-gold); margin-left: auto; }
 .bean-pet-chat .pet-preferences output { min-width: 28px; }
 .bean-pet-chat .pet-chat-actions { justify-content: space-between; }
+.bean-pet-chat .pc-check {
+  margin: 12px 0;
+  padding: 10px;
+  background: #8fe1c309;
+  border: 1px solid #8fe1c329;
+  border-radius: 13px;
+}
+.bean-pet-chat .pc-check-controls { display: flex; flex-wrap: wrap; gap: 6px; }
+.bean-pet-chat .pc-check-controls button { flex: 1; color: #c0f3df; }
+.bean-pet-chat [data-test-stop] { color: #ffc6b2; background: #66393066; }
+.bean-pet-chat .pc-check small { display: block; margin-top: 7px; color: var(--pc-muted); line-height: 1.45; }
+.bean-pet-chat .pc-check meter { width: 100%; margin-top: 6px; }
+.bean-pet-chat [data-test-result] { margin: 8px 0 3px; max-height: 6em; overflow: auto; white-space: pre-wrap; }
+.bean-pet-chat [data-test-clear] { padding: 2px 6px; min-height: 24px; font-size: 11px; }
 .bean-pet-chat [data-confirm-clear] { padding-top: 8px; }
 .bean-pet-chat footer { padding: 7px 12px 12px; border-top: 1px solid var(--pc-border); }
 .bean-pet-chat [data-discard-voice] { float: right; margin-left: 4px; padding: 0 6px; min-height: 22px; font-size: 11px; color: #ffc6b2; }
