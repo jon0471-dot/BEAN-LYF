@@ -30,7 +30,7 @@ test('missing locked RIISHE model displays local setup without HTML injection or
   };
   dom.window.eval(`${installLatestElementRequestGuard(dom.window)}\nconst invoke = window.__invoke; const isTauri = () => true;\n${js}`);
   await tick();
-  dom.window.document.querySelector('[data-page="riishe"]').click();
+  dom.window.document.querySelector('[data-page="create"]').click();
   await tick();
   const setup = dom.window.document.querySelector('#chat-model-setup');
   assert.equal(setup.hidden, false);
@@ -65,7 +65,7 @@ test("history deletion is per conversation, explicit and blocked on consent with
   };
   dom.window.eval(`${installLatestElementRequestGuard(dom.window)}\nconst invoke = window.__invoke; const isTauri = () => true;\n${js}`);
   await tick();
-  get('[data-page="riishe"]').click();
+  get('[data-page="create"]').click();
   await tick();
   get("#chat-consent").click();
   get("#chat-list").click();
