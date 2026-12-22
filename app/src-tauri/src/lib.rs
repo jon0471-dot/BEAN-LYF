@@ -1175,13 +1175,24 @@ fn set_companion_always_on_top(
 #[cfg(desktop)]
 #[tauri::command]
 async fn open_companion_window(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    show_companion_window(app, state, false)
+}
+
+#[cfg(desktop)]
+fn show_companion_window(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    at_sign_in: bool,
+) -> Result<(), String> {
     let (position, size, on_top) = {
         let db = state
             .connection
             .lock()
             .map_err(|_| "database lock poisoned".to_string())?;
-        db.execute("UPDATE pet_profiles SET hidden=0,revision=revision+1 WHERE hidden=1 AND archived=0 AND companion_id IN (SELECT id FROM companions WHERE is_active=1)", [])
-            .map_err(|e|e.to_string())?;
+        if !at_sign_in {
+            db.execute("UPDATE pet_profiles SET hidden=0,revision=revision+1 WHERE hidden=1 AND archived=0 AND companion_id IN (SELECT id FROM companions WHERE is_active=1)", [])
+                .map_err(|e|e.to_string())?;
+        }
         (
             companion_position(&db),
             companion_window::saved_size(&db),
@@ -1189,6 +1200,9 @@ async fn open_companion_window(app: AppHandle, state: State<'_, AppState>) -> Re
         )
     };
     if let Some(window) = app.get_webview_window("companion") {
+        if at_sign_in {
+            return Ok(());
+        }
         window
             .set_ignore_cursor_events(false)
             .map_err(|e| e.to_string())?;
@@ -1208,6 +1222,7 @@ async fn open_companion_window(app: AppHandle, state: State<'_, AppState>) -> Re
         WebviewWindowBuilder::new(&app, "companion", WebviewUrl::App("companion.html".into()))
             .title("BEAN LYF Companion")
             .visible(false)
+            .focused(!at_sign_in)
             .inner_size(size.width, size.height)
             .min_inner_size(280.0, 320.0)
             .resizable(true)
@@ -1507,6 +1522,12 @@ mod windows_audio_acceptance;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(windows)]
+    desktop_builder(None)
+        .build(pet_desktop::launch_context(tauri::generate_context!()))
+        .expect("BEAN LYF desktop runtime failed")
+        .run(pet_desktop::on_run_event);
+    #[cfg(not(windows))]
     desktop_builder(None)
         .run(tauri::generate_context!())
         .expect("BEAN LYF desktop runtime failed");

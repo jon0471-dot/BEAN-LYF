@@ -230,10 +230,11 @@ pub(super) fn minimize_if_enabled(window: &tauri::Window) {
 }
 
 #[cfg(windows)]
-fn restore_pet(app: &AppHandle) {
+fn restore_pet(app: &AppHandle, at_sign_in: bool) {
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Err(error) = crate::open_companion_window(handle.clone(), handle.state()).await {
+        if let Err(error) = crate::show_companion_window(handle.clone(), handle.state(), at_sign_in)
+        {
             eprintln!("Could not restore pet: {error}");
             let _ = crate::open_main_window(handle, None);
         }
@@ -270,7 +271,7 @@ fn create_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             "bean.main" => {
                 let _ = crate::open_main_window(app.clone(), None);
             }
-            "bean.restore" => restore_pet(app),
+            "bean.restore" => restore_pet(app, false),
             "bean.hide" => {
                 let _ = crate::close_companion_window(app.clone());
             }
@@ -294,10 +295,39 @@ pub(super) fn setup(app: &tauri::App) {
     // Never strand a user without a restore path if the shell isn't ready.
     if let Err(error) = create_tray(app) {
         eprintln!("Tray unavailable: {error}");
+    }
+}
+
+// Windows creates configured windows before calling Tauri setup. Avoid showing
+// or focusing the full workspace while the sign-in destination is determined.
+#[cfg(windows)]
+pub(super) fn launch_context(
+    mut context: tauri::Context<tauri::Wry>,
+) -> tauri::Context<tauri::Wry> {
+    if startup::requested() {
+        if let Some(main) = context
+            .config_mut()
+            .app
+            .windows
+            .iter_mut()
+            .find(|w| w.label == "main")
+        {
+            main.visible = false;
+            main.focus = false;
+        }
+    }
+    context
+}
+
+// A second WebView2 window must not race initialization of the first. Tauri
+// delivers Ready after setup, when its window and tray handlers are installed.
+#[cfg(windows)]
+pub(super) fn on_run_event(app: &AppHandle, event: tauri::RunEvent) {
+    if !matches!(event, tauri::RunEvent::Ready) || !startup::requested() {
         return;
     }
-    if startup::requested() {
-        let visible = app
+    let visible = app.tray_by_id(TRAY).is_some()
+        && app
             .state::<AppState>()
             .connection
             .lock()
@@ -312,12 +342,10 @@ pub(super) fn setup(app: &tauri::App) {
                 )
                 .unwrap_or(false)
             });
-        if visible {
-            if let Some(main) = app.get_webview_window("main") {
-                let _ = main.hide();
-            }
-            restore_pet(app.handle());
-        }
+    if visible {
+        restore_pet(app, true);
+    } else if let Some(main) = app.get_webview_window("main") {
+        let _ = main.show();
     }
 }
 

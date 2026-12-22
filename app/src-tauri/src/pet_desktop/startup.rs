@@ -58,14 +58,7 @@ impl Entry {
         );
         // Test binaries have no access path to the user's real Run entry.
         #[cfg(test)]
-        let (run, settings) = {
-            static ID: std::sync::OnceLock<uuid::Uuid> = std::sync::OnceLock::new();
-            let id = ID.get_or_init(uuid::Uuid::new_v4);
-            (
-                format!(r"Software\BEAN-LYF-test-{id}-run"),
-                format!(r"Software\BEAN-LYF-test-{id}-paths"),
-            )
-        };
+        let (run, settings) = tests::private_paths();
         Ok(Self {
             run,
             settings,
