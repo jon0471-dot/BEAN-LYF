@@ -267,7 +267,7 @@ function pageMarkup(active: Companion | undefined): string {
     case "gallery": return creatorGalleryPageMarkup();
     case "riishe": return chatPageMarkup();
     case "desktop": return desktopPageMarkup() + projectsMarkup();
-    case "companions": return companionsPageMarkup() + freeCollectionPageMarkup() + myCharactersPageMarkup();
+    case "companions": return companionsPageMarkup() + freeCollectionPageMarkup();
     case "pet-life": return petLifePageMarkup();
     case "pet-home": return petHomePageMarkup();
     case "collection": return freeCollectionPageMarkup();
@@ -750,8 +750,10 @@ function chatPageMarkup(creatorWorkspace = false): string {
   return `<div class="page-intro codex-chat-intro"><div class="eyebrow">${inCreation ? "CHARACTER STUDIO · RIISHE" : "RIISHE 0611"}</div><h1>${inCreation ? "Create something <em>alive.</em>" : "Work with <em>RIISHE.</em>"}</h1><p class="lead">${inCreation ? "Describe the companion in your imagination. RIISHE will help shape its identity, then ask you to review before anything is saved." : "Chat with RIISHE using the local conversation runtime."}</p></div>
     <div class="chat-panel codex-chat-panel"><p id="chat-readiness" role="status">Checking local AI…</p>
     <section id="chat-model-setup" aria-label="Local RIISHE model setup" hidden></section>
-    ${inCreation ? "" : `<label><input type="checkbox" id="chat-consent" ${chatConsent ? "checked" : ""}> Save and read this conversation on this device</label>
-    <div><button class="secondary-button" id="chat-history">Read saved conversation</button> <button class="secondary-button" id="chat-list">Saved conversations</button> <button class="secondary-button" id="chat-new">New conversation</button></div>`}
+    <details class="codex-session-tools" ${inCreation ? "" : "open"}><summary>Conversation history & privacy</summary>
+      <label><input type="checkbox" id="chat-consent" ${chatConsent ? "checked" : ""}> Save and read this conversation on this device</label>
+      <div><button class="secondary-button" id="chat-history" type="button">Read saved conversation</button> <button class="secondary-button" id="chat-list" type="button">Saved conversations</button> <button class="secondary-button" id="chat-new" type="button">New conversation</button></div>
+    </details>
     <label class="codex-hidden-specialist" for="chat-specialist">Conversation engine</label><select id="chat-specialist" aria-label="Conversation engine" aria-describedby="chat-specialist-status">
       <option value="RIISHE">RIISHE · local conversation and coordination</option>
       ${inCreation ? "" : `<option value="GIFTZ">GIFTZ · coding</option><option value="LAXII">LAXII · images</option><option value="JAZMII">JAZMII · motion</option><option value="NIIKI">NIIKI · 3D</option><option value="GANGZII">GANGZII · audio</option>`}
