@@ -251,12 +251,13 @@ const DRAGON: &str = r#"
     check(document.querySelectorAll('.ws-rail nav [data-page]').length===5,'Navigation');
     click('[data-new]');
     await until(()=>q('.ws-compose textarea:enabled'),'composer');
-    input('.ws-compose textarea','Create a cute dragon named Cinder with purple scales that flies, roars and breathes fire');
+    input('.ws-compose textarea','Create a cute dragon named Cinder with purple scales that flies, roars and breathes fire when I click its head. Add a 3D skeleton.');
     click('[data-send]');
     await until(()=>q('[data-save]:enabled')||q('[data-retry]'),'studio dragon');
     const activity=q('.ws-log').textContent;
     check(!q('[data-retry]')&&q('.wyrm-wing')&&q('[data-attack=fire]')&&q('[data-sfx=roar]'),activity);
     check(q('[data-obj]')&&q('[data-wav]')&&q('[data-code]'),'missing files '+activity);
+      check(q('[data-gltf]')&&q('.studio-body[data-trigger=head]')&&q('.wyrm-head'),'rig or controller missing');
     if(__REQUIRE_STUDIO_MODELS__){
       check(q('[data-runtime]').textContent.includes('RIISHE')&&q('[data-png]') && !activity.includes('Used local phrase matching'),activity);
       check(activity.includes('Local code model'),activity);
@@ -265,6 +266,9 @@ const DRAGON: &str = r#"
     click('[data-mesh]');
     const ctx=q('.ws-stage canvas').getContext('2d');
     check(ctx.getImageData(0,0,540,540).data.some(x=>x>0),'empty mesh');
+    click('[data-pause]');
+    check(q('.ws-stage.studio-paused canvas'),'rig pause');
+    click('[data-pause]');
     click('[data-mesh]');
     click('[data-save]');click('dialog .ws-gold');
     await until(()=>q('[data-history]')?.selectedOptions[0]?.textContent.includes('Saved'),'approval');
@@ -280,6 +284,25 @@ const DRAGON: &str = r#"
     const data=JSON.parse((await api('studio_load',{id:row.id})).data);
     const [a,b]=data.versions;
     check(a.concept===b.concept&&a.config.skin===b.config.skin&&b.config.eyeColor==='#e9b754'&&b.config.speed==='1.5','reuse and delta');
+    check(a.files['companion.gltf'].task!==b.files['companion.gltf'].task,'rig refresh');
+    if (__REQUIRE_STUDIO_MODELS__) {
+      const image = Uint8Array.from(atob(data.images[a.concept].split(',')[1]), x=>x.charCodeAt(0));
+      const list=new DataTransfer();
+      list.items.add(new File([image],'concept.png',{type:'image/png'}));
+      const file=q('.ws-compose input[type=file]');
+      file.files=list.files;
+      file.dispatchEvent(new Event('change',{bubbles:true}));
+      await until(()=>q('[data-guide]'),'image consent');
+      check(!q('[data-guide]').checked,'must opt in');
+      click('[data-guide]');
+      input('.ws-compose textarea','Repaint the concept with silver scales on a cream background.');
+      click('[data-send]');
+      await until(()=>qAllRevisions()===3 || q('[data-retry]'),'studio guided preview');
+      const result=JSON.parse((await api('studio_load',{id:row.id})).data);
+      const latest=result.versions[2];
+      check(latest && result.turns.at(-1).guided && latest.concept!==a.concept &&
+        result.images[latest.concept]!==data.images[a.concept] && !latest.imageKey, q('.ws-log').textContent);
+    }
     const petRow=await api('pet_profile',{id:row.petId});
     check(petRow.name==='Cinder' && !petRow.config.speed,'unapproved edit');
     await api('pet_action',{id:row.petId,revision:petRow.revision,action:'delete',confirmation:petRow.name});

@@ -1453,6 +1453,7 @@ fn desktop_builder(isolated: Option<PathBuf>) -> tauri::Builder<tauri::Wry> {
             studio_sessions::studio_delete,
             pet_desktop::pet_desktop_settings,
             pet_desktop::pet_desktop_update,
+            pet_desktop::pet_desktop_step,
             list_companions,
             active_companion,
             save_companion,

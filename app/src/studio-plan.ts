@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { baseLook, species } from "./pet-art";
 import { describePet, generate } from "./pet-studio";
-import { mesh } from "./studio-mesh";
+import { mesh, riggedGltf } from "./studio-mesh";
 import { makeSound } from "./studio-effects";
 import type { PetProfile } from "./pet-types";
 
@@ -20,6 +20,8 @@ export type Turn = {
   steps: Step[];
   note: string;
   attachment?: string;
+  guided?: boolean;
+  conceptReady?: string;
   result?: number;
   retry?: boolean;
 };
@@ -68,6 +70,10 @@ export const actions: Record<string, string[]> = {
   studioEffect: ["fire", "lightning", "magic", "water", "none"],
   sound: ["roar", "deep", "fire", "wings", "magic", "steps", "laugh", "breath", "landing", "none"],
   follow: ["yes", "no"],
+  trigger: ["head", "body"],
+  onClick: ["dance", "jump", "none"],
+  perch: ["edge", "free"],
+  danceOnBeat: ["yes", "no"],
 };
 export function behavior(config: Record<string, string>) {
   return Object.fromEntries([...Object.keys(actions), "speed"].filter((k) => config[k]).map((k) => [k, config[k]]));
@@ -78,7 +84,9 @@ export function checkedRules(raw: string): Record<string, string> {
   for (const [k, v] of Object.entries(value)) {
     if (
       typeof v !== "string" ||
-      !(k === "speed" ? Number(v) >= 0.3 && Number(v) <= 3 : Object.hasOwn(actions, k) && actions[k].includes(v))
+      !(k === "speed"
+        ? /^\d(?:\.\d+)?$/.test(v) && Number(v) >= 0.3 && Number(v) <= 3
+        : Object.hasOwn(actions, k) && actions[k].includes(v))
     )
       throw Error("Unsupported rule " + k + ". Use the listed values and a speed from 0.3 to 3.");
   }
@@ -167,6 +175,24 @@ export function revise(previous: PetProfile, text: string, hints: Record<string,
   if (/\b(faster|speed up)\b/i.test(text)) c.speed = String(Math.min(3, Number(c.speed || 1) * 1.5));
   if (/\b(slower|slow down)\b/i.test(text)) c.speed = String(Math.max(0.3, Number(c.speed || 1) / 1.5));
   if (/follow.*(mouse|cursor|pointer)/i.test(text)) c.follow = /stop|don't|remove/i.test(text) ? "no" : "yes";
+  if (/\b(click|tap|touch)\b.*\bhead\b|\bhead\b.*\b(click|tap|touch)\b|\bpet (?:my |its |the )?head\b/i.test(text))
+    c.trigger = "head";
+  if (/\b(click|tap|touch)\b.*\b(anywhere|body)\b/i.test(text)) c.trigger = "body";
+  // A reaction is a finite clip, separate from the companion's looping motion.
+  const gesture = /\b(?:click|tap|touch)(?:s|ed|ing)?\b/i.test(text);
+  if (gesture && /\b(?:dance|dances|dancing|jump|jumps|jumping|hop|hops|hopping)\b/i.test(text)) {
+    c.onClick = /\b(?:stop|disable|remove|don't)\b/i.test(text) ? "none" : /danc/i.test(text) ? "dance" : "jump";
+    if (c.motion === "dance" || c.motion === "jump") c.motion = previous.config.motion || "idle";
+  }
+  if (/\b(edge|perch)\b/i.test(text) && /screen|desktop|sit|perch/i.test(text)) {
+    c.perch = /stop|remove|leave|away from|don't/i.test(text) ? "free" : "edge";
+    if (c.perch === "edge") c.motion = "idle";
+  }
+  const music = /\b(music|beats?|songs?|track)\b/i.test(text) && /danc|groov|react|bounce/i.test(text);
+  if (music) {
+    c.danceOnBeat = /\b(stop|remove|disable|don't)\b/i.test(text) ? "no" : "yes";
+    c.motion = c.perch === "edge" || previous.config.motion === "dance" ? "idle" : previous.config.motion || "idle";
+  }
   const effect = text.match(/\b(fire|flames?|lightning|water|magic)\b/i)?.[1]?.toLowerCase();
   if (effect) c.studioEffect = effect.startsWith("flame") ? "fire" : effect;
   if (/remove (?:the )?(?:effect|attack)|no effects/i.test(text)) c.studioEffect = "none";
@@ -180,7 +206,14 @@ export function revise(previous: PetProfile, text: string, hints: Record<string,
   else if (/wing.*sound/i.test(text)) c.sound = "wings";
   else if (effect && !c.sound) c.sound = effect === "fire" || effect.startsWith("flame") ? "fire" : "magic";
   if (/3d|mesh|obj\b/i.test(text) || (first && dragon)) c.mesh = "yes";
-  if (/no 3d|remove.*mesh/i.test(text)) delete c.mesh;
+  if (/\b(rig|rigged|rigging|skeleton|skeletal|bones?|gltf)\b/i.test(text)) {
+    if (/\b(no|disable|remove|without)\b.*\b(rig|rigging|skeleton|bones?)\b/i.test(text)) delete c.rig;
+    else c.mesh = c.rig = "yes";
+  }
+  if (/no 3d|remove.*(?:mesh|3d model)/i.test(text)) {
+    delete c.mesh;
+    delete c.rig;
+  }
   // Restrict model choices to supported data, never commands or expressions.
   // Explicitly requested changes and existing choices take precedence.
   for (const k of ["motion", "studioEffect", "sound"]) {
@@ -197,6 +230,8 @@ export function revise(previous: PetProfile, text: string, hints: Record<string,
   if (first)
     for (const k of ["skin", "eyeColor"])
       if (/^#[a-f\d]{6}$/i.test(hint(k)) && c[k] === baseLook(c.species)[k]) c[k] = hint(k);
+  if (gesture && c.onClick && (c.motion === "dance" || c.motion === "jump") && !previous.config.motion)
+    c.motion = "idle";
   return desc;
 }
 
@@ -207,6 +242,7 @@ export async function execute(
   signal: AbortSignal,
   available: Set<string>,
   render: () => void,
+  checkpoint?: () => Promise<void>,
 ) {
   const base = p.versions[t.source];
   const input = base
@@ -252,9 +288,26 @@ export async function execute(
       item.retry &&
       item.steps.some((x) => x.engine === "LAXII" && x.state === "failed"),
   );
-  if (base && failed && t.text === failed.text && !t.attachment) {
+  const guide = t.guided && t.attachment ? p.images[t.attachment] : undefined;
+  if (t.guided && !guide?.startsWith("data:image/png;base64,")) throw Error("Attach a PNG to guide LAXII.");
+  if (guide && !t.conceptReady && !available.has("LAXII"))
+    throw Error("Enable the installed local image model before retrying this guided concept.");
+  if (
+    base &&
+    failed &&
+    t.text === failed.text &&
+    t.attachment === failed.attachment &&
+    !!t.guided === !!failed.guided
+  ) {
+    if (!available.has("LAXII")) throw Error("Enable the local image model before retrying this concept.");
     const task = plan("LAXII", "Retry the missing concept");
-    const art = await run(task, () => generate(input, () => signal.aborted));
+    const art = await run(task, () =>
+      generate(
+        { ...input, config: { ...input.config, appearanceBrief: input.appearance } },
+        () => signal.aborted,
+        guide,
+      ),
+    );
     signal.throwIfAborted();
     p.images[task.id] = art.uri;
     const file = { engine: task.engine, task: task.id, input: t.id, version: p.versions.length + 1 };
@@ -286,15 +339,26 @@ export async function execute(
   const pet = revise(input, t.text, hints);
   const c = pet.config;
   const prev = input.config as Record<string, string>;
-  let imageKey = t.attachment || base?.imageKey,
-    concept = base?.concept;
+  const imported = !guide && t.attachment;
+  const recovered = t.conceptReady && p.images[t.conceptReady] ? t.conceptReady : undefined;
+  const imageKey = imported || base?.imageKey;
+  let concept = recovered || base?.concept;
   const changed = (...keys: string[]) => keys.some((key) => prev[key] !== c[key]);
-  const artwork =
-    !t.attachment &&
-    ((!base && available.has("LAXII")) ||
-      /concept art|generate.*(?:image|art|portrait)|redraw|repaint|new portrait/i.test(t.text));
-  const image = artwork ? plan("LAXII", "Render a private concept PNG") : undefined;
-  const motion = changed("motion", "studioEffect", "speed", "animation")
+  const wantsConcept = /concept art|generate.*(?:image|art|portrait)|redraw|repaint|new portrait/i.test(t.text);
+  const artwork = !recovered && available.has("LAXII") && (!!guide || (!t.attachment && (!base || wantsConcept)));
+  const image = artwork
+    ? plan("LAXII", guide ? "Create a private PNG from this reference" : "Render a private concept PNG")
+    : undefined;
+  const motion = changed(
+    "motion",
+    "studioEffect",
+    "speed",
+    "animation",
+    "danceOnBeat",
+    "perch",
+    "onClick",
+    "trigger",
+  )
     ? plan("JAZMII", "Build motion and action cues")
     : undefined;
   const model =
@@ -304,12 +368,17 @@ export async function execute(
   const sound =
     c.sound && c.sound !== "none" && changed("sound") ? plan("GANGZII", "Synthesize a reaction sound") : undefined;
   const code =
-    changed("sound", "motion", "studioEffect", "follow", "speed") ||
-    /behaviou?r|on click|when i|on tap/i.test(t.text)
+    changed(...Object.keys(actions), "speed") || /behaviou?r|click|tap|when i/i.test(t.text)
       ? plan("GIFTZ", "Compile safe interaction rules")
+      : undefined;
+  const rig =
+    c.rig === "yes" && (model || changed("rig", "motion", "speed"))
+      ? plan("NIIKI", "Bind the skeleton and animate the glTF model")
       : undefined;
   const final = plan("RIISHE", "Check and assemble the draft");
   render();
+  await checkpoint?.();
+  signal.throwIfAborted();
   const workers: Promise<unknown>[] = [];
   if (image)
     workers.push(
@@ -317,10 +386,12 @@ export async function execute(
         const art = await generate(
           { ...pet, config: { ...c, appearanceBrief: pet.appearance } },
           () => signal.aborted,
+          guide,
         );
         signal.throwIfAborted();
         p.images[image.id] = art.uri;
         concept = image.id;
+        t.conceptReady = image.id;
       }),
     );
   if (model)
@@ -344,15 +415,25 @@ export async function execute(
     );
   await Promise.allSettled(workers);
   signal.throwIfAborted();
+  if (t.steps.some((step) => step.state === "failed" && step !== image))
+    throw Error("A required asset failed. The last working draft is unchanged.");
+  if (t.conceptReady && !recovered) await checkpoint?.();
   if (code)
     await run(code, async () => {
       const rules = behavior(c);
       if (available.has("GIFTZ")) {
         try {
+          // A compact chat model can echo a schema instead of selecting one
+          // value per key. Supply scalar choices and only the needed gesture.
+          const wantsClip =
+            !rules.onClick &&
+            /\b(?:click|tap|touch)(?:s|ed|ing)?\b/i.test(t.text) &&
+            /\b(?:move|motion|animate|react|bounce|leap|celebrate|groove)\b/i.test(t.text);
+          const clip = wantsClip ? "For onClick choose jump or dance. " : "";
           const suggestion = await reason(
             "GIFTZ",
             `Compile this pet request to a flat JSON controller. Request: ${t.text}
-Output one JSON object only. Use one string per key. No arrays or functions. For motion choose fly, walk, run, jump, dance, idle or sleep. For studioEffect choose fire, lightning, magic, water or none. For sound choose roar, deep, fire, magic, wings or none. For follow choose yes or no. Preserve these required values: ${JSON.stringify(rules)}`,
+Output one JSON object only. Use one string per key. No arrays or functions. For motion choose fly, walk, run, jump, dance, idle or sleep. For studioEffect choose fire, lightning, magic, water or none. For sound choose roar, deep, fire, magic, wings or none. For follow choose yes or no. ${clip}Preserve these required values: ${JSON.stringify(rules)}`,
             signal,
           );
           // Extract the controller only. Model descriptions, names and extra
@@ -362,8 +443,8 @@ Output one JSON object only. Use one string per key. No arrays or functions. For
             const raw = suggestion[k];
             if (typeof raw !== "string" && typeof raw !== "number") continue;
             const v = String(raw).trim().toLowerCase();
-            if (rules[k] === v || (!c[k] && t.text.toLowerCase().includes(v) && actions[k]?.includes(v)))
-              patch[k] = v;
+            const requestedClip = k === "onClick" && wantsClip && (v === "jump" || v === "dance");
+            if (rules[k] === v || requestedClip) patch[k] = v;
           }
           if (!Object.keys(patch).length) throw Error("No compatible generated rule");
           Object.assign(c, checkedRules(JSON.stringify(patch)));
@@ -375,11 +456,18 @@ Output one JSON object only. Use one string per key. No arrays or functions. For
       } else code.detail = "Built-in rule compiler";
       checkedRules(JSON.stringify(behavior(c)));
     });
+  if (rig)
+    await run(rig, () => {
+      const model = JSON.parse(riggedGltf(c));
+      if (!model.skins?.[0]?.joints?.length || !model.animations?.[0]?.channels?.length)
+        throw Error("Missing skeletal animation.");
+      rig.detail = model.skins[0].joints.length + " joints · " + (c.motion || "idle") + " loop";
+    });
   await run(final, async () => {
-    if (t.attachment) {
+    if (imported) {
       c.source = "Imported";
       for (const key of Object.keys(c)) if (key.startsWith("frame_") || key === "frames") delete c[key];
-      const uri = p.images[t.attachment];
+      const uri = p.images[imported];
       if (uri?.startsWith("data:image/")) {
         const pic = new Image();
         pic.src = uri;
@@ -397,24 +485,45 @@ Output one JSON object only. Use one string per key. No arrays or functions. For
         files[key] = { engine: step.engine, task: step.id, input: t.id, version: p.versions.length + 1 };
     };
     record("concept.png", image);
+    if (recovered) {
+      const original = p.turns.find((turn) => turn.steps.some((step) => step.id === recovered));
+      files["concept.png"] = {
+        engine: "LAXII",
+        task: recovered,
+        input: original?.id || t.id,
+        version: p.versions.length + 1,
+      };
+    }
     record("motion.json", motion);
+    if (!motion && changed("onClick")) record("motion.json", code);
     record("companion.obj", model);
+    record("companion.gltf", rig);
     record("reaction.wav", sound);
     record("behavior.json", code);
     files["companion.json"] = { engine: "RIISHE", task: final.id, input: t.id, version: p.versions.length + 1 };
     if (t.attachment)
       files["reference"] = { engine: "Import", task: planning.id, input: t.id, version: p.versions.length + 1 };
     if (c.mesh !== "yes") delete files["companion.obj"];
+    if (c.rig !== "yes") delete files["companion.gltf"];
     if (c.sound === "none") delete files["reaction.wav"];
     p.cursor = p.versions.push(s) - 1;
     t.result = p.cursor;
     t.retry = t.steps.some((x) => x.state === "failed");
-    const unsupported =
-      /rigg|skeleton|music|listen.*beat|follow.*(?:desktop|screen)|screen edge|arbitrary code/i.test(t.text);
+    t.conceptReady = undefined;
     t.note = [
       typeof hints.plan === "string" ? hints.plan.slice(0, 250) : "",
       pet.name + " is ready for review.",
-      unsupported ? "Rigging, music detection and system-wide control are unavailable." : "",
+      c.danceOnBeat === "yes" ? "Choose a local track in the preview or desktop menu to dance to its beat." : "",
+      c.perch === "edge" ? "The desktop pet sits along the bottom of the work area." : "",
+      c.trigger === "head"
+        ? imageKey
+          ? "Use vector artwork for head targeting, or press Test."
+          : "Click the head to test its reaction."
+        : "",
+      !available.has("LAXII") && wantsConcept && !recovered
+        ? "Image generation is unavailable in the current routing mode. No concept was generated."
+        : "",
+      /arbitrary code|run (?:a )?(?:script|command)/i.test(t.text) ? "Only validated pet rules can run." : "",
       t.retry ? "Some assets failed. Inspect the tasks or retry." : "",
     ]
       .filter(Boolean)

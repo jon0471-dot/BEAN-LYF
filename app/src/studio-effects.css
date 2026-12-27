@@ -1,6 +1,13 @@
 .studio-body[data-follow="true"] {
   transition: translate 0.16s ease-out;
 }
+:is(#floating-creature, [data-studio-trigger]) .studio-body[data-trigger="head"] :is(.wyrm-head, .pet-head) {
+  pointer-events: visiblePainted;
+  cursor: pointer;
+}
+.pet-art[data-motion] .pet-motion:has(.studio-ledge) {
+  animation: none;
+}
 .studio-body .wyrm-wing {
   transform-box: fill-box;
   transform-origin: 98% 70%;
@@ -28,6 +35,16 @@
 }
 .studio-body[data-move="dance"] {
   animation: wyrm-dance calc(0.5 * var(--beat)) ease-in-out infinite alternate;
+}
+.studio-body[data-step] {
+  transform-origin: 50% 89%;
+  animation: wyrm-step 250ms ease-out;
+}
+.studio-body[data-step="left"] {
+  --lean: -12deg;
+}
+.studio-body[data-step="right"] {
+  --lean: 12deg;
 }
 .studio-body[data-move="sleep"] {
   transform: translateY(12%) scale(1, 0.76);
@@ -85,6 +102,17 @@
   }
   to {
     transform: rotate(13deg) translate(3%, -4%);
+  }
+}
+@keyframes wyrm-step {
+  12% {
+    transform: scale(1.07, 0.89);
+  }
+  47% {
+    transform: rotate(var(--lean)) translateY(-7%) scale(0.97, 1.05);
+  }
+  83% {
+    transform: scale(1.03, 0.96);
   }
 }
 @keyframes wyrm-burst {

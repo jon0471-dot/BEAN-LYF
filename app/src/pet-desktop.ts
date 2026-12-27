@@ -31,6 +31,27 @@ function applySettings(settings: DesktopSettings): void {
   }
 }
 
+export function followDesktop(surface: HTMLElement, id: string, config: Record<string, string>, report: (msg: string) => void) {
+  if (!isTauri() || !/Windows/i.test(navigator.userAgent) || getCurrentWindow().label !== "companion") return;
+  const track = config.follow === "yes";
+  if (!track && config.perch !== "edge") return;
+  async function tick() {
+    if (!surface.isConnected) return;
+    const low = document.documentElement.classList.contains("low-resource");
+    if (!document.hidden && !surface.matches(":active") && !surface.querySelector("details[open]")) {
+      try {
+        await invoke("pet_desktop_step", { id });
+      } catch (e) {
+        report("Desktop movement paused. " + String(e));
+        return;
+      }
+      if (!track) return;
+    }
+    if (surface.isConnected) window.setTimeout(tick, document.hidden || low ? 500 : 70);
+  }
+  void tick();
+}
+
 export function initPetDesktop(): void {
   if (!isTauri() || !/Windows/i.test(navigator.userAgent)) return;
   let request = 0;

@@ -259,10 +259,21 @@ impl Registry {
     /// Return a bounded, decoded and re-encoded preview for an unsaved pet.
     /// The generation work directory is temporary. No gallery asset is created.
     pub fn image_preview(&self, request: &ImageRequest, cancel: &AtomicBool) -> Result<Vec<u8>> {
+        self.image_preview_with_reference(request, None, cancel)
+    }
+
+    /// Optional guidance must come from the single-use reference command.
+    /// Both preview paths stop after rendering and never publish provenance or assets.
+    pub fn image_preview_with_reference(
+        &self,
+        request: &ImageRequest,
+        source: Option<&[u8]>,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<u8>> {
         if request.width > 512 || request.height > 512 {
             return Err("Preview dimensions exceed 512 pixels".into());
         }
-        let (bytes, _) = Laxii(self).render(request, None, cancel)?;
+        let (bytes, _) = Laxii(self).render(request, source, cancel)?;
         checkpoint(cancel)?;
         self.proof("LAXII", true);
         Ok(bytes)
@@ -430,6 +441,29 @@ mod tests {
         assert!(request.validate().is_err());
         assert!(serde_json::from_str::<ImageRequest>(r#"{"path":"some.png"}"#).is_err());
     }
+    #[test]
+    fn guided_preview_rejects_oversize_and_cancellation_before_rendering() {
+        let tmp = tempfile::tempdir().unwrap();
+        let registry = Registry::discover(tmp.path());
+        let mut request = ImageRequest {
+            companion_id: "studio-draft".into(),
+            name: "Pip".into(),
+            appearance: "Green fox".into(),
+            width: 576,
+            ..Default::default()
+        };
+        let preview = |r: &ImageRequest, cancelled| {
+            registry.image_preview_with_reference(r, Some(b"unused"), &AtomicBool::new(cancelled))
+        };
+        assert_eq!(
+            preview(&request, false).unwrap_err(),
+            "Preview dimensions exceed 512 pixels"
+        );
+        request.width = 512;
+        assert_eq!(preview(&request, true).unwrap_err(), "Stopped by user");
+        assert!(!tmp.path().join("platform/assets/generated/laxii").exists());
+    }
+
     #[test]
     fn identical_output_reuses_first_provenance_only_for_original_owner() {
         let tmp = tempfile::tempdir().unwrap();

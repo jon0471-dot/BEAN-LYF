@@ -31,6 +31,7 @@ pub(crate) async fn reference_generate(
     request: ImageRequest,
     png_base64: String,
     consent: bool,
+    preview_only: Option<bool>,
 ) -> Result<Value, String> {
     if window.label() != "main" || !consent {
         return Err("Confirm image use on the artwork page.".into());
@@ -46,9 +47,16 @@ pub(crate) async fn reference_generate(
         let _permit = permit;
         let png = decode(&png_base64, consent)?;
         let profile = window.state::<crate::AppState>();
-        let _guard = portrait_guard(&profile, &request.companion_id)?;
+        // Only an explicit preview bypasses the saved pet ownership check.
+        let mut params = json!(request);
+        let _guard = if preview_only == Some(true) {
+            params["preview_only"] = true.into();
+            None
+        } else {
+            Some(portrait_guard(&profile, &request.companion_id)?)
+        };
         engine
-            .submit(&tx, "image.generate.start", json!(request), Some(png))
+            .submit(&tx, "image.generate.start", params, Some(png))
             .map_err(|_| "Reference generation unavailable.".into())
     })
     .await

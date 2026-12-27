@@ -2,8 +2,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { readPet } from "./pet-manager";
 import { petArt, expressions } from "./pet-art";
 import { readPicture } from "./pet-studio";
-import { mesh, inspectMesh } from "./studio-mesh";
-import { makeSound, playSound, stopSound, triggerEffect } from "./studio-effects";
+import { mesh, inspectMesh, riggedGltf } from "./studio-mesh";
+import { makeSound, playSound, playTrack, stopSound, triggerEffect } from "./studio-effects";
+import { bundle, motionFile } from "./studio-bundle";
 import {
   actions,
   behavior,
@@ -227,6 +228,7 @@ export function mountWorkspace(
     const live = !!draft(),
       model = c.mesh === "yes",
       audio = c.sound && c.sound !== "none";
+    if (c.danceOnBeat !== "yes") stopSound();
     const history = project.versions
       .map(
         (v, i) =>
@@ -238,7 +240,8 @@ export function mountWorkspace(
     const name = existing?.dataset.version === String(project.cursor) ? existing.value : s.name;
     out.innerHTML = `<div class="ws-line"><b>Live preview</b><small>${!live ? "Example" : project.published === project.cursor ? "Saved" : "Draft"}</small></div>
       <div class="ws-stage ${paused ? "studio-paused" : ""}">${showMesh && model ? '<canvas width="540" height="540" aria-label="Drag to rotate the mesh"></canvas>' : `<button data-studio-trigger aria-label="Trigger reaction">${petArt(pet, expression)}</button>`}</div>
-      <div class="ws-line">${model ? "<button data-mesh>" + (showMesh ? "2D" : "3D") + "</button>" : ""}${!showMesh || !model ? `<button data-pause>${paused ? "Play" : "Pause"}</button><select aria-label="Expression" data-expression>${expressions.map((x) => `<option ${x === expression ? "selected" : ""}>${x}</option>`).join("")}</select><button data-trigger>Test</button>` : "<small>Drag to rotate · Unrigged</small>"}</div>
+      <div class="ws-line">${model ? "<button data-mesh>" + (showMesh ? "2D" : "3D") + "</button>" : ""}${!showMesh || !model || c.rig === "yes" ? `<button data-pause>${paused ? "Play" : "Pause"}</button>` : ""}${!showMesh || !model ? `<select aria-label="Expression" data-expression>${expressions.map((x) => `<option ${x === expression ? "selected" : ""}>${x}</option>`).join("")}</select><button data-trigger>Test</button>` : `<small>Drag to rotate · ${c.rig === "yes" ? "Rigged" : "Unrigged"}</small>`}</div>
+      ${c.danceOnBeat === "yes" ? `<div class="ws-track"><button data-music>Play local track</button> <button data-mute>Stop</button><input type="file" hidden data-track accept="audio/*"><small>Dance to the beat in 2D. Audio stays on this device and is never saved.</small></div>` : ""}
       ${
         live
           ? `<div class="ws-info"><input maxlength="48" aria-label="Companion name" data-name data-version="${project.cursor}" value="${esc(name)}"><p>${esc(c.studioDragon === "yes" ? "Dragon" : c.species)} · ${esc(s.personality)}</p>
@@ -248,6 +251,8 @@ export function mountWorkspace(
       ${s.concept ? `<div class="ws-concept"><img alt="LAXII concept" src="${esc(project.images[s.concept])}"><button data-concept>${s.imageKey === s.concept ? "Use vector" : "Use concept"}</button><button data-png>↓ PNG</button></div>` : ""}
       ${s.imageKey && s.imageKey !== s.concept ? "<button data-vector>Use vector artwork</button>" : ""}
       ${model ? "<button data-obj>↓ companion.obj</button>" : ""}
+      ${model && c.rig === "yes" ? "<button data-gltf>↓ Rigged glTF</button>" : ""}
+      ${s.files?.["motion.json"] ? `<details><summary>motion.json</summary><pre>${esc(motionFile(c))}</pre></details>` : ""}
       ${audio ? `<div class="ws-line"><button data-play>▷ ${esc(c.sound)}</button><button data-mute>Stop</button><button data-wav>↓ WAV</button></div>` : ""}
       <details><summary>behavior.json</summary><textarea aria-label="Behavior code" data-code rows="7">${esc(JSON.stringify(behavior(c), null, 2))}</textarea><small>${esc(
         Object.entries(actions)
@@ -255,42 +260,49 @@ export function mountWorkspace(
           .join("\n"),
       )}</small><button data-apply>Validate & stage</button></details>
       <details><summary>companion.json</summary><pre>${esc(JSON.stringify(c, null, 2))}</pre></details>
-      <button data-export>↓ Export project</button></div>`
+      <button data-export>↓ Export project ZIP</button> <button data-json>↓ JSON</button><small>Includes all revisions, prompts and attachments.</small></div>`
           : ""
       }
       ${row.revision ? "<button data-delete-session>Delete session</button>" : ""}`;
-    if (showMesh && model) inspectMesh(q("canvas"), mesh(c));
+    if (showMesh && model) inspectMesh(q("canvas"), mesh(c), c);
     button("data-save").disabled = !live || busy;
   }
   function block(value: boolean) {
+    if (value) stopSound();
     busy = value;
-    button("data-stop").hidden = !value;
+    button("data-stop").hidden = !value || !controller;
     button("data-send").disabled = value || !ready;
     button("data-attach").disabled = value;
     button("data-save").disabled = value || !draft();
     text.disabled = value;
     q("[data-preview]").inert = value;
+    q("[data-attachment]").inert = value;
   }
-  async function persist() {
+  async function persist(updateList = true) {
+    const data = JSON.stringify(project);
+    if (new Blob([data]).size > 16 * 1024 * 1024)
+      throw Error("This revision exceeds the 16 MiB session limit. Export your project or start a new creation.");
     row.revision = await invoke<number>("studio_store", {
       id: row.id,
       title: row.title,
       petId: row.petId,
       revision: row.revision,
-      data: JSON.stringify(project),
+      data,
     });
     if (!ended) selected = row.id;
-    await recent();
+    if (updateList && !ended) await recent().catch(report);
   }
   function attach(uri?: string) {
     attachment = uri;
     q("[data-attachment]").innerHTML = uri
-      ? `<img alt="Attached artwork" src="${esc(uri)}"><button data-detach>Remove</button>`
+      ? `<img alt="Attached artwork" src="${esc(uri)}"><button data-detach>Remove</button>${uri.startsWith("data:image/png;") && models.has("LAXII") ? '<label class="ws-guide"><input type="checkbox" data-guide> Use once to guide a LAXII concept instead of replacing the artwork. Choose a 64–1024 px RGB or RGBA PNG.</label>' : ""}`
       : "";
   }
   async function submit(again?: Turn) {
     const prompt = again?.text ?? text.value.trim();
     if (!ready || busy || !prompt) return;
+    if (again?.guided && !again.conceptReady && !confirm("Use this PNG once more to guide LAXII on this device?"))
+      return;
     const id = uid(),
       source = again?.result ?? again?.source ?? project.cursor;
     const turn: Turn = {
@@ -301,10 +313,12 @@ export function mountWorkspace(
       note: "Planning…",
       retry: true,
       attachment: again?.attachment,
+      guided: again?.guided ?? !!shell.querySelector("[data-guide]:checked"),
+      conceptReady: again?.conceptReady,
     };
     if (!again && attachment) {
-      project.images[id] = attachment;
-      turn.attachment = id;
+      turn.attachment = Object.keys(project.images).find((key) => project.images[key] === attachment) || id;
+      project.images[turn.attachment] = attachment;
     }
     const control = new AbortController();
     controller = control;
@@ -312,20 +326,40 @@ export function mountWorkspace(
     project.turns.push(turn);
     block(true);
     try {
-      await persist();
+      try {
+        await persist();
+      } catch (error) {
+        project.turns.pop();
+        delete project.images[id];
+        throw error;
+      }
       if (ended) return;
       text.value = "";
       attach();
       log();
+      const savedVersion = project.cursor;
+      const savedCount = project.versions.length;
+      const savedKeys = new Set(Object.keys(project.images));
       try {
-        await execute(project, row, turn, control.signal, models, log);
+        await execute(project, row, turn, control.signal, models, log, () => persist(false));
         if (source < 0) Object.assign(draft().config, { ...prefs(), ...draft().config });
       } catch (e) {
         turn.note = control.signal.aborted ? "Stopped. Retry when ready." : String(e);
         turn.retry = true;
         for (const task of turn.steps) if (["waiting", "running"].includes(task.state)) task.state = "stopped";
       }
-      await persist();
+      try {
+        await persist();
+      } catch (error) {
+        project.cursor = savedVersion;
+        project.versions.length = savedCount;
+        for (const key of Object.keys(project.images)) if (!savedKeys.has(key)) delete project.images[key];
+        turn.note = "Could not save this revision. " + String(error);
+        turn.result = undefined;
+        turn.conceptReady = undefined;
+        turn.retry = true;
+        throw error;
+      }
     } finally {
       controller = undefined;
       if (!ended) {
@@ -337,13 +371,18 @@ export function mountWorkspace(
     }
   }
   async function stage(s: Snapshot) {
+    const old = project.cursor;
     project.cursor = project.versions.push(s) - 1;
     block(true);
     try {
       await persist();
-      preview();
+    } catch (error) {
+      project.versions.pop();
+      project.cursor = old;
+      throw error;
     } finally {
       block(false);
+      preview();
     }
   }
   async function publish() {
@@ -351,10 +390,15 @@ export function mountWorkspace(
     const name = q<HTMLInputElement>("[data-name]").value.trim();
     if (!name) throw Error("Give this companion a name.");
     const old = project.published !== undefined ? project.versions[project.published] : undefined;
-    const changes = Object.keys(s.config).filter((k) => old?.config[k] !== s.config[k]);
+    const changes = [...new Set([...Object.keys(old?.config || {}), ...Object.keys(s.config)])]
+      .filter((k) => old?.config[k] !== s.config[k])
+      .map((k) => k + " · " + (old?.config[k] || "—") + " → " + (s.config[k] || "removed"));
+    if (old?.imageKey !== s.imageKey) changes.unshift(s.imageKey ? "Use selected image" : "Use vector artwork");
+    if (old && old.name !== name) changes.unshift(old.name + " → " + name);
+    if (old && old.personality !== s.personality) changes.unshift("Personality → " + s.personality);
     const dialog = document.createElement("dialog");
     dialog.className = "ws-dialog";
-    dialog.innerHTML = `<h2>${row.petId ? "Update" : "Save"} ${esc(name)}?</h2><p>${row.petId ? "Apply the selected revision to this pet. Earlier versions stay in this session." : "Add this draft to My Companions."}</p><pre>${esc(changes.map((k) => k + " → " + s.config[k]).join("\n") || "Identity and artwork")}</pre>
+    dialog.innerHTML = `<h2>${row.petId ? "Update" : "Save"} ${esc(name)}?</h2><p>${row.petId ? "Apply the selected revision to this pet. Earlier versions stay in this session." : "Add this draft to My Companions."}</p>${s.config.follow === "yes" ? "<p>Follow uses the pointer position while your desktop pet is visible. Positions are never recorded.</p>" : ""}<pre>${esc(changes.join("\n") || "Identity and artwork")}</pre>
       <form method="dialog"><button>Cancel</button><button class="ws-gold" value="approve">Approve & save</button></form>`;
     shell.append(dialog);
     dialog.onclose = () => {
@@ -411,7 +455,7 @@ export function mountWorkspace(
     if (d.pet) return open(sessions.find((r) => r.petId === d.pet)?.id, d.pet);
     if (page !== "create" || !ready) return;
     if ("send" in d) return submit();
-    if ("attach" in d) return q<HTMLInputElement>(".ws-compose input").click();
+    if ("attach" in d) return q<HTMLInputElement>(".ws-compose input[type=file]").click();
     if ("detach" in d) return attach();
     if (d.example !== undefined) {
       text.value = examples[+d.example];
@@ -454,6 +498,7 @@ export function mountWorkspace(
     if (!draft()) return;
     const s = structuredClone(draft());
     if ("play" in d) return playSound(s.config.sound);
+    if ("music" in d) return q<HTMLInputElement>("[data-track]").click();
     if ("mute" in d) return stopSound();
     if ("concept" in d || "vector" in d) {
       s.imageKey = "vector" in d || s.imageKey === s.concept ? undefined : s.concept;
@@ -473,18 +518,25 @@ export function mountWorkspace(
         version: project.versions.length + 1,
       };
       s.files = { ...s.files, "behavior.json": manual, "motion.json": manual };
+      if (
+        s.config.rig === "yes" &&
+        (rules.motion !== draft().config.motion || rules.speed !== draft().config.speed)
+      )
+        s.files["companion.gltf"] = manual;
       if (rules.sound && rules.sound !== "none") s.files["reaction.wav"] = manual;
       else delete s.files["reaction.wav"];
       Object.assign(s.config, rules);
       return stage(s);
     }
     if ("obj" in d) download("companion.obj", new Blob([mesh(s.config)]));
+    if ("gltf" in d) download("companion.gltf", new Blob([riggedGltf(s.config)], { type: "model/gltf+json" }));
     if ("wav" in d) download("reaction.wav", makeSound(s.config.sound));
     if ("png" in d && s.concept) {
       const bytes = Uint8Array.from(atob(project.images[s.concept].split(",")[1]), (x) => x.charCodeAt(0));
       download("concept.png", new Blob([bytes], { type: "image/png" }));
     }
-    if ("export" in d)
+    if ("export" in d) download("companion-project.zip", await bundle(project));
+    if ("json" in d)
       download(
         "companion-project.json",
         new Blob([JSON.stringify(project, null, 2)], { type: "application/json" }),
@@ -509,6 +561,10 @@ export function mountWorkspace(
     if (field.files?.[0]) {
       const file = field.files[0];
       field.value = "";
+      if (field.matches("[data-track]")) {
+        if (!busy && !ended) void playTrack(file).catch(report);
+        return;
+      }
       void readPicture(file)
         .then((pic) => {
           if (!busy && !ended) attach(pic.uri);
@@ -547,7 +603,10 @@ export function mountWorkspace(
       row = { ...saved, data: undefined };
       project = JSON.parse(saved.data!);
       for (const turn of project.turns)
-        if (turn.retry && turn.note === "Planning…") turn.note = "Interrupted. Retry to continue.";
+        if (turn.retry && turn.note === "Planning…") {
+          turn.note = "Interrupted. Retry to continue.";
+          for (const step of turn.steps) if (["running", "waiting"].includes(step.state)) step.state = "stopped";
+        }
     }
     if (editId || row.petId) {
       const pet = await readPet(row.petId || editId);
@@ -574,7 +633,10 @@ export function mountWorkspace(
   }
   void init().catch((e) => {
     report(e);
-    if (text) q(".ws-log").textContent = String(e);
+    if (text && !ended) {
+      busy = false;
+      q(".ws-log").textContent = String(e);
+    }
   });
   return () => {
     ended = true;

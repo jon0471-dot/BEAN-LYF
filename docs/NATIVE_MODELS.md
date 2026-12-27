@@ -9,7 +9,7 @@ The Tauri desktop uses [bean-models](../app/src-tauri/crates/bean-models/) for l
 | LAXII | SD 1.5 text-to-image and optional image-to-image guidance through stable-diffusion.cpp | Every output is an unapproved concept. The user reviews it before adoption. |
 | GANZII | Whisper through FFmpeg for transcription and native eSpeak NG for speech and phoneme timing | Dictation with review or an optional hands-free session. Recognition quality varies significantly. No voice cloning. |
 | JAZMII | An FFmpeg camera move over an existing still picture | Deterministic 72-frame H.264 export. No video diffusion model is registered. |
-| NIIKI | A 64 × 64 height field with OBJ triangles from pixel luminance | Deterministic relief. Hidden geometry, rigs and freeform 3D generation are unavailable. |
+| NIIKI | A 64 × 64 height field with OBJ triangles from pixel luminance | The native relief route cannot infer hidden geometry. [Studio](PET_STUDIO.md) separately supports procedural OBJ and skinned glTF for its generated characters. |
 
 The older registry stores the identifier `GANGZII`. Keep stored identifiers and source record IDs intact. The native product displays `GANZII`. The former NIIKI image and video compositing role belongs to the legacy platform. A native relief export is independent of that role.
 
