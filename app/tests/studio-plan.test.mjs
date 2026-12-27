@@ -171,6 +171,22 @@ test("tap clips preserve looping motion and local GIFTZ can select a requested s
   assert.equal(p.versions[2].config.onClick, "jump");
 });
 
+test("GIFTZ receives scalar constraints for a dragon and never a list-valued schema", async () => {
+  let prompt;
+  const { run } = setup(async (_, { method, params }) => {
+    if (method.endsWith(".start")) {
+      prompt = params.prompt;
+      return { status: "accepted", request_id: "local" };
+    }
+    if (method === "chat.poll")
+      return { status: "completed", events: [{ kind: "token", text: '{"motion":"fly","studioEffect":"fire"}' }] };
+  });
+  const turn = await run("A dragon that flies and breathes fire when I click its head", ["GIFTZ"]);
+  assert.doesNotMatch(prompt, /\[|For onClick/);
+  assert.match(prompt, /"trigger":"head"/);
+  assert.match(turn.steps.find((step) => step.engine === "GIFTZ").detail, /Local code model/);
+});
+
 test("private guided concepts need consent, leave the adopted image unchanged and reuse completed work", async () => {
   const calls = [];
   const { p, run, plan } = setup(undefined, async (_, __, ref) => {

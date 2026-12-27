@@ -423,10 +423,17 @@ export async function execute(
       const rules = behavior(c);
       if (available.has("GIFTZ")) {
         try {
+          // A compact chat model can echo a schema instead of selecting one
+          // value per key. Supply scalar choices and only the needed gesture.
+          const wantsClip =
+            !rules.onClick &&
+            /\b(?:click|tap|touch)(?:s|ed|ing)?\b/i.test(t.text) &&
+            /\b(?:move|motion|animate|react|bounce|leap|celebrate|groove)\b/i.test(t.text);
+          const clip = wantsClip ? "For onClick choose jump or dance. " : "";
           const suggestion = await reason(
             "GIFTZ",
             `Compile this pet request to a flat JSON controller. Request: ${t.text}
-Output one JSON object only. Use one string per key. No arrays or functions. Use only these options: ${JSON.stringify(actions)}. onClick is an optional short response to a tap or click. Preserve these required values: ${JSON.stringify(rules)}`,
+Output one JSON object only. Use one string per key. No arrays or functions. For motion choose fly, walk, run, jump, dance, idle or sleep. For studioEffect choose fire, lightning, magic, water or none. For sound choose roar, deep, fire, magic, wings or none. For follow choose yes or no. ${clip}Preserve these required values: ${JSON.stringify(rules)}`,
             signal,
           );
           // Extract the controller only. Model descriptions, names and extra
@@ -436,12 +443,7 @@ Output one JSON object only. Use one string per key. No arrays or functions. Use
             const raw = suggestion[k];
             if (typeof raw !== "string" && typeof raw !== "number") continue;
             const v = String(raw).trim().toLowerCase();
-            const requestedClip =
-              k === "onClick" &&
-              !rules.onClick &&
-              /\b(?:click|tap|touch)(?:s|ed|ing)?\b/i.test(t.text) &&
-              /\b(?:move|motion|animate|react|bounce|leap|celebrate|groove)\b/i.test(t.text) &&
-              (v === "jump" || v === "dance");
+            const requestedClip = k === "onClick" && wantsClip && (v === "jump" || v === "dance");
             if (rules[k] === v || requestedClip) patch[k] = v;
           }
           if (!Object.keys(patch).length) throw Error("No compatible generated rule");
