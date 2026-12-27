@@ -100,6 +100,8 @@ impl View {
 #[derive(Default)]
 struct Layout {
     view: Mutex<View>,
+    #[cfg(windows)]
+    automatic: Mutex<Option<(PhysicalPosition<i32>, [u32; 2])>>,
     queued: AtomicBool,
     #[cfg(windows)]
     reflow: AtomicBool,
@@ -111,6 +113,10 @@ pub(super) fn prepare(app: &AppHandle) -> Result<(), String> {
     layout.queued.store(false, Ordering::Relaxed);
     #[cfg(windows)]
     layout.reflow.store(false, Ordering::Relaxed);
+    #[cfg(windows)]
+    if let Ok(mut last) = layout.automatic.lock() {
+        *last = None;
+    }
     *layout
         .view
         .lock()
@@ -180,6 +186,41 @@ impl WorkArea {
             limit(point.x, self.origin.x, self.size.width, size.width),
             limit(point.y, self.origin.y, self.size.height, size.height),
         )
+    }
+
+    #[cfg(windows)]
+    fn step(
+        self,
+        point: PhysicalPosition<i32>,
+        size: PhysicalSize<u32>,
+        cursor: Option<PhysicalPosition<i32>>,
+        edge: bool,
+    ) -> PhysicalPosition<i32> {
+        let mut next = point;
+        if let Some(mouse) = cursor {
+            // Stay on the chosen display. Let the user catch, drag and open the pet.
+            let inside = WorkArea {
+                origin: point,
+                size,
+                scale: self.scale,
+            }
+            .contains(mouse);
+            if self.contains(mouse) && !inside {
+                let stride = (self.scale * 28.).round() as i32;
+                let approach = |start: i32, target: i32, extent: u32| {
+                    let delta = target.saturating_sub(start.saturating_add_unsigned(extent / 2));
+                    let gap =
+                        (delta.unsigned_abs().saturating_sub(extent / 2 + 24)).min(stride as u32);
+                    start.saturating_add(delta.signum() * gap as i32)
+                };
+                next.x = approach(point.x, mouse.x, size.width);
+                next.y = approach(point.y, mouse.y, size.height);
+            }
+        }
+        if edge {
+            next.y = i32::MAX;
+        }
+        self.clamp(next, size)
     }
 
     #[cfg(windows)]
@@ -317,6 +358,45 @@ pub(super) fn restore(
     let physical = area.fit(size);
     apply_bounds(window, area.clamp(origin, physical), physical)?;
     *view = View::compact(area, size);
+    Ok(())
+}
+
+#[cfg(windows)]
+pub(super) fn follow(window: &WebviewWindow, track: bool, edge: bool) -> Result<(), String> {
+    if !window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(true) {
+        return Ok(());
+    }
+    let layout = window.state::<Layout>();
+    let Ok(mut view) = layout.view.try_lock() else {
+        return Ok(());
+    };
+    if matches!(*view, View::Chat(_)) {
+        return Ok(());
+    }
+    let pet = compact_bounds(window, &mut view)?;
+    let area = area_for(window, pet)?;
+    let mouse = if track {
+        let p = window.cursor_position().map_err(|e| e.to_string())?;
+        Some(PhysicalPosition::new(
+            p.x.round() as i32,
+            p.y.round() as i32,
+        ))
+    } else {
+        None
+    };
+    let origin = area.step(pet.origin, area.fit(pet.size), mouse, edge);
+    if origin != pet.origin {
+        window.set_position(origin).map_err(|e| e.to_string())?;
+        if let Ok(mut last) = layout.automatic.lock() {
+            *last = Some((
+                origin,
+                [
+                    pet.size.width.round() as u32,
+                    pet.size.height.round() as u32,
+                ],
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -544,6 +624,14 @@ fn persist(app: &AppHandle) -> bool {
         }
         *lock = view;
     }
+    // Autonomous movement is transient. Only remember a manual drag or resize.
+    #[cfg(windows)]
+    if let Ok(mut last) = layout.automatic.lock() {
+        if *last == Some((origin, size)) {
+            return true;
+        }
+        *last = None;
+    }
     let state = app.state::<AppState>();
     let db = match state.connection.try_lock() {
         Ok(db) => db,
@@ -593,6 +681,28 @@ mod tests {
         size: PhysicalSize::new(1920, 1040),
         scale: 1.,
     };
+
+    #[test]
+    #[cfg(windows)]
+    fn tracking_is_bounded_per_display_and_perching_respects_work_area() {
+        let size = LEFT.fit(DEFAULT_SIZE);
+        let at = PhysicalPosition::new(-1300, 30);
+        let to = |x, y| Some(PhysicalPosition::new(x, y));
+        assert_eq!(
+            LEFT.step(at, size, to(-1, -200), false),
+            PhysicalPosition::new(-1258, -12)
+        );
+        assert_eq!(LEFT.step(at, size, to(100, 300), false), at);
+        assert_eq!(LEFT.step(at, size, to(-1270, 120), false), at);
+        assert_eq!(
+            LEFT.step(at, size, None, true),
+            PhysicalPosition::new(-1300, 255)
+        );
+        assert_eq!(
+            LEFT.step(at, size, to(-1900, 700), true),
+            PhysicalPosition::new(-1342, 255)
+        );
+    }
 
     fn pet_at(x: i32, y: i32) -> Collapsed {
         Collapsed {

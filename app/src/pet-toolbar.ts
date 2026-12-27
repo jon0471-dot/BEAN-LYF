@@ -3,6 +3,7 @@ import { bindPetDrag } from "./pet-desktop";
 import { petArt } from "./pet-art";
 import { mountPetChat } from "./pet-chat";
 import { readPet, savePet } from "./pet-manager";
+import { isHeadClick, playTrack, stopSound, triggerEffect } from "./studio-effects";
 
 const icons = {
   chat: "M3 4h18v13H9l-6 4z M7 9h10M7 13h6",
@@ -21,6 +22,45 @@ export async function bindPetToolbar(surface:HTMLElement, report:(message:string
   let pet=await readPet(id);
   if(!surface.isConnected || !pet.isActive || pet.archived) return;
   const menu=surface.querySelector<HTMLElement>(".companion-menu-items")!;
+  if (pet.config.trigger === "head") {
+    // After the native drag guard, before chat and mood handlers can replace the artwork.
+    creature.addEventListener("click", event => {
+      if (!isHeadClick(event, creature)) return;
+      event.stopImmediatePropagation();
+      triggerEffect(creature);
+    }, true);
+    const test = document.createElement("button");
+    test.type = "button";
+    test.textContent = "Test head reaction";
+    test.onclick = () => triggerEffect(creature);
+    menu.prepend(test);
+  }
+  if (pet.config.danceOnBeat === "yes") {
+    const pick = document.createElement("input");
+    pick.type = "file";
+    pick.accept = "audio/*";
+    pick.hidden = true;
+    const music = document.createElement("button");
+    music.type = "button";
+    music.textContent = "Play local music…";
+    music.onclick = () => pick.click();
+    pick.onchange = async () => {
+      const file = pick.files?.[0];
+      pick.value = "";
+      if (!file) return;
+      music.textContent = "Stop music";
+      music.onclick = stopSound;
+      try {
+        await playTrack(file);
+      } catch (error) {
+        report(String(error));
+      } finally {
+        music.textContent = "Play local music…";
+        music.onclick = () => pick.click();
+      }
+    };
+    menu.prepend(music, pick);
+  }
   const row=surface.querySelector<HTMLElement>(".agent-actions")!;
   const source=surface.querySelector<HTMLElement>("[data-art-source]")!;
   const custom=!!pet.config.species || !!pet.image;

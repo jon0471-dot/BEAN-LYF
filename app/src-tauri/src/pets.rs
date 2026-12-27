@@ -163,7 +163,14 @@ fn checked(db: &Connection, id: &str, revision: i64) -> Result<PetProfile> {
     Ok(existing)
 }
 
-fn save(db: &mut Connection, mut pet: PetProfile) -> Result<PetProfile> {
+fn save(db: &mut Connection, pet: PetProfile) -> Result<PetProfile> {
+    let tx = db.transaction()?;
+    let updated = save_in(&tx, pet)?;
+    tx.commit()?;
+    Ok(updated)
+}
+
+pub(crate) fn save_in(tx: &Transaction<'_>, mut pet: PetProfile) -> Result<PetProfile> {
     let text = |v, field, limit| crate::bounded_text(v, field, limit).map_err(anyhow::Error::msg);
     pet.name = text(pet.name, "name", 48)?;
     pet.personality = text(pet.personality, "personality", 500)?;
@@ -183,7 +190,6 @@ fn save(db: &mut Connection, mut pet: PetProfile) -> Result<PetProfile> {
     let config = serde_json::to_string(&pet.config)?;
     ensure!(config.len() <= 65536, "Pet settings are too large");
     let image = pet.image.as_deref().map(decode_image).transpose()?;
-    let tx = db.transaction()?;
     let now = timestamp();
     if pet.id.is_empty() {
         ensure!(pet.revision == 0, "Invalid new pet revision");
@@ -193,7 +199,7 @@ fn save(db: &mut Connection, mut pet: PetProfile) -> Result<PetProfile> {
             params![pet.id,pet.name,pet.personality,pet.appearance,pet.accent,now])?;
         tx.execute("INSERT INTO activity(companion_id,kind,summary,created_at) VALUES(?1,'companion.created','Created in Pet Studio',?2)",params![pet.id,now])?;
     } else {
-        let current = checked(&tx, &pet.id, pet.revision)?;
+        let current = checked(tx, &pet.id, pet.revision)?;
         ensure!(!current.archived, "Restore this pet before editing");
         tx.execute("UPDATE companions SET name=?2,personality=?3,appearance=?4,accent=?5,updated_at=?6 WHERE id=?1",
             params![pet.id,pet.name,pet.personality,pet.appearance,pet.accent,now])?;
@@ -201,9 +207,7 @@ fn save(db: &mut Connection, mut pet: PetProfile) -> Result<PetProfile> {
     tx.execute("INSERT INTO pet_profiles(companion_id,config,image) VALUES (?1,?2,?3)
       ON CONFLICT(companion_id) DO UPDATE SET config=excluded.config,image=excluded.image,revision=revision+1",
       params![pet.id,config,image])?;
-    let updated = profile(&tx, &pet.id).map_err(anyhow::Error::msg)?;
-    tx.commit()?;
-    Ok(updated)
+    profile(tx, &pet.id).map_err(anyhow::Error::msg)
 }
 
 fn remove_owned(tx: &Transaction<'_>, root: &Path, id: &str) -> Result<()> {
@@ -409,12 +413,16 @@ pub(crate) async fn pet_save(
         let mut db = state.connection.lock().map_err(|_| "Database busy")?;
         save(&mut db, draft).map_err(|e| e.to_string())?
     };
+    after_save(&window, &updated);
+    Ok(updated)
+}
+
+pub(crate) fn after_save(window: &tauri::WebviewWindow, updated: &PetProfile) {
     if updated.is_active && window.label() == "main" {
         crate::refresh_floating(window.app_handle());
     } else if window.label() == "companion" {
         notify_main(window.app_handle());
     }
-    Ok(updated)
 }
 
 #[tauri::command]

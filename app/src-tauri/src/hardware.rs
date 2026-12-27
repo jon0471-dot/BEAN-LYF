@@ -89,7 +89,10 @@ fn cpu_load(start: Ticks, end: Ticks) -> Option<f64> {
         .checked_sub(start.kernel)?
         .checked_add(end.user.checked_sub(start.user)?)?;
     let active = total.checked_sub(end.idle.checked_sub(start.idle)?)?;
-    (total > 0).then(|| 100.0 * active as f64 / total as f64)
+    if total == 0 {
+        return None;
+    }
+    Some(100.0 * active as f64 / total as f64)
 }
 
 #[cfg(windows)]

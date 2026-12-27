@@ -6,7 +6,7 @@ import { bindProjects, projectsMarkup } from "./projects";
 import { bindDesktop, bindHardware, bindKnowledge, bindRecovery, desktopPageMarkup, hardwareMarkup, knowledgeMarkup, recoveryMarkup } from "./native-tools";
 import { bindCompanionControls } from "./companion-controls";
 import { mountManager, readPet, type Destination } from "./pet-manager";
-import { initPetDesktop } from "./pet-desktop";
+import { followDesktop, initPetDesktop } from "./pet-desktop";
 import { bindPetToolbar } from "./pet-toolbar";
 import { workspaceFrame, mountWorkspace } from "./workspace";
 import { installEffects } from "./studio-effects";
@@ -1786,6 +1786,8 @@ async function renderCompanionWindow(): Promise<void> {
   if (active) {
     document.title = `${active.name} · BEAN LYF`;
     bindCompanionControls(appRoot.querySelector<HTMLElement>(".companion-window")!, isDesktop);
+    if(studioPet?.id===active.id && !active.resting && typeof followDesktop==="function")
+      followDesktop(appRoot.querySelector<HTMLElement>(".companion-window")!, active.id, studioPet.config, toast);
     if(hasStudio) void bindPetToolbar(appRoot.querySelector<HTMLElement>(".companion-window")!,toast).catch(error=>toast(String(error)));
   }
 }

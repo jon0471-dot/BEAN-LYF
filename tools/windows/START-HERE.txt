@@ -14,7 +14,10 @@ folder and use the actual path to your earlier files in these commands.
 The launcher sets model paths for the child process. Add -LowMemory to request
 CPU execution from supported adapters. No models are downloaded at launch.
 
-Open Pet Manager and choose Create Pet Studio. Save the pet, make it active
+Open Create a Companion and describe a pet to RIISHE. Review the live
+preview and use Save companion, then Approve & save. Return through
+My Companions to edit a saved project. For manual editing, open Pet
+Manager and choose Create Pet Studio. Save the pet, make it active
 and choose Show on desktop. Click your pet for chat. Voice works in turns.
 Use the sliders in pet chat to choose the assistant and memory mode.
 Set After Talk to Always review to edit each transcript before sending.
