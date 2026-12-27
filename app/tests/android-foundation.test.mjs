@@ -66,21 +66,17 @@ test("mobile development binds Vite to the network only when Tauri supplies a mo
 });
 
 
-test("phone navigation exposes the focused five-destination companion workspace", () => {
-  assert.ok(mainSource.includes("const navItems"));
-  assert.ok(mainSource.includes("const mobilePrimaryNav"));
-  assert.ok(mainSource.includes('class="mobile-nav"'));
-  assert.ok(mainSource.includes('label: "Create a Companion"'));
-  assert.ok(mainSource.includes('label: "My Companions"'));
-  assert.ok(mainSource.includes('label:"Pet Manager"'));
-  assert.ok(mainSource.includes('id: "settings"'));
-  assert.ok(mainSource.includes('${mobileMoreItems.length ?'));
-  const navStart = mainSource.indexOf("const navItems:");
-  const navEnd = mainSource.indexOf("const hasStudio", navStart);
-  const primary = mainSource.slice(navStart, navEnd);
-  assert.equal((primary.match(/\{ id: "/g) || []).length, 4);
-  assert.ok(!primary.includes("pet-life"));
-  assert.ok(!primary.includes("ai-team"));
+test("desktop workspace exposes the five primary Companion Studio destinations", () => {
+  const workspaceSource = readFileSync(new URL("../src/workspace.ts", appRoot), "utf8");
+  const pages = workspaceSource.split("\n").filter(line =>
+    /^\s*\["(home|create|companions|pets|settings)"/.test(line)
+  );
+  assert.equal(pages.length, 5);
+  for (const page of ["home", "create", "companions", "pets", "settings"]) {
+    assert.ok(pages.some(line => line.includes('["' + page + '"')));
+  }
+  assert.ok(mainSource.includes("workspaceFrame(currentPage,beanLyfAppIcon,()=>pageMarkup(activeCompanion()))"));
+  assert.ok(mainSource.includes('const workspaceEnabled = hasStudio && !/Android/i.test(navigator.userAgent)'));
   assert.ok(styles.includes("@media (max-width: 680px)"));
   assert.ok(styles.includes("env(safe-area-inset-bottom)"));
   assert.ok(styles.includes(".sidebar { display: none; }"));
