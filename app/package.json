@@ -20,7 +20,8 @@
     "android:icons": "tauri icon public/branding/bean-lyf-app-icon.png"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2.0.0"
+    "@tauri-apps/api": "^2.0.0",
+    "fflate": "0.8.4"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.0.0",

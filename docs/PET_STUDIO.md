@@ -7,15 +7,31 @@ The installed app has five primary destinations. **Home** shows the active pet, 
 1. Choose **New creation**. Enter a description or select a suggestion to edit it. Attach a PNG or GIF to use as the draft's artwork. The local import limit is 4 MiB and 2,048 pixels per side. Enter submits and Shift+Enter adds a line.
 2. Try “Create a cute purple dragon named Cinder that flies, roars and breathes fire.” Expand the task log to inspect real outcomes. **Stop** interrupts the run. A retry starts from that instruction's input revision. Editing an instruction sends a new request and preserves earlier results.
 3. The vector character supports expressions, motion and click reactions. Use **Test** for its action and sound. A generated PNG is a concept until you choose **Use concept**. Choose vector artwork for articulated features. A still image does not gain a skeleton. GIF playback uses the browser decoder.
-4. Try “Change the dragon's eyes to gold”, “Make it fly faster”, “Add a lightning attack” or “Replace the old roar with a deeper one”. Use the revision selector to return to an earlier draft. Select **3D** and drag to rotate the unrigged mesh. Export OBJ, WAV, PNG and the session JSON when available. Project JSON contains instructions and embedded images. Treat it as private.
+4. Try “Change the dragon's eyes to gold”, “Make it fly faster”, “Add a lightning attack” or “Replace the old roar with a deeper one”. Use the revision selector to return to an earlier draft. Select **3D** and drag to rotate the mesh. Ask for a skeleton to enable animation and glTF export. Pause and resume the rig in the preview.
 5. Inspect **behavior.json** for motion, reaction, sound, local pointer tracking and speed. Only listed string values and speeds from 0.3 through 3 are accepted. **Validate & stage** creates a revision. The application never evaluates free-form scripts. **Sources & history** links generated assets to a task, input and revision.
 6. Name the draft and select **Save companion**. Inspect changes before **Approve & save**. The active pet updates on the desktop. Use Pet Manager to activate another saved pet. Deleting a session removes that local revision history and leaves the saved companion in place. Permanently deleting the pet also removes its linked sessions. Unlinked drafts remain independent.
 
+## Create a variation from a reference
+
+With LAXII installed, attach a static RGB or RGBA PNG, 64–1,024 pixels per side and at most 4 MiB. Check **Use once to guide a LAXII concept** before sending your instruction. The local generator uses the selected pixels for that request and returns a private PNG. The current artwork stays in place until you adopt the result. A new guided attempt needs your permission again. Without this choice the attachment becomes the draft artwork directly.
+
+The session stores your attachments and generated previews. **Export project ZIP** includes the selected revision's configuration, motion, behavior rules, sources and available artwork, sounds and 3D files. Both the archive and standalone JSON include the full project history, including private prompts and images. Store them privately. Use **Recent sessions** to resume a project or restore a previous version. A retry can reuse a finished concept after an interruption.
+
+## Interactive behavior
+
+| Request | How to try it |
+| --- | --- |
+| “Make it breathe fire when I click its head” | Click the head on vector artwork. **Test** plays the action directly. Flat images do not have separate head geometry. |
+| “Make it jump when I tap it” | Tap the preview to interrupt the normal loop with a short jump. A tap can also start a short dance. |
+| “Make it dance when I play music” | Choose **Play local track** in the 2D preview or **Play local music** in the desktop menu. Bass onsets trigger alternating steps. Stop playback from the same window. The app never records system audio or includes your track in exports. |
+| “Make it follow the mouse” | After approval, the active Windows pet follows the pointer within its display, leaving room for clicks. The preview follows within its stage. Opening chat suspends desktop movement. |
+| “Sit on the edge of the screen” | The Windows pet moves to the bottom of the work area when opened. A vector pet also takes a seated pose. Drag the pet to move it manually. |
+
 ## Runtime boundaries
 
-The workspace runs inside the installed Tauri shell. Its session record is limited to 16 MiB. Local SQLite stores revisions, task outcomes, input images and replayable configuration. Procedural assets are reconstructed for preview and export. RIISHE and GIFTZ use the installed chat model when available. Local rules handle known requests when the model is missing or its output cannot be validated. **Settings → AI routing** can select lightweight rules. LAXII generates private concepts through the installed image model. An attached picture supplies artwork directly. Pixel-guided regeneration remains available through the saved pet's portrait tools.
+The Windows workspace runs inside the installed Tauri shell. Its session record is limited to 16 MiB. Local SQLite stores revisions, task outcomes, input images and replayable configuration. Procedural assets are reconstructed for preview and export. RIISHE and GIFTZ use the installed chat model when available. Local rules handle known requests when the model is missing or its output cannot be validated. **Settings → AI routing** can select lightweight rules. Android retains its touch navigation.
 
-For this workflow JAZMII uses procedural animation and effects, NIIKI builds a low-poly OBJ, and GANGZII synthesizes short reaction sounds. These adapters are deterministic. They do not perform neural video generation, arbitrary mesh reconstruction, rigging, system-wide cursor tracking or music analysis. GIFTZ edits the companion's constrained controller only. The existing isolated project and portrait tools remain separate.
+JAZMII uses procedural animation and effects. NIIKI generates a colored low-poly OBJ and, when requested, a skinned glTF 2.0 model with six joints, or nine for a dragon. The glTF embeds a looping animation for the selected motion. The rig is specific to the built-in geometry. GANGZII synthesizes short reaction sounds. GIFTZ edits the validated controller. Arbitrary scripts, automatic rigging of uploaded meshes and neural video generation are outside this runtime.
 
 For an installed-model acceptance run set the existing [runtime paths](NATIVE_MODELS.md), set `BEAN_STUDIO_MODELS=1`, then run the WebView2 test below. This additionally requires the model planner, PNG generation and compatible model-produced behavior rules. All tests use disposable profiles.
 

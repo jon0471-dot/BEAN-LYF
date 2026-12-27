@@ -109,14 +109,27 @@ export async function readPicture(file: File): Promise<Picture> {
 }
 
 type Reply = { status: string; request_id?: string; error?: string; events?: { kind: string; data_uri?: string }[] };
-export async function generate(draft: PetProfile, cancelled: () => boolean) {
+// The caller supplies a PNG only after consent for this invocation. Never infer it from draft.image.
+export async function generate(draft: PetProfile, cancelled: () => boolean, referenceUri?: string) {
+  if (cancelled()) throw new Error("Generation stopped.");
   const request = (method: string, params: Record<string, unknown>) => invoke<Reply>("riishe_request", { method, params });
-  const started = await request("image.generate.start", {
-    companion_id: "studio-draft", preview_only: true, name: draft.name.trim() || "Bean",
+  const brief = {
+    companion_id: "studio-draft", name: draft.name.trim() || "Bean",
     appearance: draft.config.appearanceBrief?.trim() || summarize(draft.config),
     style: "Charming illustrated mascot, full figure, centered, clean silhouette, soft highlights",
     width: 512, height: 512, steps: 20, seed: crypto.getRandomValues(new Uint32Array(1))[0] >>> 1,
-  });
+  };
+  let started: Reply;
+  if (referenceUri !== undefined) {
+    const prefix = "data:image/png;base64,";
+    if (!referenceUri.startsWith(prefix) || referenceUri.length > prefix.length + Math.ceil(maxBytes / 3) * 4
+      || !imagePattern.test(referenceUri)) throw new Error("Choose a PNG reference up to 4 MiB.");
+    started = await invoke<Reply>("reference_generate", {
+      request: brief, pngBase64: referenceUri.slice(prefix.length), consent: true, previewOnly: true,
+    });
+  } else {
+    started = await request("image.generate.start", { ...brief, preview_only: true });
+  }
   if (started.status !== "accepted" || !started.request_id) throw new Error(started.error || "LAXII is unavailable.");
   const args = { request_id: started.request_id };
   const deadline = Date.now() + 450_000;
@@ -124,9 +137,14 @@ export async function generate(draft: PetProfile, cancelled: () => boolean) {
     let uri: string | undefined;
     while (!cancelled() && Date.now() < deadline) {
       const reply = await request("image.poll", args);
+      if (cancelled()) break;
       // The worker can emit its last event just before the job status changes.
       uri ??= reply.events?.find(e => e.kind === "preview")?.data_uri;
-      if (reply.status === "completed" && uri) return await decodePicture(uri);
+      if (reply.status === "completed" && uri) {
+        const picture = await decodePicture(uri);
+        if (cancelled()) break;
+        return picture;
+      }
       if (reply.status !== "running") throw new Error(reply.error || "No preview was produced.");
       await new Promise(resolve => setTimeout(resolve, 350));
     }

@@ -445,6 +445,22 @@ body:has(.bean-workspace) {
 .ws-info {
   padding: 18px 0 0;
 }
+.ws-guide,
+.ws-track small,
+.ws-info > small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 6px 0 10px;
+}
+.ws-guide input {
+  accent-color: #d6b77a;
+  vertical-align: middle;
+}
+.ws-track {
+  margin-top: 12px;
+}
 .bean-workspace .ws-info input {
   font-size: 19px;
   font-weight: 600;

@@ -18,8 +18,31 @@ struct Chat {
 enum Input {
     Text(Chat),
     Image(ImageRequest, Option<Vec<u8>>),
-    Preview(ImageRequest),
+    Preview(ImageRequest, Option<Vec<u8>>),
 }
+
+impl Input {
+    fn image(mut params: Value, reference: Option<Vec<u8>>) -> anyhow::Result<Self> {
+        let preview = params
+            .as_object_mut()
+            .and_then(|obj| obj.remove("preview_only"))
+            .map(serde_json::from_value::<bool>)
+            .transpose()?
+            .unwrap_or(false);
+        let request: ImageRequest = serde_json::from_value(params)?;
+        request.validate().map_err(anyhow::Error::msg)?;
+        if preview {
+            ensure!(
+                request.width <= 512 && request.height <= 512,
+                "Invalid preview request"
+            );
+            Ok(Self::Preview(request, reference))
+        } else {
+            Ok(Self::Image(request, reference))
+        }
+    }
+}
+
 pub(super) struct Work {
     pub id: String,
     input: Input,
@@ -89,28 +112,11 @@ impl Engine {
         &self,
         tx: &tokio::sync::mpsc::Sender<Work>,
         method: &str,
-        mut p: Value,
+        p: Value,
         reference: Option<Vec<u8>>,
     ) -> anyhow::Result<Value> {
         let (specialist, cid, proposal, input) = if method == "image.generate.start" {
-            let preview = p
-                .as_object_mut()
-                .and_then(|obj| obj.remove("preview_only"))
-                .map(serde_json::from_value::<bool>)
-                .transpose()?
-                .unwrap_or(false);
-            let request: ImageRequest = serde_json::from_value(p)?;
-            request.validate().map_err(anyhow::Error::msg)?;
-            let input = if preview {
-                ensure!(
-                    reference.is_none() && request.width <= 512 && request.height <= 512,
-                    "Invalid preview request"
-                );
-                Input::Preview(request)
-            } else {
-                Input::Image(request, reference)
-            };
-            ("LAXII".to_owned(), None, None, input)
+            ("LAXII".to_owned(), None, None, Input::image(p, reference)?)
         } else {
             identifier(&p, "conversation_id")?;
             let chat: Chat = serde_json::from_value(p)?;
@@ -252,10 +258,13 @@ impl Engine {
         }
         let outcome = match input {
             Input::Text(chat) => self.text(&id, chat, model_id, &cancel),
-            Input::Preview(request) => self.registry.image_preview(&request, &cancel).map(|png| {
-                let uri = format!("data:image/png;base64,{}", STANDARD.encode(png));
-                self.event(&id, json!({"kind":"preview","data_uri":uri}));
-            }),
+            Input::Preview(request, reference) => self
+                .registry
+                .image_preview_with_reference(&request, reference.as_deref(), &cancel)
+                .map(|png| {
+                    let uri = format!("data:image/png;base64,{}", STANDARD.encode(png));
+                    self.event(&id, json!({"kind":"preview","data_uri":uri}));
+                }),
             Input::Image(request, reference) => {
                 self.event(
                     &id,
@@ -386,6 +395,30 @@ fn review_is_strict_and_does_not_apply_model_output() {
     value["command"] = "run".into();
     assert!(draft(&value.to_string()).is_err());
     assert!(draft("not json").is_err());
+}
+
+#[test]
+fn guided_preview_keeps_pixels_out_of_public_params_and_gallery_jobs() {
+    let mut params = json!({"companion_id":"studio-draft","name":"Pip","appearance":"Green fox"});
+    let pixels = vec![1, 2, 3];
+    let guided = |p| Input::image(p, Some(pixels.clone()));
+    assert!(matches!(
+        guided(params.clone()),
+        Ok(Input::Image(_, Some(_)))
+    ));
+    params["preview_only"] = true.into();
+    assert!(matches!(guided(params.clone()), Ok(Input::Preview(_, Some(png))) if png == pixels));
+    assert!(matches!(
+        Input::image(params.clone(), None),
+        Ok(Input::Preview(_, None))
+    ));
+    for key in ["png_base64", "reference", "path", "consent"] {
+        let mut invalid = params.clone();
+        invalid[key] = "unexpected".into();
+        assert!(Input::image(invalid, None).is_err());
+    }
+    params["height"] = 576.into();
+    assert!(guided(params).is_err());
 }
 
 #[test]

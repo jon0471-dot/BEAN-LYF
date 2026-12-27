@@ -79,12 +79,14 @@ export function makeSound(name: string): Blob {
 }
 
 let active: (() => void) | undefined;
+let stopTrack: (() => void) | undefined;
 export function stopSound() {
   active?.();
+  stopTrack?.();
 }
 
 export async function playSound(name: string) {
-  stopSound();
+  active?.();
   if (!name || name === "none") return;
   const pcm = samples(name);
   const context = new AudioContext();
@@ -121,6 +123,101 @@ export async function playSound(name: string) {
   }
 }
 
+const surfaces = ":is(#floating-creature, [data-studio-trigger])";
+
+function animateBeats(audio: HTMLAudioElement, context: AudioContext, analyser: AnalyserNode) {
+  analyser.fftSize = 1024;
+  analyser.smoothingTimeConstant = 0.2;
+  analyser.maxDecibels = -10;
+  let reset = 0;
+  const dancers = new Set<HTMLElement>();
+  function clearStep() {
+    window.clearTimeout(reset);
+    for (const body of dancers) delete body.dataset.step;
+    dancers.clear();
+  }
+  // Detect rising bass transients against the track's recent level. Skip DC.
+  const bins = new Uint8Array(Math.max(2, Math.ceil((220 * analyser.fftSize) / context.sampleRate)));
+  let average = 0,
+    lastBeat = -Infinity,
+    high = false,
+    left = false;
+  function listen(now: number) {
+    frame = window.requestAnimationFrame(listen);
+    if (audio.paused || audio.ended || context.state !== "running") {
+      clearStep();
+      return;
+    }
+    analyser.getByteFrequencyData(bins);
+    let energy = 0;
+    for (let i = 1; i < bins.length; i++) energy += (bins[i] / 255) ** 3;
+    energy /= bins.length - 1;
+    const above = energy > Math.max(0.03, average * 1.25);
+    average += (energy - average) * 0.1;
+    const onset = above && !high;
+    high = above;
+    if (!onset || now - lastBeat < 270) return;
+    lastBeat = now;
+    left = !left;
+    clearStep();
+    for (const body of document.querySelectorAll<HTMLElement>(
+      `${surfaces} .studio-body[data-dance-on-beat=true]`,
+    )) {
+      if (body.closest('.studio-paused, .low-resource, [data-state="sleeping"]') || body.dataset.move === "sleep")
+        continue;
+      body.dataset.step = left ? "left" : "right";
+      dancers.add(body);
+    }
+    reset = window.setTimeout(clearStep, 250);
+  }
+  let frame = window.requestAnimationFrame(listen);
+  return () => {
+    window.cancelAnimationFrame(frame);
+    clearStep();
+  };
+}
+
+// Stream only the chosen local file. Neither the file nor its URL goes into the project.
+export async function playTrack(file: File): Promise<void> {
+  const audioFile =
+    file.type.startsWith("audio/") || (!file.type && /\.(mp3|ogg|wav|m4a|flac|aac)$/i.test(file.name));
+  if (!file.size || !audioFile) throw new Error("Choose a local audio file.");
+  stopTrack?.();
+  const audio = new Audio();
+  const context = new AudioContext();
+  let url: string | undefined, startup: number | undefined;
+  let finish: (() => void) | undefined, cleanup: (() => void) | undefined;
+  try {
+    url = URL.createObjectURL(file);
+    audio.src = url;
+    const analyser = context.createAnalyser();
+    context.createMediaElementSource(audio).connect(analyser);
+    analyser.connect(context.destination);
+    await new Promise<void>((resolve, reject) => {
+      finish = stopTrack = resolve;
+      audio.onended = () => resolve();
+      audio.onerror = () => reject(new Error("This audio file could not be played."));
+      startup = window.setTimeout(() => reject(new Error("Music playback stalled.")), 10000);
+      Promise.all([context.resume(), audio.play()])
+        .then(() => {
+          window.clearTimeout(startup);
+          if (stopTrack === finish) cleanup = animateBeats(audio, context, analyser);
+        })
+        .catch(reject);
+    });
+  } finally {
+    if (stopTrack === finish) stopTrack = undefined;
+    window.clearTimeout(startup);
+    cleanup?.();
+    audio.onended = audio.onerror = null;
+    audio.pause();
+    audio.removeAttribute("src");
+    audio.load();
+    if (url) URL.revokeObjectURL(url);
+    if (context.state !== "closed") void context.close();
+  }
+}
+
 const bursts = new Map([
   [
     "fire",
@@ -143,9 +240,41 @@ const bursts = new Map([
 function bodyIn(container: HTMLElement) {
   return container.matches(".studio-body") ? container : container.querySelector<HTMLElement>(".studio-body");
 }
+
+export function isHeadClick(event: MouseEvent, container: HTMLElement) {
+  const body = bodyIn(container);
+  if (event.defaultPrevented || body?.dataset.trigger !== "head" || !(event.target instanceof Element))
+    return false;
+  // Native dragging captures pointers on the button. Re-test the painted SVG under the pointer.
+  const hit = event.target === container ? document.elementFromPoint?.(event.clientX, event.clientY) : event.target;
+  const head = hit?.closest(".wyrm-head, .pet-head");
+  return !!head && body.contains(head);
+}
+
+const clips = new WeakMap<HTMLElement, Animation>();
 export function triggerEffect(container: HTMLElement) {
   const body = bodyIn(container);
   if (!body || body.closest(".studio-paused")) return;
+  const clip = body.dataset.clip;
+  if ((clip === "dance" || clip === "jump") && body.animate) {
+    clips.get(body)?.cancel();
+    const speed = Math.max(0.3, Math.min(3, parseFloat(body.style.getPropertyValue("--beat")) || 1));
+    const frames =
+      clip === "jump"
+        ? ["none", "scale(1.1,.88) translateY(4%)", "translateY(-18%) rotate(4deg)", "scale(1.05,.94)", "none"]
+        : ["none", "rotate(-12deg) translateY(-5%)", "none", "rotate(12deg) translateY(-5%)", "none"];
+    clips.set(
+      body,
+      body.animate(
+        frames.map((transform) => ({ transform })),
+        {
+          duration: speed * 800,
+          iterations: clip === "dance" ? 3 : 1,
+          easing: "ease-in-out",
+        },
+      ),
+    );
+  }
   const shape = bursts.get(body.dataset.attack ?? "");
   if (shape) {
     body.querySelector(".studio-burst")?.remove();
@@ -162,9 +291,10 @@ export function triggerEffect(container: HTMLElement) {
 
 export function installEffects(root: HTMLElement) {
   const click = (e: MouseEvent) => {
-    const container =
-      e.target instanceof Element && e.target.closest<HTMLElement>("#floating-creature, [data-studio-trigger]");
-    if (container && !e.defaultPrevented) triggerEffect(container);
+    const container = e.target instanceof Element && e.target.closest<HTMLElement>(surfaces);
+    if (!container || e.defaultPrevented) return;
+    if (bodyIn(container)?.dataset.trigger === "head" && !isHeadClick(e, container)) return;
+    triggerEffect(container);
   };
   const move = (e: PointerEvent) => {
     root
@@ -186,10 +316,12 @@ export function installEffects(root: HTMLElement) {
   root.addEventListener("click", click);
   root.addEventListener("pointermove", move);
   document.addEventListener("visibilitychange", hide);
+  window.addEventListener("pagehide", stopSound);
   return () => {
     root.removeEventListener("click", click);
     root.removeEventListener("pointermove", move);
     document.removeEventListener("visibilitychange", hide);
+    window.removeEventListener("pagehide", stopSound);
     stopSound();
   };
 }

@@ -53,6 +53,15 @@ function imported(uri: string, config: PetProfile["config"], state: string): str
     <img alt="" draggable="false" src="${uri}" style="width:${frames * 100}%;${playback}"></span>`;
 }
 
+// Draw the ledge between the torso and the feet so the paws hang over its lip.
+function ledge(x: number, y: number) {
+  return `<g class="studio-ledge" transform="translate(${x} ${y})" stroke="none">
+    <rect x="-96" y="-5" width="192" height="15" rx="6" fill="#564037"/>
+    <rect x="-96" y="-7" width="192" height="8" rx="4" fill="#d0a677"/>
+    <ellipse cy="-4" rx="47" ry="6" fill="#23172d" opacity=".28"/>
+  </g>`;
+}
+
 let sequence = 0;
 function character(pet: PetProfile, state: string): string {
   const c = { ...baseLook(pet.config.species), ...pet.config };
@@ -105,6 +114,8 @@ function character(pet: PetProfile, state: string): string {
     : `<ellipse cy="74" rx="${c.body === "Slender" ? 26 : c.body === "Plump" ? 49 : 39}" ry="43" fill="${outfit}"/>`;
   const size = clamp(c.height, 65, 100, 100) / 100;
   const scale = clamp(c.proportion, 78, 112, 100) / 100;
+  const feet = side(`<ellipse cx="22" cy="117" rx="18" ry="12" fill="${shell}"/><ellipse cx="22" cy="117" rx="18" ry="12" fill="${shade}"/>`);
+  const seated = c.perch === "edge";
   return `<svg viewBox="0 0 260 260" aria-hidden="true">
     <defs>
       <radialGradient id="${id}-shell" cx=".38" cy=".28" r=".82">
@@ -115,9 +126,10 @@ function character(pet: PetProfile, state: string): string {
     <g transform="translate(130 236) scale(${size}) translate(0 -129)">
       <g class="pet-tail">${tail}</g>
       <g class="pet-wings">${side(wings)}</g>
-      ${side(`<ellipse cx="22" cy="117" rx="18" ry="12" fill="${shell}"/><ellipse cx="22" cy="117" rx="18" ry="12" fill="${shade}"/>`)}
+      ${seated ? "" : feet}
       ${side(`<ellipse cx="46" cy="70" rx="12" ry="24" transform="rotate(${state === "excited" ? -37 : 26} 46 70)" fill="${shell}"/>`)}
       ${body}${trim}
+      ${seated ? ledge(0, 109) + side(`<ellipse cx="25" cy="116" rx="15" ry="20" fill="${shell}"/><ellipse cx="25" cy="121" rx="9" ry="8" fill="${accent}"/>`) : ""}
       <g transform="scale(${scale})"><g class="pet-head">
         ${c.species === "Alien" || metal ? `<path d="M0 -42V-73" stroke="${skin}" stroke-width="7"/><circle cy="-76" r="9" fill="${accent}"/><circle cx="-2" cy="-79" r="3" fill="white"/>` : ""}
         ${locks}${side(ears)}${side(horns)}
@@ -136,7 +148,7 @@ function character(pet: PetProfile, state: string): string {
   </svg>`;
 }
 
-function dragon(c: PetProfile["config"]) {
+function dragon(c: PetProfile["config"], emotion: string) {
   const skin=color(c.body,color(c.skin,"#9263ce")), iris=color(c.eyes,color(c.eyeColor,"#edc679"));
   const wing='<path class="wyrm-wing" d="M86 130Q66 71 6 77Q27 91 11 117Q39 108 43 134Q62 119 86 144Z M12 81Q47 85 67 126 M18 114Q43 101 68 126" />';
   const eye='<g class="wyrm-eye"><ellipse rx="12" ry="16" fill="#23172d"/><ellipse rx="9" ry="12" fill="'+iris+'"/><ellipse rx="4" ry="10" fill="#15111b"/><circle cx="-4" cy="-6" r="4" fill="white" stroke="none"/></g>';
@@ -148,14 +160,23 @@ function dragon(c: PetProfile["config"]) {
     <ellipse cx="110" cy="160" rx="27" ry="34" fill="#f6dca5"/>
     <path fill="none" stroke-opacity=".35" d="M85 156Q110 166 135 156M86 171Q110 181 134 171"/>
     <ellipse cx="72" cy="147" rx="14" ry="20"/><ellipse cx="148" cy="147" rx="14" ry="20"/>
-    <ellipse cx="80" cy="185" rx="19" ry="15"/><ellipse cx="140" cy="185" rx="19" ry="15"/>
+    ${c.perch === "edge" ? ledge(110, 181) + `
+      <ellipse cx="83" cy="190" rx="17" ry="21"/><ellipse cx="137" cy="190" rx="17" ry="21"/>
+      <g stroke="none" fill="#f6dca5"><ellipse cx="83" cy="195" rx="10" ry="9"/><ellipse cx="137" cy="195" rx="10" ry="9"/></g>`
+      : '<ellipse cx="80" cy="185" rx="19" ry="15"/><ellipse cx="140" cy="185" rx="19" ry="15"/>'}
+    <g class="wyrm-head">
     <path d="M64 95Q35 90 31 50L76 68M156 95Q185 90 189 50L144 68"/>
     <path fill="#efd693" d="M88 53Q59 54 57 13Q75 37 95 34M132 53Q161 54 163 13Q145 37 125 34"/>
     <path d="M49 87Q48 32 110 32Q172 32 171 87Q180 134 110 134Q40 134 49 87"/>
     <path fill="#fff" opacity=".32" d="M89 51l9 7 8-7M114 51l9 7 8-7M101 64l9 7 9-7M102 40l8 6 8-6"/>
     <g transform="translate(81 87)">${eye}</g><g transform="translate(139 87)">${eye}</g>
     <g stroke="none" fill="#ffba99" opacity=".62"><ellipse cx="68" cy="107" rx="11" ry="5"/><ellipse cx="152" cy="107" rx="11" ry="5"/></g>
-    <path class="pet-art-mouth" d="M98 111Q110 130 122 111Z" fill="#703346"/>
+    ${emotion === "sad" ? '<path d="M96 70L74 79M124 70L146 79M99 119Q110 106 121 119" fill="none" stroke-linecap="round"/>' :
+      emotion === "speaking" || emotion === "excited" ? '<g class="pet-art-mouth"><ellipse cx="110" cy="116" rx="13" ry="11" fill="#703346"/><path d="M102 121Q110 116 118 121Q110 128 102 121" fill="#ff869c" stroke="none"/></g>' :
+      emotion === "thinking" || emotion === "listening" ? '<ellipse cx="110" cy="115" rx="5" ry="4" fill="#703346"/>' :
+      emotion === "happy" ? '<path class="pet-art-mouth" d="M90 109Q110 138 130 109Q110 119 90 109" fill="#703346"/>' :
+      '<path class="pet-art-mouth" d="M98 111Q110 130 122 111Z" fill="#703346"/>'}
+    </g>
   </svg>`;
 }
 
@@ -165,12 +186,14 @@ export function petArt(pet: PetProfile, state = "idle"): string {
   const animation = ["Float", "Sway", "Bounce", "Still"].includes(c.animation) ? c.animation : "Float";
   const backdrop = ["Halo", "Bubble"].includes(c.background) ? c.background : "None";
   const fx = ["Stars", "Fireflies", "Glow"].includes(c.effect) ? c.effect : "None";
-  const art = pet.image && imagePattern.test(pet.image) ? imported(pet.image, c, emotion) : c.studioDragon==="yes" ? dragon(c) : character(pet, emotion);
+  const art = pet.image && imagePattern.test(pet.image) ? imported(pet.image, c, emotion) : c.studioDragon==="yes" ? dragon(c,emotion) : character(pet, emotion);
   const token=(value:string)=>/^[a-z]{1,12}$/.test(value || "") ? value : "";
   const speed = Math.max(.3, Math.min(3, Number(c.speed) || 1));
+  const move = c.danceOnBeat === "yes" && c.motion === "dance" ? "idle" : token(c.motion);
   const symbol = ({thinking:"•••", sleeping:"Zz", excited:"✦", listening:"❩❩", happy:"♥", sad:"☂", speaking:"♫"} as Record<string, string>)[emotion];
   return `<span class="pet-art" role="img" aria-label="${emotion} pet" data-state="${emotion}" data-motion="${animation}" data-back="${backdrop}" data-effect="${fx}" style="--pet-tint:${color(pet.accent, "#c99b52")}">
-    <span class="pet-motion"><span class="studio-body" data-move="${token(c.motion)}" data-attack="${token(c.studioEffect || c.effect)}" data-sfx="${token(c.sound)}" data-follow="${c.follow==="yes"}" style="--beat:${1/speed}s">${art}</span></span>${symbol ? `<span class="pet-signal">${symbol}</span>` : ""}
+    <span class="pet-motion"><span class="studio-body" data-move="${move}" data-attack="${token(c.studioEffect || c.effect)}" data-sfx="${token(c.sound)}" data-follow="${c.follow==="yes"}"
+      data-trigger="${c.trigger === "head" ? "head" : "body"}" data-clip="${token(c.onClick)}" data-dance-on-beat="${c.danceOnBeat === "yes"}" style="--beat:${1/speed}s">${art}</span></span>${symbol ? `<span class="pet-signal">${symbol}</span>` : ""}
     ${fx === "Stars" || fx === "Fireflies" ? '<i></i><i></i><i></i>' : ""}
   </span>`;
 }

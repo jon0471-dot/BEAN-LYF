@@ -204,6 +204,37 @@ pub(crate) fn pet_desktop_update(app: AppHandle, action: Action) -> Result<(), S
     Ok(())
 }
 
+// Only the approved active profile can enable tracking. There is no API for
+// returning pointer coordinates to the webview or specifying a target point.
+#[cfg(windows)]
+#[tauri::command]
+pub(crate) fn pet_desktop_step(window: tauri::WebviewWindow, id: String) -> Result<(), String> {
+    if window.label() != "companion" {
+        return Err("Open the desktop pet first.".into());
+    }
+    let state = window.state::<AppState>();
+    let (track, edge) = {
+        let Ok(db) = state.connection.try_lock() else {
+            return Ok(());
+        };
+        db.query_row("SELECT json_extract(p.config,'$.follow') IS 'yes', json_extract(p.config,'$.perch') IS 'edge'
+             FROM pet_profiles p JOIN companions c ON c.id=p.companion_id
+             WHERE c.is_active=1 AND c.id=?1 AND p.archived=0 AND p.hidden=0",
+             [id], |row|Ok((row.get::<_,bool>(0)?,row.get::<_,bool>(1)?)))
+            .optional().map_err(|e|e.to_string())?.unwrap_or_default()
+    };
+    if track || edge {
+        companion_window::follow(&window, track, edge)?;
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+pub(crate) fn pet_desktop_step() -> Result<(), String> {
+    Err("Desktop movement requires Windows.".into())
+}
+
 #[cfg(not(windows))]
 #[tauri::command]
 pub(crate) fn pet_desktop_settings(_app: AppHandle) -> Result<(), String> {
