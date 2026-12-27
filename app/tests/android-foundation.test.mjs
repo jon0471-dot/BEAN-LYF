@@ -68,7 +68,8 @@ test("mobile development binds Vite to the network only when Tauri supplies a mo
 
 test("desktop workspace exposes the five primary Companion Studio destinations", () => {
   const workspaceSource = readFileSync(new URL("src/workspace.ts", appRoot), "utf8");
-  const pages = [...workspaceSource.matchAll(/\[\s*"(home|create|companions|pets|settings)"\s*,/g)].map(match => match[1]);
+  const pagesBlock = workspaceSource.slice(workspaceSource.indexOf("const pages = ["), workspaceSource.indexOf("const esc ="));
+  const pages = [...pagesBlock.matchAll(/\[\s*"(home|create|companions|pets|settings)"\s*,/g)].map(match => match[1]);
   assert.equal(pages.length, 5);
   for (const page of ["home", "create", "companions", "pets", "settings"]) {
     assert.ok(pages.some(line => line.includes('["' + page + '"')));
