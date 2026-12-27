@@ -67,7 +67,7 @@ test("mobile development binds Vite to the network only when Tauri supplies a mo
 
 
 test("desktop workspace exposes the five primary Companion Studio destinations", () => {
-  const workspaceSource = readFileSync(new URL("../src/workspace.ts", appRoot), "utf8");
+  const workspaceSource = readFileSync(new URL("src/workspace.ts", appRoot), "utf8");
   const pages = workspaceSource.split("\n").filter(line =>
     /^\s*\["(home|create|companions|pets|settings)"/.test(line)
   );
