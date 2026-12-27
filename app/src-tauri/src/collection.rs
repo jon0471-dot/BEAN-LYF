@@ -66,7 +66,8 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         id: "nori",
         name: "Nori",
-        appearance: "A little dusk fox with oversized ears, a cream muzzle and a crescent-tipped tail.",
+        appearance:
+            "A little dusk fox with oversized ears, a cream muzzle and a crescent-tipped tail.",
         personality: "Clever, affectionate and quietly mischievous",
         purpose: "Bring curiosity and playful company to the desktop",
         description: "A moonlit fox with a pocketful of secrets.",
@@ -86,7 +87,8 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         id: "cinder",
         name: "Cinder",
-        appearance: "A young phoenix with ember-orange feathers, a golden crest and a curling flame plume.",
+        appearance:
+            "A young phoenix with ember-orange feathers, a golden crest and a curling flame plume.",
         personality: "Brave, enthusiastic and encouraging",
         purpose: "Celebrate fresh starts and small wins",
         description: "A little flame that never gives up.",
@@ -96,7 +98,8 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         id: "puddle",
         name: "Puddle",
-        appearance: "A round aqua axolotl with frilled coral gills, tiny feet and bright curious eyes.",
+        appearance:
+            "A round aqua axolotl with frilled coral gills, tiny feet and bright curious eyes.",
         personality: "Soft-hearted, curious and playful",
         purpose: "Keep the workspace calm and cheerful",
         description: "A pocket-sized splash of happiness.",
@@ -106,7 +109,8 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         id: "pebble",
         name: "Pebble",
-        appearance: "A small friendly stone golem with rounded rock plates, moss freckles and a glowing chest crystal.",
+        appearance:
+            "A small friendly stone golem with rounded rock plates, moss freckles and a glowing chest crystal.",
         personality: "Steady, loyal and thoughtful",
         purpose: "Offer grounded company during focused work",
         description: "A sturdy little friend with a bright heart.",
@@ -116,7 +120,8 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         id: "orbit",
         name: "Orbit",
-        appearance: "A floating midnight jelly with a translucent bell, starry freckles and ribbon-like tentacles.",
+        appearance:
+            "A floating midnight jelly with a translucent bell, starry freckles and ribbon-like tentacles.",
         personality: "Wonder-filled, gentle and observant",
         purpose: "Bring a little cosmic wonder to the desktop",
         description: "A tiny visitor from a very kind galaxy.",
@@ -126,7 +131,8 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         id: "fable",
         name: "Fable",
-        appearance: "A small tawny owl with a heart-shaped face, soft feather tufts and round spectacles.",
+        appearance:
+            "A small tawny owl with a heart-shaped face, soft feather tufts and round spectacles.",
         personality: "Wise, curious and softly humorous",
         purpose: "Keep thoughtful company while you learn",
         description: "A tiny librarian of curious things.",
@@ -136,7 +142,8 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         id: "coral",
         name: "Coral",
-        appearance: "A baby sea dragon with teal scales, fin-like ears, pearl freckles and a flowing fin tail.",
+        appearance:
+            "A baby sea dragon with teal scales, fin-like ears, pearl freckles and a flowing fin tail.",
         personality: "Adventurous, friendly and expressive",
         purpose: "Add a splash of adventure to the day",
         description: "A little ocean explorer from a hidden reef.",
