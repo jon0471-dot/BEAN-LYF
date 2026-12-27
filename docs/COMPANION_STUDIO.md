@@ -1,48 +1,36 @@
 # BEAN LYF Companion Studio
 
-## Purpose
+## Workspace
 
-The Companion Studio is the main character-creation workspace in BEAN LYF. It uses a Codex-inspired layout: a project/workflow rail, one RIISHE conversation surface, and a contextual creation inspector.
+The installed desktop app uses a five-destination workspace: Home, Create a Companion, My Companions, Pet Manager and Settings. The creation workspace is conversation-first and keeps the project rail, RIISHE conversation, live preview and review/publish controls together.
 
-## Main navigation
+## Creation lifecycle
 
-The primary application navigation is intentionally limited to:
+1. Start a new creation and describe the companion to RIISHE.
+2. Review the task log and each resulting project revision. The workflow supports retrying an interrupted/failed task from its recorded input.
+3. Refine the validated draft with another instruction, inspect previous revisions, and review the live companion preview.
+4. Inspect the constrained behaviour configuration before staging changes. The controller accepts validated fields rather than executing arbitrary user code.
+5. Select Save companion and explicitly approve the proposed changes. Publishing links the session to a saved companion; the native transaction checks the expected session and pet revisions.
+6. Return through My Companions to continue an existing saved pet project. Pet Manager remains the place for detailed pet management.
 
-1. Home
-2. Create a Companion
-3. My Companions
-4. Pet Manager (native desktop)
-5. Settings
+Session records, revision history and publish operations use the local SQLite database. Session updates use revision checks to reject stale writes; publishing and companion updates are committed atomically.
 
-Former specialist, library, project, and pet-life screens remain internal routes or existing subsystems; they are not primary navigation destinations in this redesign.
+## Creative engine boundaries
 
-## Creation workflow implemented in this milestone
+The workspace uses the configured local routing and validated adapters:
 
-1. The user describes a creature or character to RIISHE.
-2. RIISHE responds using the configured local conversation route.
-3. The user asks RIISHE to prepare an identity proposal.
-4. The user reviews the name, appearance, personality, purpose, and accent.
-5. The user explicitly approves or discards the proposal.
-6. Approved identities are saved using the existing companion persistence path and appear in My Companions.
+- RIISHE plans the request and coordinates the workflow. The local conversation model is used when configured; deterministic rules cover supported requests when the model is unavailable or its output cannot be validated.
+- LAXII can generate a local visual concept when a compatible image model is configured. An imported reference image remains distinct from generated artwork.
+- JAZMII provides the implemented procedural motion/effect path; it is not general neural video generation.
+- NIIKI exports a procedural, unrigged OBJ mesh; this is not general-purpose 3D reconstruction or character rigging.
+- GANGZII provides the implemented bounded reaction-sound synthesis/export path; it is not music composition or audio understanding.
+- GIFTZ edits the supported constrained behaviour configuration; it does not execute arbitrary generated scripts.
 
-The right inspector mirrors the pending identity proposal. It labels proposals as text identity drafts, not generated artwork.
+The preview and export controls expose only outputs that the configured local adapters actually produce.
 
-## Specialist capability boundaries
+## Original companion roster
 
-The inspector reports the repository's current capabilities rather than implying that every specialist is a fully autonomous media generator:
-
-- RIISHE: local conversation and identity proposal workflow.
-- LAXII: portrait generation/preview only when the local image model and route are configured.
-- GIFTZ: local coding assistance through the configured text route; sandboxed generated-code execution is not implied.
-- JAZMII: deterministic camera-motion export; this is not general character animation or full neural video synthesis.
-- NIIKI: relief-mesh export from portrait imagery; this is not general 3D character generation or rigging.
-- GANGZII: existing speech/voice utilities; autonomous sound-effect generation is not implied.
-
-Unconnected generation functions must remain visibly unavailable until an implementation returns validated assets.
-
-## Built-in character roster
-
-The local 2D preset catalog now contains fourteen original characters:
+The local free-creature preset catalogue contains fourteen original characters:
 
 | Character | Concept |
 |---|---|
@@ -61,12 +49,16 @@ The local 2D preset catalog now contains fourteen original characters:
 | Fable | Little owl |
 | Coral | Baby sea dragon |
 
-Each new preset has a locally bundled SVG illustration. Preview remains separate from adoption. Adoption creates a companion identity only after the user chooses the action; existing companion records are not replaced.
+The eight new presets have individual, locally bundled SVG illustrations. The native catalogue and Pet Manager asset allowlist recognise all fourteen IDs. The compatibility collection view retains explicit preview, adoption, favourite and restore operations; the new workspace's My Companions view lists saved pets and recent creation sessions.
 
-## Preserved systems
+## Data safety
 
-This milestone reuses the existing SQLite-backed free-creature adoption flow, Pet Manager, character identity profiles, immutable version history, review state, RIISHE chat route, and desktop companion window. It does not replace those systems or change existing user identities.
+- A draft is not published merely because a model produced a result.
+- Publishing checks revisions and requires an explicit Save companion action.
+- Imported reference art, generated concepts and approved pet artwork remain separate project states.
+- Deleting a creation session does not delete its already-saved pet; permanent pet deletion follows the native pet-management cleanup rules.
+- Local model files are not downloaded automatically.
 
-## Validation notes
+## Validation
 
-The catalog regression test now expects fourteen unique preset IDs and names. The UI regression fixture covers fourteen distinct preview illustrations while preserving the existing explicit-adoption, favorite, and restore checks. Automated CI and Windows-native acceptance must still be reviewed for the branch before release.
+Regression coverage checks the fourteen unique preset IDs, distinct artwork, preview-before-adoption behaviour, explicit adoption/favourite/restore, workspace navigation, session revision handling and the creative adapters. Windows desktop and Android acceptance workflows must pass on the final merge candidate before release.
