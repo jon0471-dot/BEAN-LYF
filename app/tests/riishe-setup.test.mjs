@@ -65,7 +65,7 @@ test("history deletion is per conversation, explicit and blocked on consent with
   };
   dom.window.eval(`${installLatestElementRequestGuard(dom.window)}\nconst invoke = window.__invoke; const isTauri = () => true;\n${js}`);
   await tick();
-  get('[data-page="create"]').click();
+  get('[data-page="riishe"]').click();
   await tick();
   get("#chat-consent").click();
   get("#chat-list").click();
