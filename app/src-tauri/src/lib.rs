@@ -1554,7 +1554,7 @@ mod tests {
         let mut db = super::open_database(&data).unwrap();
         db.execute("INSERT INTO companions(id,name,appearance,personality,purpose,accent,is_active,created_at,updated_at)
             VALUES ('owner-beryl','Beryl','owner artwork','original personality','friend','#a58bc7',1,'before','before')", []).unwrap();
-        assert_eq!(super::collection::list(&db).unwrap().len(), 6);
+        assert_eq!(super::collection::list(&db).unwrap().len(), 14);
         assert!(super::collection::favorite(&db, "kumo", true).is_err());
         {
             let tx = db.transaction().unwrap();

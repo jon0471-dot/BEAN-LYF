@@ -215,7 +215,7 @@ async function refreshData(): Promise<void> {
   };
 }
 
-const builtInIds = new Set(["beryl", "kumo", "pip", "lumi", "moss", "nova"]);
+const builtInIds = new Set(["beryl", "kumo", "pip", "lumi", "moss", "nova", "nori", "taffy", "cinder", "puddle", "pebble", "orbit", "fable", "coral"]);
 function builtInImage(presetId: string, name: string): string {
   return builtInIds.has(presetId) ? '<img src="/creatures/' + presetId + '.svg" alt="Original 2D illustration of ' + escapeHtml(name) + '" draggable="false" />' : "";
 }
@@ -281,7 +281,7 @@ function pageMarkup(active: Companion | undefined): string {
     case "gallery": return creatorGalleryPageMarkup();
     case "riishe": return chatPageMarkup();
     case "desktop": return desktopPageMarkup() + projectsMarkup();
-    case "companions": return studio + companionsPageMarkup();
+    case "companions": return studio + companionsPageMarkup() + freeCollectionPageMarkup();
     case "pet-life": return petLifePageMarkup();
     case "pet-home": return petHomePageMarkup();
     case "collection": return freeCollectionPageMarkup();
@@ -657,7 +657,7 @@ function freeCollectionPageMarkup(): string {
     '</div></div></article>'
   ) : '';
   return '<div class="page-intro"><div class="eyebrow">NO PURCHASE REQUIRED</div><h1>Meet the <em>free creatures.</em></h1>' +
-    '<p class="lead">Six original, locally bundled 2D friends. Preview before choosing; your existing companions stay yours.</p></div>' +
+    '<p class="lead">Fourteen original, locally bundled 2D friends. Preview before choosing; your existing companions stay yours.</p></div>' +
     '<section id="free-collection" aria-label="Free creature collection">' +
     (freeCreatures.length ? '<div class="free-creature-grid">' + tiles + '</div>' : '<p>Loading free creatures from this device…</p>') +
     preview + '<button class="secondary-button" data-restore-companion' + (!isDesktop ? ' disabled' : '') + '>Restore previous companion</button>' +
@@ -668,7 +668,7 @@ async function loadFreeCollection(): Promise<void> {
   if (!isDesktop) { freeCreatures = []; return; }
   try {
     freeCreatures = await invoke<FreeCreature[]>("list_free_creatures");
-    if (currentPage === "collection") renderShell();
+    if (currentPage === "collection" || currentPage === "companions") renderShell();
   } catch (error) {
     toast("Free creature collection unavailable: " + String(error));
   }
@@ -1608,7 +1608,7 @@ function openPetManager(go:Destination) {
 function navigate(page: Page): void {
   currentPage = page;
   renderShell();
-  if (page === "collection") void loadFreeCollection();
+  if (page === "collection" || page === "companions") void loadFreeCollection();
   if (page === "pet-life" || page === "pet-home") void loadPetLife();
 }
 
@@ -1629,7 +1629,7 @@ function renderShell(): void {
     },toast);
     destination="manager";
   }
-  if (currentPage === "collection") bindFreeCollection();
+  if (currentPage === "collection" || currentPage === "companions") bindFreeCollection();
   if (currentPage === "desktop") { bindDesktop(appRoot, isDesktop); bindProjects(appRoot, isDesktop); }
   if (currentPage === "library") bindKnowledge(appRoot, isDesktop);
   if (currentPage === "settings") {

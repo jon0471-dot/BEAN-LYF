@@ -26,7 +26,8 @@ The old Godot/game-engine application, scenes, scripts, engine-specific test sui
 
 ## Desktop foundation
 
-- Connected Home, Create, My Companions, AI Team, Library and Settings sections.
+- A five-destination workspace: Home, Create a Companion, My Companions, Pet Manager (native desktop), and Settings.
+- Fourteen original built-in companions, with local artwork and explicit preview-before-adoption.
 - Local companion identity creation and selection.
 - SQLite-backed identity records and transactional active-companion selection.
 - A separate transparent, always-on-top floating 2D companion window.

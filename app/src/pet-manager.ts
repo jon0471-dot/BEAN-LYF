@@ -21,7 +21,7 @@ export function freshPet():Pet {
 
 function art(pet:Pet) {
   const preset = pet.id.startsWith("builtin-") ? pet.id.slice(8) : pet.config.preset;
-  if (!pet.config.species && !pet.image && /^(beryl|pip|kumo|lumi|moss|nova)$/.test(preset)) {
+  if (!pet.config.species && !pet.image && /^(beryl|pip|kumo|lumi|moss|nova|nori|taffy|cinder|puddle|pebble|orbit|fable|coral)$/.test(preset)) {
     return `<img src="/creatures/${preset}.svg" alt="">`;
   }
   return petArt(pet);
@@ -168,7 +168,7 @@ export function mountManager(host:HTMLElement, go:Destination, refresh:()=>Promi
       if(!pet.image && !pet.config.species){
         const preview=await invoke<{dataUri:string}|null>("portrait_preview",{companionId:pet.id});
         if(preview) copy.image=preview.dataUri;
-        else if(/^builtin-(beryl|pip|kumo|lumi|moss|nova)$/.test(pet.id)) copy.config.preset=pet.id.slice(8);
+        else if(/^builtin-(beryl|pip|kumo|lumi|moss|nova|nori|taffy|cinder|puddle|pebble|orbit|fable|coral)$/.test(pet.id)) copy.config.preset=pet.id.slice(8);
       }
       return save(copy);
     }

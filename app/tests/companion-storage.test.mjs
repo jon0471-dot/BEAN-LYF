@@ -86,6 +86,8 @@ test("main UI, companion helper and native save command share the same field lim
 
   assert.match(mainSource, /maxlength="1200"/);
   assert.match(mainSource, /maxlength="500"/);
+  const workspaceSource = readFileSync(new URL("../src/workspace.ts", import.meta.url), "utf8");
+  assert.match(workspaceSource, /maxlength="1200"/);
   assert.match(mainSource, /boundedString\(item\.appearance, 1200\)/);
   assert.match(mainSource, /boundedString\(item\.personality, 500\)/);
   assert.match(mainSource, /boundedString\(item\.purpose, 500\)/);
