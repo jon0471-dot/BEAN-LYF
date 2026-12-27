@@ -31,6 +31,13 @@ impl Fixture {
                 None,
             )
             .unwrap();
+            // Exercise fallback font loading on the owning thread before the
+            // timed, cross-thread edit. A fresh runner may need to build its
+            // font cache for the first Tamil and supplementary-plane glyphs.
+            if style & ES_MULTILINE != 0 && style & ES_READONLY == 0 {
+                SetWindowTextW(hwnd, w!("நன்றி 🐾")).unwrap();
+                SetWindowTextW(hwnd, w!("Original")).unwrap();
+            }
             send.send(hwnd.0 as usize).unwrap();
             let mut message = MSG::default();
             while GetMessageW(&mut message, None, 0, 0).0 > 0 {
