@@ -3,10 +3,16 @@ import "./studio-effects.css";
 // Deterministic, bounded synthesis. The preview, exported WAV and click
 // behaviour all use the same PCM samples and never execute generated code.
 const sampleRate = 24000;
+const defaultSeconds = 1.2;
 const sounds = ["roar", "deep", "fire", "wings", "magic", "steps", "laugh", "breath", "landing"];
-function samples(name: string) {
+function samples(name: string, seconds?: string) {
   if (!sounds.includes(name)) throw new Error("Choose an available companion sound.");
-  const pcm = new Int16Array(sampleRate * 1.2);
+  const duration = seconds === undefined ? defaultSeconds : Number(seconds);
+  if ((seconds !== undefined && !/^(?:\d*\.)?\d+$/.test(seconds)) || duration < 0.2 || duration > 5)
+    throw new Error("Sound duration must be between 0.2 and 5 seconds.");
+  const pcm = new Int16Array(Math.round(sampleRate * duration));
+  // Fit one-shot cues and their decay to the clip while keeping their pitch.
+  const stretch = duration / defaultSeconds;
   let seed = 81,
     noise = 0,
     phase = 0;
@@ -22,7 +28,8 @@ function samples(name: string) {
       case "landing":
       case "steps": {
         const age = name === "landing" ? t : t % 0.36;
-        wave = (noise + 0.55 * Math.sin(age * (name === "landing" ? 420 : 870))) * Math.exp(-age * 13);
+        const decay = name === "landing" ? age / stretch : age;
+        wave = (noise + 0.55 * Math.sin(age * (name === "landing" ? 420 : 870))) * Math.exp(-decay * 13);
         break;
       }
       case "laugh":
@@ -34,8 +41,8 @@ function samples(name: string) {
         break;
       case "magic": {
         for (const [j, f] of [523, 659, 784, 1047].entries()) {
-          const age = t - j * 0.13;
-          if (age >= 0) wave += Math.sin(age * f * Math.PI * 2) * Math.exp(-age * 5) * 0.36;
+          const age = t - j * 0.13 * stretch;
+          if (age >= 0) wave += Math.sin(age * f * Math.PI * 2) * Math.exp((-age * 5) / stretch) * 0.36;
         }
         break;
       }
@@ -58,8 +65,8 @@ function samples(name: string) {
   return pcm;
 }
 
-export function makeSound(name: string): Blob {
-  const pcm = samples(name);
+export function makeSound(name: string, seconds?: string): Blob {
+  const pcm = samples(name, seconds);
   const wav = new DataView(new ArrayBuffer(44 + pcm.byteLength));
   const tag = (offset: number, s: string) => [...s].forEach((c, i) => wav.setUint8(offset + i, c.charCodeAt(0)));
   tag(0, "RIFF");
@@ -78,6 +85,42 @@ export function makeSound(name: string): Blob {
   return new Blob([wav.buffer], { type: "audio/wav" });
 }
 
+// Verify the actual exported bytes against the requested procedural preset.
+export async function verifySound(blob: Blob, name: string, seconds?: string): Promise<string> {
+  const expected = samples(name, seconds);
+  if (blob.size !== 44 + expected.byteLength) throw new Error("WAV length does not match the requested duration.");
+  const wav = new DataView(await blob.arrayBuffer());
+  const tag = (offset: number, length: number) =>
+    String.fromCharCode(...new Uint8Array(wav.buffer, offset, length));
+  if (
+    tag(0, 4) !== "RIFF" ||
+    wav.getUint32(4, true) !== wav.byteLength - 8 ||
+    tag(8, 8) !== "WAVEfmt " ||
+    wav.getUint32(16, true) !== 16 ||
+    wav.getUint16(20, true) !== 1 ||
+    wav.getUint16(22, true) !== 1 ||
+    wav.getUint32(24, true) !== sampleRate ||
+    wav.getUint32(28, true) !== sampleRate * 2 ||
+    wav.getUint16(32, true) !== 2 ||
+    wav.getUint16(34, true) !== 16 ||
+    tag(36, 4) !== "data" ||
+    wav.getUint32(40, true) !== wav.byteLength - 44
+  )
+    throw new Error("Invalid mono 24 kHz PCM WAV header.");
+  const frames = wav.getUint32(40, true) / 2;
+  let silent = true,
+    matches = true;
+  for (let i = 0; i < frames; i++) {
+    const value = wav.getInt16(44 + i * 2, true);
+    if (value !== 0) silent = false;
+    if (value !== expected[i]) matches = false;
+  }
+  if (silent) throw new Error("The generated WAV is silent.");
+  if (!matches) throw new Error(`WAV samples do not match the requested ${name} effect.`);
+  const measured = frames / wav.getUint32(24, true);
+  return `Verified ${name} effect, ${Number(measured.toFixed(6))} seconds, mono 24 kHz PCM.`;
+}
+
 let active: (() => void) | undefined;
 let stopTrack: (() => void) | undefined;
 export function stopSound() {
@@ -85,10 +128,10 @@ export function stopSound() {
   stopTrack?.();
 }
 
-export async function playSound(name: string) {
+export async function playSound(name: string, seconds?: string) {
   active?.();
   if (!name || name === "none") return;
-  const pcm = samples(name);
+  const pcm = samples(name, seconds);
   const context = new AudioContext();
   let done: (() => void) | undefined;
   let timer: number | undefined;
@@ -102,7 +145,8 @@ export async function playSound(name: string) {
     output.buffer = buffer;
     output.connect(context.destination);
     await new Promise<void>((resolve, reject) => {
-      timer = window.setTimeout(() => reject(new Error("Sound playback stalled.")), 4000);
+      const timeout = 2800 + (1000 * pcm.length) / sampleRate;
+      timer = window.setTimeout(() => reject(new Error("Sound playback stalled.")), timeout);
       done = () => {
         if (active === done) active = undefined;
         resolve();
@@ -286,7 +330,7 @@ export function triggerEffect(container: HTMLElement) {
     window.setTimeout(() => svg.remove(), 1200);
   }
   const name = body.dataset.sfx;
-  if (name && sounds.includes(name)) void playSound(name).catch(() => {});
+  if (name && sounds.includes(name)) void playSound(name, body.dataset.sfxSeconds).catch(() => {});
 }
 
 export function installEffects(root: HTMLElement) {

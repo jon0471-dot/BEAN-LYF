@@ -5,6 +5,8 @@ import { readPicture } from "./pet-studio";
 import { mesh, inspectMesh, riggedGltf } from "./studio-mesh";
 import { makeSound, playSound, playTrack, stopSound, triggerEffect } from "./studio-effects";
 import { bundle, motionFile } from "./studio-bundle";
+import { blocked, specify, type Intent } from "./studio-intent";
+import { verifyDraft } from "./studio-verify";
 import {
   actions,
   behavior,
@@ -12,6 +14,7 @@ import {
   execute,
   fresh,
   profile,
+  rejectDraft,
   snapshot,
   type Row,
   type Turn,
@@ -37,6 +40,24 @@ const esc = (v: unknown) =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 const uid = () => crypto.randomUUID();
+function checklist(spec?: Intent) {
+  if (!spec) return "";
+  const checks = spec.requirements;
+  const pending = checks.filter((r) => r.state !== "COMPLETED").length;
+  return `<details class="ws-checklist" ${blocked(spec) ? "open" : ""}><summary>Requirements · ${checks.length - pending}/${checks.length} checked${spec.reviewed ? " · Approved" : ""}</summary>
+    <small>${spec.freedom ? "Creative suggestions allowed" : "Only requested changes"}${spec.correction === undefined ? "" : " · Corrects v" + (spec.correction + 1)}</small>
+    ${checks
+      .map(
+        (
+          r,
+        ) => `<div data-requirement="${esc(r.key)}" data-check="${esc(r.state)}"><span>${esc(r.label)}${r.negative || ["reference", "concept", "delta", "surface", "request"].includes(r.key) || r.expected === r.label ? "" : " · " + esc(r.expected)}</span>
+      <b>${esc(r.state)}</b><small>${esc(r.engine)}${r.evidence ? " · " + esc(r.evidence) : ""}</small></div>`,
+      )
+      .join("")}
+    ${spec.referenceNotes ? `<p>Reference · ${esc(spec.referenceNotes)}</p>` : ""}
+    ${spec.candidateNotes ? `<p>Concept · ${esc(spec.candidateNotes)}</p>` : ""}
+    </details>`;
+}
 let selected = "",
   editId = "";
 const icon = (path: string) =>
@@ -185,7 +206,7 @@ export function mountWorkspace(
         observer.disconnect();
         void readPet(id)
           .then((pet) => {
-            card.innerHTML = `<div>${petArt(pet)}</div><strong>${esc(pet.name)}</strong><small>${esc(pet.config.species || "Companion")} · ${pet.archived ? "Archived" : pet.isActive ? "Active" : pet.hidden ? "Hidden" : "Saved"}</small><p>${esc(pet.personality.slice(0, 85))}</p><small>${esc(items.find((i) => i.id === id)?.createdAt?.slice(0, 10))}</small>`;
+            card.innerHTML = `<div>${petArt(pet)}</div><strong>${esc(pet.name)}</strong><small>${esc(pet.config.subject || pet.config.species || "Companion")} · ${pet.archived ? "Archived" : pet.isActive ? "Active" : pet.hidden ? "Hidden" : "Saved"}</small><p>${esc(pet.personality.slice(0, 85))}</p><small>${esc(items.find((i) => i.id === id)?.createdAt?.slice(0, 10))}</small>`;
             if (pet.archived) card.dataset.archive = "true";
           })
           .catch(report);
@@ -216,7 +237,8 @@ export function mountWorkspace(
     <button data-edit="${i}">Edit instruction</button>
     <h3>✧　RIISHE</h3><details ${i === project.turns.length - 1 ? "open" : ""}><summary>${t.steps.filter((s) => s.state === "done").length} of ${t.steps.length} tasks complete</summary>
     ${t.steps.map((s) => `<div class="ws-task" data-state="${esc(s.state)}"><b>${esc(s.engine)}</b> ${esc(s.label)} <em>${esc(s.state)}</em>${s.detail ? `<small>${esc(s.detail)}</small>` : ""}</div>`).join("")}</details>
-    <p>${esc(t.note)}</p>${t.result !== undefined ? `<button data-rev="${t.result}">View revision ${t.result + 1}</button>` : ""}${t.retry && !busy ? `<button data-retry="${i}">Retry</button>` : ""}</article>`,
+    ${checklist(t.intent)}
+    <p>${esc(t.rejected ? "Rejected · The original instructions are retained for correction." : t.note)}</p>${t.result !== undefined ? `<button data-rev="${t.result}">View revision ${t.result + 1}</button>` : ""}${t.retry && !busy ? `<button data-retry="${i}">Retry</button>` : ""}</article>`,
       )
       .join("");
     if (pinned || !busy) box.scrollTop = box.scrollHeight;
@@ -244,8 +266,10 @@ export function mountWorkspace(
       ${c.danceOnBeat === "yes" ? `<div class="ws-track"><button data-music>Play local track</button> <button data-mute>Stop</button><input type="file" hidden data-track accept="audio/*"><small>Dance to the beat in 2D. Audio stays on this device and is never saved.</small></div>` : ""}
       ${
         live
-          ? `<div class="ws-info"><input maxlength="48" aria-label="Companion name" data-name data-version="${project.cursor}" value="${esc(name)}"><p>${esc(c.studioDragon === "yes" ? "Dragon" : c.species)} · ${esc(s.personality)}</p>
+          ? `<div class="ws-info"><input maxlength="48" aria-label="Companion name" data-name data-version="${project.cursor}" value="${esc(name)}"><p>${esc(c.subject || (c.studioDragon === "yes" ? "Dragon" : c.species))} · ${esc(s.personality)}</p>
       <label>Revision<select data-history>${history}</select></label>
+      ${s.rejected ? "<p>Rejected. Describe a correction to make a new draft.</p>" : project.published !== project.cursor ? "<button data-reject>Reject & correct</button>" : ""}
+      ${checklist(s.intent)}
       <h4>Project files</h4>
       <details><summary>Sources & history</summary><pre>${esc(JSON.stringify(s.files || {}, null, 2))}</pre></details>
       ${s.concept ? `<div class="ws-concept"><img alt="LAXII concept" src="${esc(project.images[s.concept])}"><button data-concept>${s.imageKey === s.concept ? "Use vector" : "Use concept"}</button><button data-png>↓ PNG</button></div>` : ""}
@@ -258,14 +282,14 @@ export function mountWorkspace(
         Object.entries(actions)
           .map(([k, v]) => k + " · " + v.join(", "))
           .join("\n"),
-      )}</small><button data-apply>Validate & stage</button></details>
+      )}${esc("\nspeed · 0.3–3\nsoundSeconds · 0.2–5 with a sound")}</small><button data-apply>Validate & stage</button></details>
       <details><summary>companion.json</summary><pre>${esc(JSON.stringify(c, null, 2))}</pre></details>
       <button data-export>↓ Export project ZIP</button> <button data-json>↓ JSON</button><small>Includes all revisions, prompts and attachments.</small></div>`
           : ""
       }
       ${row.revision ? "<button data-delete-session>Delete session</button>" : ""}`;
     if (showMesh && model) inspectMesh(q("canvas"), mesh(c), c);
-    button("data-save").disabled = !live || busy;
+    button("data-save").disabled = !live || busy || !!s.rejected || !!blocked(s.intent);
   }
   function block(value: boolean) {
     if (value) stopSound();
@@ -273,7 +297,7 @@ export function mountWorkspace(
     button("data-stop").hidden = !value || !controller;
     button("data-send").disabled = value || !ready;
     button("data-attach").disabled = value;
-    button("data-save").disabled = value || !draft();
+    button("data-save").disabled = value || !draft() || !!draft()?.rejected || !!blocked(draft()?.intent);
     text.disabled = value;
     q("[data-preview]").inert = value;
     q("[data-attachment]").inert = value;
@@ -342,7 +366,8 @@ export function mountWorkspace(
       const savedKeys = new Set(Object.keys(project.images));
       try {
         await execute(project, row, turn, control.signal, models, log, () => persist(false));
-        if (source < 0) Object.assign(draft().config, { ...prefs(), ...draft().config });
+        if (source < 0 && turn.result !== undefined)
+          Object.assign(draft().config, { ...prefs(), ...draft().config });
       } catch (e) {
         turn.note = control.signal.aborted ? "Stopped. Retry when ready." : String(e);
         turn.retry = true;
@@ -372,6 +397,31 @@ export function mountWorkspace(
   }
   async function stage(s: Snapshot) {
     const old = project.cursor;
+    const before = profile(project, row, draft());
+    const after = profile(project, row, s);
+    const changedArtwork = !!s.imageKey && s.imageKey !== draft().imageKey;
+    const intent = specify(
+      before,
+      after,
+      changedArtwork ? "Use the selected artwork" : "Apply manual settings",
+      uid(),
+      old,
+      draft().intent,
+    );
+    if (changedArtwork)
+      intent.requirements.push({
+        key: "review",
+        label: "Check selected image against the approved design",
+        source: intent.turn,
+        engine: "LAXII",
+        expected: "Identity and appearance",
+        state: "NEEDS USER INPUT",
+      });
+    if (draft().intent) intent.candidateNotes = draft().intent?.candidateNotes;
+    await verifyDraft(intent, after, { ...s.config }, {}, true);
+    if (blocked(intent)) throw Error("This change conflicts with the current design. Review the requirements.");
+    s.intent = intent;
+    s.rejected = false;
     project.cursor = project.versions.push(s) - 1;
     block(true);
     try {
@@ -387,6 +437,15 @@ export function mountWorkspace(
   }
   async function publish() {
     const s = draft();
+    if (s.rejected || blocked(s.intent)) throw Error("Correct the outstanding requirements first.");
+    const review =
+      s.intent?.requirements.filter(
+        (r) =>
+          r.state === "NEEDS USER INPUT" &&
+          (r.key !== "concept" ||
+            s.imageKey === s.concept ||
+            /(?:concept|portrait|image|repaint|redraw)/i.test(s.intent!.original)),
+      ) || [];
     const name = q<HTMLInputElement>("[data-name]").value.trim();
     if (!name) throw Error("Give this companion a name.");
     const old = project.published !== undefined ? project.versions[project.published] : undefined;
@@ -399,7 +458,7 @@ export function mountWorkspace(
     const dialog = document.createElement("dialog");
     dialog.className = "ws-dialog";
     dialog.innerHTML = `<h2>${row.petId ? "Update" : "Save"} ${esc(name)}?</h2><p>${row.petId ? "Apply the selected revision to this pet. Earlier versions stay in this session." : "Add this draft to My Companions."}</p>${s.config.follow === "yes" ? "<p>Follow uses the pointer position while your desktop pet is visible. Positions are never recorded.</p>" : ""}<pre>${esc(changes.join("\n") || "Identity and artwork")}</pre>
-      <form method="dialog"><button>Cancel</button><button class="ws-gold" value="approve">Approve & save</button></form>`;
+      <form method="dialog">${review.length ? `<label class="ws-confirm"><input data-confirm-design type="checkbox" required> I checked ${esc(review.map((r) => r.label).join(", "))} against my instructions.</label>` : ""}<button formnovalidate>Cancel</button><button class="ws-gold" value="approve">Approve & save</button></form>`;
     shell.append(dialog);
     dialog.onclose = () => {
       dialog.remove();
@@ -409,7 +468,18 @@ export function mountWorkspace(
     async function commit() {
       block(true);
       const publish = structuredClone(project);
-      if (s.name !== name) publish.cursor = publish.versions.push({ ...s, name }) - 1;
+      if (s.name !== name) publish.cursor = publish.versions.push({ ...structuredClone(s), name }) - 1;
+      const reviewSpec = publish.versions[publish.cursor].intent;
+      if (reviewSpec) {
+        reviewSpec.reviewed = true;
+        for (const r of reviewSpec.requirements) {
+          if (r.key === "name") r.expected = name;
+          if (r.state === "NEEDS USER INPUT" && review.some((item) => item.key === r.key)) {
+            r.state = "COMPLETED";
+            r.evidence = "Confirmed by the user during approval.";
+          }
+        }
+      }
       publish.published = publish.cursor;
       try {
         const saved = await invoke<Awaited<ReturnType<typeof readPet>>>("studio_publish", {
@@ -471,6 +541,24 @@ export function mountWorkspace(
     }
     if (d.retry !== undefined) return submit(project.turns[+d.retry]);
     if ("save" in d) return publish();
+    if ("reject" in d) {
+      const old = structuredClone(project);
+      rejectDraft(project);
+      block(true);
+      try {
+        await persist();
+      } catch (error) {
+        project = old;
+        throw error;
+      } finally {
+        block(false);
+        log();
+        preview();
+      }
+      text.placeholder = "What should I correct? The saved companion is unchanged.";
+      text.focus();
+      return;
+    }
     if (
       "deleteSession" in d &&
       confirm("Delete this creation session and its revision history? The saved pet will remain.")
@@ -497,7 +585,7 @@ export function mountWorkspace(
     }
     if (!draft()) return;
     const s = structuredClone(draft());
-    if ("play" in d) return playSound(s.config.sound);
+    if ("play" in d) return playSound(s.config.sound, s.config.soundSeconds);
     if ("music" in d) return q<HTMLInputElement>("[data-track]").click();
     if ("mute" in d) return stopSound();
     if ("concept" in d || "vector" in d) {
@@ -510,7 +598,7 @@ export function mountWorkspace(
     }
     if ("apply" in d) {
       const rules = checkedRules(q<HTMLTextAreaElement>("[data-code]").value);
-      for (const k of [...Object.keys(actions), "speed"]) delete s.config[k];
+      for (const k of [...Object.keys(actions), "speed", "soundSeconds"]) delete s.config[k];
       const manual = {
         engine: "Editor" as const,
         task: uid(),
@@ -530,7 +618,7 @@ export function mountWorkspace(
     }
     if ("obj" in d) download("companion.obj", new Blob([mesh(s.config)]));
     if ("gltf" in d) download("companion.gltf", new Blob([riggedGltf(s.config)], { type: "model/gltf+json" }));
-    if ("wav" in d) download("reaction.wav", makeSound(s.config.sound));
+    if ("wav" in d) download("reaction.wav", makeSound(s.config.sound, s.config.soundSeconds));
     if ("png" in d && s.concept) {
       const bytes = Uint8Array.from(atob(project.images[s.concept].split(",")[1]), (x) => x.charCodeAt(0));
       download("concept.png", new Blob([bytes], { type: "image/png" }));

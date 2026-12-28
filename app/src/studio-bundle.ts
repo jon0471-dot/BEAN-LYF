@@ -22,7 +22,7 @@ export function motionFile(c: Record<string, string>) {
 // fixed here, never derived from a model response or a user-provided filename.
 export async function bundle(project: Project) {
   const version = project.versions[project.cursor];
-  const { config, files, imageKey, concept, ...identity } = version;
+  const { config, files, imageKey, concept, intent, ...identity } = version;
   const entries: Record<string, Uint8Array> = {
     "companion-project.json": strToU8(JSON.stringify(project)),
     "companion.json": strToU8(json({ ...identity, config })),
@@ -37,6 +37,7 @@ export async function bundle(project: Project) {
     if (!type) throw Error("A project image is missing or invalid.");
     entries[name + "." + type[1]] = Uint8Array.from(atob(uri.slice(type[0].length)), (v) => v.charCodeAt(0));
   };
+  if (intent) entries["requirements.json"] = strToU8(json(intent));
   picture(imageKey, "artwork");
   picture(concept, "concept");
   const origin = files?.reference?.input;
@@ -44,7 +45,7 @@ export async function bundle(project: Project) {
   if (config.mesh === "yes") entries["companion.obj"] = strToU8(mesh(config));
   if (config.rig === "yes") entries["companion.gltf"] = strToU8(riggedGltf(config));
   if (config.sound && config.sound !== "none")
-    entries["reaction.wav"] = new Uint8Array(await makeSound(config.sound).arrayBuffer());
+    entries["reaction.wav"] = new Uint8Array(await makeSound(config.sound, config.soundSeconds).arrayBuffer());
   // No recompression of PNGs or large base64 attachments on the UI thread.
   return new Blob([new Uint8Array(zipSync(entries, { level: 0 }))], { type: "application/zip" });
 }

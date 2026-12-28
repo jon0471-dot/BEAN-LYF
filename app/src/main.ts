@@ -1373,7 +1373,7 @@ async function showArtworkReview(): Promise<void> {
     styleInput.id = "artwork-style";
     styleInput.type = "text";
     styleInput.maxLength = 120;
-    styleInput.value = "friendly illustrated creature portrait";
+    styleInput.value = "Preserve the supplied subject, colors, proportions and style";
     const reference = document.createElement("div");
     reference.innerHTML = `<label>Optional reference image
       <input id="artwork-reference" type="file" accept="image/png,.png" aria-describedby="reference-help">

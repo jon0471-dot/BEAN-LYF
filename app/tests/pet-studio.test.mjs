@@ -16,7 +16,9 @@ function studio(pet = fresh(), invoke) {
   const { window: w } = new JSDOM("<!doctype html><main></main>", { runScripts: "outside-only" });
   const art = {}, ui = {}, saved = [], removed = [];
   w.Function("exports", "require", renderCode)(art, () => undefined);
-  w.Function("exports", "require", editorCode)(ui, id => id === "./pet-art" ? art : { invoke, isTauri: () => !!invoke });
+  const intent = {};
+  w.Function("exports","require",transpile("studio-intent"))(intent,()=>art);
+  w.Function("exports", "require", editorCode)(ui, id => id === "./pet-art" ? art : id === "./studio-intent" ? intent : { invoke, isTauri: () => !!invoke });
   const get = selector => w.document.querySelector(selector);
   const set = (key, value) => {
     const input = get(`[data-key="${key}"]`);

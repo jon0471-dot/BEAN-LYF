@@ -525,6 +525,49 @@ body:has(.bean-workspace) {
   border: 1px solid var(--line);
   padding: 22px;
 }
+.ws-checklist {
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 10px 0;
+  overflow-wrap: anywhere;
+}
+.ws-checklist summary {
+  color: var(--gold);
+  cursor: pointer;
+  padding: 5px 0;
+}
+.ws-checklist [data-check] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+  border-top: 1px solid var(--line);
+  padding: 9px 0;
+}
+.ws-checklist b {
+  margin-left: auto;
+  font-size: 10px;
+  letter-spacing: .05em;
+  color: var(--hover);
+}
+.ws-checklist [data-check="COMPLETED"] b,
+.ws-checklist small {
+  color: var(--disabled);
+}
+.ws-checklist small {
+  flex-basis: 100%;
+  white-space: normal;
+  font-size: 12px;
+}
+.ws-dialog form:has(.ws-confirm) {
+  flex-wrap: wrap;
+}
+.ws-confirm {
+  flex-basis: 100%;
+  margin: 10px 0;
+  color: var(--text);
+  accent-color: var(--gold);
+}
 .ws-dialog::backdrop {
   background: #0009;
 }

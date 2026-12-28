@@ -19,6 +19,9 @@ function setup(api = async () => {}, image = async () => ({ uri: "concept" })) {
   load("pet-art");
   load("studio-effects");
   load("studio-mesh");
+  load("studio-intent");
+  load("studio-inspection");
+  load("studio-verify");
   load("pet-studio").generate = image;
   const plan = load("studio-plan");
   const p = plan.fresh();
@@ -28,17 +31,32 @@ function setup(api = async () => {}, image = async () => ({ uri: "concept" })) {
     await plan.execute(p, { petId: null }, t, signal, new Set(engines), () => {});
     return t;
   };
-  return { p, plan, run, mesh: modules["./studio-mesh"].mesh, bundle: load("studio-bundle").bundle };
+  return {
+    p,
+    plan,
+    run,
+    mesh: modules["./studio-mesh"].mesh,
+    bundle: load("studio-bundle").bundle,
+    inspect: modules["./studio-verify"],
+    art: modules["./pet-art"],
+    intent: modules["./studio-intent"],
+  };
 }
 test("a dragon revision reuses the concept and changes only the requested properties", async () => {
   let renders = 0;
   const { p, run, mesh } = setup(undefined, async () => ({ uri: "concept" + ++renders }));
-  const first = await run("Create a cute purple dragon named Ash that flies, breathes fire and roars", ["LAXII"]);
+  const first = await run("Create a cute purple 3D dragon named Ash that flies, breathes fire and roars", [
+    "LAXII",
+  ]);
   assert.deepEqual(
     first.steps.map((s) => s.engine),
     ["RIISHE", "LAXII", "JAZMII", "NIIKI", "GANGZII", "GIFTZ", "RIISHE"],
   );
   assert.ok(first.steps.every((s) => s.state === "done"));
+  assert.deepEqual(
+    first.intent.requirements.filter((r) => r.state === "FAILED"),
+    [],
+  );
   const edit = await run("Change the dragon's eyes to gold", ["LAXII"]);
   assert.deepEqual(
     edit.steps.map((s) => s.engine),
@@ -69,6 +87,20 @@ test("a dragon revision reuses the concept and changes only the requested proper
         .split(" ")
         .every((n) => +n > 0 && +n <= size),
     );
+});
+
+test("the integrated dragon template validates its actual components before approval", async () => {
+  const { run } = setup();
+  const turn = await run(
+    "Create a cute dragon named Cinder with purple scales that flies, roars and breathes fire when I click its head. Add a 3D skeleton.",
+    ["LAXII"],
+  );
+  assert.deepEqual(
+    turn.intent.requirements.filter((r) => ["FAILED", "NOT SUPPORTED"].includes(r.state)),
+    [],
+  );
+  assert.equal(turn.result, 0);
+  assert.equal(turn.intent.requirements.find((r) => r.key === "concept").state, "NEEDS USER INPUT");
 });
 test("invalid or executable controller changes are rejected", () => {
   const { plan } = setup();
@@ -115,7 +147,7 @@ test("cancel propagates to the native job, closes it and never commits a version
 
 test("rigging is independent of mesh generation and follows only relevant edits", async () => {
   const { p, run } = setup();
-  await run("Create a purple dragon that flies");
+  await run("Create a purple 3D dragon that flies");
   const obj = p.versions[0].files["companion.obj"];
   assert.equal(p.versions[0].files["companion.gltf"], undefined);
   const rig = await run("Rig the model");
@@ -246,4 +278,187 @@ test("project export materializes the chosen revision and preserves private hist
   assert.equal(parsed("sources.json")["reaction.wav"].engine, "GANGZII");
   assert.equal(zip.strFromU8(files["reaction.wav"].slice(0, 4)), "RIFF");
   assert.deepEqual([...files["concept.png"]], [65]);
+});
+
+const fox =
+  "Create a small midnight-blue cosmic fox with cyan eyes, golden stars across its body and a galaxy-patterned tail.";
+test("the complete cosmic fox brief is checked against the rendered parts, including negative instructions", async () => {
+  const { p, run, art, plan } = setup();
+  const t = await run(fox + " No kitten, no golden scarf, no headphones, no audio and no 3D.");
+  const s = p.versions[0],
+    c = s.config;
+  assert.deepEqual(
+    [c.subject, c.height, c.skin, c.eyeColor, c.bodyMarkings, c.markingColor, c.tail, c.tailPattern],
+    ["Fox", "76", "#191970", "#00e6ff", "Stars", "#e9b754", "Fox", "Galaxy"],
+  );
+  const svg = art.petArt(plan.profile(p, {}, s));
+  assert.match(svg, /data-subject="Fox"/);
+  assert.match(svg, /fox-iris[^>]+#00e6ff/);
+  assert.match(svg, /data-markings="Stars" fill="#e9b754"/);
+  assert.match(svg, /data-pattern="Galaxy"/);
+  assert.doesNotMatch(svg, /data-clothing|data-accessory/);
+  assert.equal(c.mesh, undefined);
+  assert.equal(c.sound, undefined);
+  assert.ok(t.intent.requirements.some((r) => r.negative));
+  assert.ok(
+    t.intent.requirements.every((r) => r.state === "COMPLETED"),
+    JSON.stringify(t.intent),
+  );
+});
+
+test("rejection preserves approved assets, corrects eyes only and retains exclusions", async () => {
+  const { p, run, plan } = setup();
+  await run(fox + " No scarf. Play a two second roar.", ["LAXII"]);
+  p.published = 0;
+  const approved = structuredClone(p.versions[0]);
+  await run("Change only the eyes to green");
+  await run("Reject this");
+  assert.ok(p.versions[1].rejected);
+  const fixed = await run("Change only the eyes to gold", ["LAXII"]);
+  const corrected = p.versions[fixed.result];
+  assert.equal(fixed.intent.correction, 1);
+  assert.deepEqual(corrected.config, { ...approved.config, eyeColor: "#e9b754" });
+  assert.equal(corrected.appearance, approved.appearance);
+  assert.equal(corrected.concept, approved.concept);
+  assert.deepEqual(corrected.files["reaction.wav"], approved.files["reaction.wav"]);
+  assert.deepEqual(p.versions[0], approved);
+  assert.ok(corrected.intent.requirements.some((r) => r.negative && r.label === "Exclude scarf"));
+  assert.deepEqual(
+    fixed.steps.map((s) => s.engine),
+    ["RIISHE", "RIISHE"],
+  );
+  assert.throws(() => plan.rejectDraft(p, 0));
+});
+
+test("explicit animation and accessories survive. Visual effects never silently add sound, motion or 3D", async () => {
+  const { p, run } = setup();
+  const t = await run("Create a blue robot with headphones that walks. No fire, no magic and no sound.");
+  assert.equal(p.versions[0].config.motion, "walk");
+  assert.equal(p.versions[0].config.accessory, "Headphones");
+  assert.ok(!t.steps.some((s) => ["GANGZII", "NIIKI"].includes(s.engine)));
+  assert.ok(t.intent.requirements.some((r) => r.key === "motion" && r.state === "COMPLETED"));
+  await run("Make it run faster");
+  assert.equal(p.versions[1].config.accessory, "Headphones");
+  assert.equal(p.versions[1].config.motion, "run");
+  assert.equal(p.versions[1].config.speed, "1.5");
+  const dragon = setup();
+  await dragon.run("A dragon that breathes fire");
+  const c = dragon.p.versions[0].config;
+  assert.equal(c.studioEffect, "fire");
+  assert.equal(c.sound, undefined);
+  assert.equal(c.mesh, undefined);
+});
+
+test("ambiguous, unsupported and reference-only pixel edits never publish a substitute", async () => {
+  const { p, run } = setup();
+  let t = await run("Make a quartz pangolin", ["LAXII"]);
+  assert.equal(t.intent.requirements[0].state, "NOT SUPPORTED");
+  assert.equal(p.versions.length, 0);
+  t = await run("Create exactly this");
+  assert.equal(t.intent.requirements[0].state, "NEEDS USER INPUT");
+  p.images.art = "the exact bytes";
+  await run("Use this reference", [], undefined, "art");
+  assert.equal(p.versions[0].imageKey, "art");
+  t = await run("Change only the eyes to green");
+  assert.equal(t.intent.requirements[0].state, "NOT SUPPORTED");
+  assert.equal(p.versions.length, 1);
+  assert.equal(p.images.art, "the exact bytes");
+  t = await run("Make it better");
+  assert.equal(t.intent.requirements[0].state, "NEEDS USER INPUT");
+  assert.equal(t.steps.length, 0);
+  assert.equal(p.versions.length, 1);
+});
+
+test("identity mismatch, non-matching model and missing audio capabilities are reported", async () => {
+  const { p, run, inspect, mesh, plan, intent } = setup();
+  await run(fox);
+  const s = p.versions[0];
+  const invalid = plan.profile(p, {}, s);
+  invalid.config.subject = "Cat";
+  const test = structuredClone(s.intent);
+  intent.assess(test, invalid);
+  assert.equal(test.requirements.find((x) => x.key === "subject").state, "FAILED");
+  const t = await run("Make a 3D model");
+  assert.ok(t.intent.requirements.some((r) => r.engine === "NIIKI" && r.state === "NOT SUPPORTED"));
+  assert.equal(p.versions.length, 1);
+  assert.ok(!t.steps.some((step) => step.engine === "NIIKI"));
+  const c = { skin: "#191970", eyeColor: "#00e6ff" };
+  assert.throws(() => inspect.inspectModel(mesh(c), { ...c, subject: "Dragon" }));
+  assert.throws(() => inspect.inspectModel(mesh(c), { ...c, eyeColor: "#00ff00" }));
+  const audio = await run("Make it purr for 13 seconds");
+  assert.ok(audio.intent.requirements.some((r) => r.engine === "GANGZII" && r.state === "NOT SUPPORTED"));
+  assert.equal(p.versions.length, 1);
+});
+
+test("actual audio is inspected, stored and exported at the requested duration", async () => {
+  const { p, run, bundle } = setup();
+  const t = await run("Create a dragon with a 2.5-second deep roar");
+  assert.equal(p.versions[0].config.soundSeconds, "2.5");
+  assert.ok(t.intent.requirements.some((r) => r.key === "soundSeconds" && r.state === "COMPLETED"));
+  const files = zip.unzipSync(new Uint8Array(await (await bundle(p)).arrayBuffer()));
+  assert.equal(files["reaction.wav"].length, 44 + 24000 * 2.5 * 2);
+  assert.equal(JSON.parse(zip.strFromU8(files["requirements.json"])).original, t.text);
+});
+
+test("unrequested model inventions are isolated, with creative choice only on opt-in", async () => {
+  const { run, p } = setup(async (_, { method }) =>
+    method.endsWith(".start")
+      ? { status: "accepted", request_id: "a" }
+      : {
+          status: "completed",
+          events: [
+            {
+              kind: "token",
+              text: '{"skin":"#ba1122","eyeColor":"#acff34","name":"Nope","species":"Alien","motion":"jump","sound":"roar","studioEffect":"fire","personality":"Wild"}',
+            },
+          ],
+        },
+  );
+  await run("A blue fox with cyan eyes", ["RIISHE"]);
+  const s = p.versions[0];
+  assert.equal(s.config.subject, "Fox");
+  assert.equal(s.config.eyeColor, "#00e6ff");
+  assert.equal(s.config.skin, "#518bea");
+  assert.notEqual(s.name, "Nope");
+  for (const k of ["motion", "sound", "studioEffect"]) assert.equal(s.config[k], undefined);
+  await run("Surprise me", ["RIISHE"]);
+  assert.equal(p.versions[1].config.motion, "jump");
+  assert.equal(p.versions[1].config.subject, "Fox");
+});
+
+test("a failed eyes-only delta is repaired without asking any specialist to regenerate unrelated files", async () => {
+  const { p, run, plan, inspect } = setup();
+  await run(fox);
+  const before = plan.profile(p, {}, p.versions[0]);
+  const t = await run("Change only the eyes to gold");
+  const candidate = plan.profile(p, {}, p.versions[t.result]);
+  const expected = { ...candidate.config };
+  candidate.config.accessory = "Crown";
+  candidate.config.skin = "#ffffff";
+  await inspect.verifyDraft(t.intent, candidate, expected, {}, true, before);
+  assert.deepEqual(candidate.config, expected);
+  assert.match(t.intent.requirements.find((r) => r.key === "delta").evidence, /Restored/);
+});
+
+test("unavailable LAXII reports a limitation and no engine success", async () => {
+  const { p, run } = setup();
+  await run("A dragon");
+  const t = await run("Repaint the portrait");
+  assert.equal(t.intent.requirements[0].state, "NOT SUPPORTED");
+  assert.equal(t.intent.requirements[0].engine, "LAXII");
+  assert.equal(
+    t.steps.some((s) => s.engine === "LAXII"),
+    false,
+  );
+  assert.equal(p.versions.length, 1);
+});
+
+test("the dragon renderer honors negative features and the rig cannot add them back", async () => {
+  const { p, run, art, plan } = setup();
+  await run("Create a blue dragon without horns, wings or a tail. No sound, no magic.");
+  const s = p.versions[0];
+  const markup = art.petArt(plan.profile(p, {}, s));
+  assert.doesNotMatch(markup, /wyrm-horns|wyrm-wing|wyrm-tail/);
+  assert.equal(s.config.sound, undefined);
+  assert.ok((await run("Make a 3D rig")).intent.requirements.some((r) => r.state === "NOT SUPPORTED"));
 });

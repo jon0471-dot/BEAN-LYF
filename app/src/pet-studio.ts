@@ -1,6 +1,8 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { baseLook, color, expressions, frameCount, imagePattern, petArt, species } from "./pet-art";
 import type { PetProfile } from "./pet-types";
+import { inspectPicture } from "./studio-inspection";
+import { constrainDesign, instructions, missingInput, unknownSubject, specify, assess, blocked } from "./studio-intent";
 import "./pet-studio.css";
 
 const personalities = ["Friendly", "Funny", "Cute", "Intelligent", "Sarcastic", "Shy", "Energetic", "Calm", "Protective", "Professional", "Custom"];
@@ -21,7 +23,7 @@ const kinds: [string, RegExp][] = [
 // Offline phrase matching is deliberately independent of the optional image model.
 export function describePet(pet: PetProfile, text: string): PetProfile {
   const description = text.trim().slice(0, 1200);
-  const lower = description.toLowerCase();
+  const lower = instructions(description).positive.toLowerCase();
   const match = kinds.find(([, pattern]) => pattern.test(lower))?.[0];
   const c: PetProfile["config"] = { ...pet.config, appearanceBrief: description };
   if (match && match !== c.species) Object.assign(c, baseLook(match));
@@ -51,16 +53,16 @@ export function describePet(pet: PetProfile, text: string): PetProfile {
     clothing: ["Hoodie", "Dress", "Scarf"], accessory: ["Headphones", "Glasses", "Crown", "Bow"],
     body: ["Slender", "Plump"], hair: ["Waves", "Crop", "Twintails"],
   })) {
-    const chosen = choices.find(word => new RegExp(`\\b${word}\\b`, "i").test(description));
+    const chosen = choices.find(word => new RegExp(`\\b${word}\\b`, "i").test(lower));
     if (chosen) c[key] = chosen;
   }
-  const personality = personalities.find(p => new RegExp(`\\b${p}\\b`, "i").test(description)) ?? pet.personality;
+  const personality = personalities.find(p => new RegExp(`\\b${p}\\b`, "i").test(lower)) ?? pet.personality;
   const spoken = Object.entries(languages).filter(([, name]) => lower.includes(name.toLowerCase()));
   if (spoken.length) c.language = spoken.length > 1 ? "auto" : spoken[0][0];
   if (spoken.length || /\b(calls?|speak|jokes?|help|loves?|personality|likes?)\b/.test(lower)) {
     c.personalityDescription = description.slice(0, 500);
   }
-  return { ...pet, accent, personality, config: c };
+  return constrainDesign(pet,{ ...pet, accent, personality, config: c },description,!pet.config.species || !!match && match!==pet.config.species);
 }
 
 function summarize(c: PetProfile["config"]) {
@@ -116,7 +118,7 @@ export async function generate(draft: PetProfile, cancelled: () => boolean, refe
   const brief = {
     companion_id: "studio-draft", name: draft.name.trim() || "Bean",
     appearance: draft.config.appearanceBrief?.trim() || summarize(draft.config),
-    style: "Charming illustrated mascot, full figure, centered, clean silhouette, soft highlights",
+    style: "Follow the supplied description and exclusions. Preserve the subject, proportions, colors and style.",
     width: 512, height: 512, steps: 20, seed: crypto.getRandomValues(new Uint32Array(1))[0] >>> 1,
   };
   let started: Reply;
@@ -181,7 +183,7 @@ const panels: Record<string, string> = {
     ${picker("Hairstyle", "hair", ["None","Crop","Waves","Twintails"])}
     ${picker("Clothing", "clothing", ["None","Scarf","Hoodie","Dress"])}
     ${picker("Accessory", "accessory", ["None","Headphones","Glasses","Bow","Crown"])}
-    ${picker("Ears", "ears", ["None","Cat","Bunny","Bear","Fin"])}
+    ${picker("Ears", "ears", ["None","Cat","Bunny","Bear","Fin","Fox"])}
     ${picker("Wings", "wings", ["None","Fairy","Bat"])}
     ${picker("Horns", "horns", ["None","Curled","Pointed"])}
     ${picker("Tail", "tail", ["None","Fox","Devil"])}
@@ -361,8 +363,15 @@ export function mountStudio(host: HTMLElement, pet: PetProfile, save: (draft: Pe
     report(generation ? "LAXII is drawing on this device…" : "Checking the picture locally…");
     try {
       const picture = await source();
-      if (root.isConnected && !stopping) offer(picture);
-      else report("Stopped.");
+      if (!root.isConnected || stopping) return report("Stopped.");
+      offer(picture);
+      try {
+        const summary=await inspectPicture(picture.uri);
+        if(proposal===picture && !stopping)
+          report(`${summary.width} × ${summary.height} · ${summary.palette.join(" · ")}. ${summary.note} Choose Use picture only after review.`);
+      } catch {
+        if (proposal===picture && !stopping) report("Review the picture yourself. Pixel analysis was unavailable.");
+      }
     } catch (error) {
       report(String(error));
     } finally {
@@ -414,6 +423,7 @@ export function mountStudio(host: HTMLElement, pet: PetProfile, save: (draft: Pe
       return reflect();
     }
     if (key === "species") {
+      for (const property of ["subject","studioDragon","bodyMarkings","tailPattern","markingColor"]) delete draft.config[property];
       Object.assign(draft.config, baseLook(node.value));
       return reflect();
     }
@@ -436,7 +446,14 @@ export function mountStudio(host: HTMLElement, pet: PetProfile, save: (draft: Pe
       case "interpret": {
         const text = draft.config.appearanceBrief;
         if (!text.trim()) return report("Describe the pet you imagine first.");
-        draft = describePet(draft, text);
+        const question=missingInput(text,draft,!!draft.image) || unknownSubject(text,pet.id || draft.config.subject ? draft : undefined,!!draft.image);
+        if(question) return report(question);
+        const candidate=describePet(draft, text);
+        const intent=specify(draft,candidate,text,"editor",-1);
+        assess(intent,candidate);
+        const unresolved=intent.requirements.filter(r=>r.state==="NOT SUPPORTED" || r.state==="FAILED");
+        if (blocked(intent)) return report(unresolved.map(r=>r.label+" · "+r.evidence).join(" "));
+        draft = candidate;
         reflect();
         return report(original || draft.image ? "Description applied. Switch to a drawn pet to see its parts." :
           "Applied recognised details. You can adjust any setting before saving.");

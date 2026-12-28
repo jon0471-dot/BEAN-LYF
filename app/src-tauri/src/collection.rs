@@ -307,7 +307,9 @@ mod tests {
         assert_eq!(ids.len(), 14);
         assert_eq!(names.len(), 14);
         assert!(super::PRESETS.iter().all(|item| {
-            item.id.chars().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-')
+            item.id
+                .chars()
+                .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-')
                 && item.accent.len() == 7
                 && item.accent.starts_with('#')
         }));
