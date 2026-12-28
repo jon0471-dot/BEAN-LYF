@@ -4,6 +4,14 @@ The installed app has five primary destinations. **Home** shows the active pet, 
 
 ## Create with RIISHE
 
+BEAN LYF keeps the original text, the source revision, and a checklist of requirements for each Studio turn. Open **Requirements** under a response or in the preview. The task counter measures work performed. The checklist reports what was verified. A returned picture alone cannot establish a visual match.
+
+Try “Create a small midnight-blue cosmic fox with cyan eyes, golden stars across its body and a galaxy-patterned tail. No scarf and no sound.” The vector renderer has a dedicated fox silhouette, paws, muzzle, fur, stars and patterned tail. “Change only the eyes to gold” preserves the other settings and reuses unaffected files. Asking for a dragon no longer adds an unsolicited mesh. Ask for a 3D model or skeleton explicitly.
+
+**Reject & correct** marks a draft as rejected and retains the last saved companion. Describe the correction in the same conversation. A correction gets a new revision linked to the rejected draft. “Make it better” asks for details. “Surprise me” and “Add your own ideas” allow model suggestions within the supported controls.
+
+The [instruction and verification guide](CREATION_FIDELITY.md) describes evidence, what needs review, and how to run the isolated tests.
+
 1. Choose **New creation**. Enter a description or select a suggestion to edit it. Attach a PNG or GIF to use as the draft's artwork. The local import limit is 4 MiB and 2,048 pixels per side. Enter submits and Shift+Enter adds a line.
 2. Try “Create a cute purple dragon named Cinder that flies, roars and breathes fire.” Expand the task log to inspect real outcomes. **Stop** interrupts the run. A retry starts from that instruction's input revision. Editing an instruction sends a new request and preserves earlier results.
 3. The vector character supports expressions, motion and click reactions. Use **Test** for its action and sound. A generated PNG is a concept until you choose **Use concept**. Choose vector artwork for articulated features. A still image does not gain a skeleton. GIF playback uses the browser decoder.

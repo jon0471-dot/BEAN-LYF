@@ -121,6 +121,9 @@ fn pet_step(window: &tauri::WebviewWindow, rx: &mpsc::Receiver<String>, step: &s
         const until = async (test,label) => {
             const end=performance.now()+(label.startsWith('studio ')?240000:6000);
             while (!test()) {
+                if (label.startsWith('studio ') && q('[data-send]:enabled') && q('.ws-log article:last-child')) {
+                    throw Error('Incomplete ' + label + ' ' + q('.ws-log article:last-child').textContent.slice(-1800));
+                }
                 check(performance.now()<end, 'Timeout waiting for ' + label);
                 await new Promise(resolve=>setTimeout(resolve,35));
             }
@@ -246,7 +249,7 @@ fn check_display_changes(pet: &tauri::WebviewWindow, rx: &mpsc::Receiver<String>
     println!("Verified live display removal and taskbar changes using simulated work areas.");
 }
 
-const DRAGON: &str = r#"
+const DRAGON: &str = r##"
     const api=window.__TAURI_INTERNALS__.invoke;
     check(document.querySelectorAll('.ws-rail nav [data-page]').length===5,'Navigation');
     click('[data-new]');
@@ -270,7 +273,9 @@ const DRAGON: &str = r#"
     check(q('.ws-stage.studio-paused canvas'),'rig pause');
     click('[data-pause]');
     click('[data-mesh]');
-    click('[data-save]');click('dialog .ws-gold');
+    click('[data-save]');
+    if(q('[data-confirm-design]')) click('[data-confirm-design]');
+    click('dialog .ws-gold');
     await until(()=>q('[data-history]')?.selectedOptions[0]?.textContent.includes('Saved'),'approval');
     click('[data-page=home]');
     await until(()=>q('.ws-library [data-open]'),'session history');
@@ -307,7 +312,33 @@ const DRAGON: &str = r#"
     check(petRow.name==='Cinder' && !petRow.config.speed,'unapproved edit');
     await api('pet_action',{id:row.petId,revision:petRow.revision,action:'delete',confirmation:petRow.name});
     check(!(await api('studio_list')).length,'project cleanup');
-"#;
+    localStorage.setItem('bean.default.routing','rules');
+    click('[data-new]');
+    await until(()=>q('.ws-compose textarea:enabled'),'new fox');
+    input('.ws-compose textarea','Create a small midnight-blue cosmic fox with cyan eyes, golden stars across its body and a galaxy-patterned tail. No scarf, no kitten, no sound.');
+    click('[data-send]');
+    await until(()=>q('[data-history]')||q('[data-retry]'),'studio fox');
+    check(q('.ws-stage [data-subject=Fox] .fox-iris[fill="#00e6ff"]')&&q('.ws-stage [data-pattern=Galaxy]')&&q('.ws-stage [data-markings=Stars]')&&!q('[data-wav]')&&!q('[data-obj]'),q('.ws-log').textContent);
+    check(q('.ws-log [data-requirement=subject][data-check=COMPLETED]')&&q('[data-save]:enabled'),q('.ws-log').textContent);
+    click('[data-reject]');
+    await until(()=>q('[data-send]:enabled')&&!q('[data-reject]'),'reject');
+    check(q('[data-save]:disabled'),'Cannot save rejected art');
+    input('.ws-compose textarea','Change only the eyes to gold');
+    click('[data-send]');
+    await until(()=>qAllRevisions()===2,'studio eye correction');
+    const [fox]=await api('studio_list');
+    const project=JSON.parse((await api('studio_load',{id:fox.id})).data);
+    const [rejected,corrected]=project.versions;
+    check(rejected.rejected&&rejected.config.eyeColor==='#00e6ff'&&corrected.config.eyeColor==='#e9b754','rejection history');
+    check(JSON.stringify({...rejected.config,eyeColor:'#e9b754'})===JSON.stringify(corrected.config),'eyes only');
+    input('.ws-compose textarea','Make it better');
+    click('[data-send]');
+    await until(()=>q('[data-send]:enabled')&&q('.ws-log [data-check="NEEDS USER INPUT"]'),'clarification');
+    check(qAllRevisions()===2,'Ambiguous change applied');
+    const [remaining]=await api('studio_list');
+    await api('studio_delete',{id:remaining.id,revision:remaining.revision});
+    localStorage.removeItem('bean.default.routing');
+"##;
 
 const CREATE_PET: &str = r#"
     click('.sidebar [data-page=pets]');

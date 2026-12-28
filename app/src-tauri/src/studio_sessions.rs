@@ -155,6 +155,64 @@ pub(super) async fn studio_delete(
     delete(&*connection(&state)?, &id, revision)
 }
 
+// Legacy sessions predate the requirement ledger. New drafts must be
+// explicitly approved and match the reviewed version before any SQLite write.
+fn validate_review(
+    body: &serde_json::Map<String, serde_json::Value>,
+    draft: &PetProfile,
+) -> anyhow::Result<()> {
+    use anyhow::ensure;
+    let Some(versions) = body.get("versions") else {
+        return Ok(());
+    };
+    let index = body
+        .get("cursor")
+        .and_then(|v| v.as_u64())
+        .ok_or_else(|| anyhow::anyhow!("Missing design revision"))? as usize;
+    let s = versions
+        .get(index)
+        .ok_or_else(|| anyhow::anyhow!("Unknown design revision"))?;
+    ensure!(s["rejected"] != true, "A rejected draft cannot be approved");
+    let Some(intent) = s.get("intent") else {
+        return Ok(());
+    };
+    ensure!(
+        intent["reviewed"] == true && body.get("published") == body.get("cursor"),
+        "Review this revision before saving"
+    );
+    let requirements = intent["requirements"]
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("Invalid requirements"))?;
+    for item in requirements {
+        ensure!(
+            item["state"] == "COMPLETED"
+                || (item["key"] == "concept"
+                    && item["state"] == "NEEDS USER INPUT"
+                    && s["imageKey"] != s["concept"]),
+            "Unresolved creation requirement"
+        );
+    }
+    let image = s["imageKey"]
+        .as_str()
+        .map(|key| {
+            body.get("images")
+                .and_then(|images| images.get(key))
+                .and_then(|val| val.as_str())
+                .ok_or_else(|| anyhow::anyhow!("Missing artwork"))
+        })
+        .transpose()?;
+    ensure!(
+        s["name"] == draft.name
+            && s["appearance"] == draft.appearance
+            && s["personality"] == draft.personality
+            && s["accent"] == draft.accent
+            && s["config"] == serde_json::to_value(&draft.config)?
+            && image == draft.image.as_deref(),
+        "The draft changed after review"
+    );
+    Ok(())
+}
+
 fn publish(
     db: &mut Connection,
     id: &str,
@@ -168,6 +226,7 @@ fn publish(
         "Invalid session revision or data size"
     );
     let mut body: serde_json::Map<String, serde_json::Value> = serde_json::from_str(data)?;
+    validate_review(&body, &draft)?;
     let tx = db.transaction()?;
     let owner = (!draft.id.is_empty()).then_some(draft.id.as_str());
     let matches:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM studio_sessions WHERE id=?1 AND revision=?2 AND companion_id IS ?3)",params![id,revision,owner],|row|row.get(0))?;
@@ -232,6 +291,28 @@ mod tests {
             image: None,
         };
         store(&db, "s", None, "First", "{}", 0).unwrap();
+        let mut design = serde_json::json!({"cursor":0,"published":0,"versions":[{
+            "name":"Ivy","appearance":"Dragon","personality":"Gentle","config":{},"accent":"#6699cc",
+            "intent":{"reviewed":true,"requirements":[{"key":"subject","state":"COMPLETED"}]}
+        }]});
+        assert!(validate_review(design.as_object().unwrap(), &draft).is_ok());
+        for state in [
+            "FAILED",
+            "NOT SUPPORTED",
+            "NEEDS USER INPUT",
+            "IN PROGRESS",
+            "REQUIRED",
+        ] {
+            design["versions"][0]["intent"]["requirements"][0]["state"] = state.into();
+            assert!(publish(&mut db, "s", 1, "First", &design.to_string(), draft.clone()).is_err());
+        }
+        design["versions"][0]["intent"]["requirements"][0]["state"] = "COMPLETED".into();
+        design["versions"][0]["rejected"] = true.into();
+        assert!(publish(&mut db, "s", 1, "First", &design.to_string(), draft.clone()).is_err());
+        design["versions"][0]["rejected"] = false.into();
+        design["versions"][0]["config"]["sound"] = "roar".into();
+        assert!(publish(&mut db, "s", 1, "First", &design.to_string(), draft.clone()).is_err());
+        assert_eq!(load(&db, "s").unwrap().revision, 1);
         let first = publish(&mut db, "s", 1, "First", "{}", draft.clone()).unwrap();
         assert!(publish(&mut db, "s", 1, "Stale", "{}", draft.clone()).is_err());
         assert!(publish(&mut db, "s", 2, "Unbound", "{}", draft).is_err());

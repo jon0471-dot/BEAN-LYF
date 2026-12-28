@@ -35,7 +35,7 @@ impl Default for ImageRequest {
             companion_id: String::new(),
             name: String::new(),
             appearance: String::new(),
-            style: "friendly illustrated creature portrait".into(),
+            style: "Preserve the supplied subject, colors, proportions and style".into(),
             width: 512,
             height: 512,
             steps: 20,
@@ -80,10 +80,10 @@ impl ImageRequest {
     }
     fn prompt(&self) -> String {
         format!(
-            "Portrait of a creature named {}. Appearance: {}. Style: {}.",
-            self.name.trim(),
+            "{}. {}. Subject name: {}.",
             self.appearance.trim(),
-            self.style.trim()
+            self.style.trim(),
+            self.name.trim()
         )
     }
 }
