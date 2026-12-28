@@ -7,12 +7,6 @@ import "./pet-studio.css";
 
 const personalities = ["Friendly", "Funny", "Cute", "Intelligent", "Sarcastic", "Shy", "Energetic", "Calm", "Protective", "Professional", "Custom"];
 const languages = { auto: "Match my language", en: "English", hi: "Hindi", ta: "Tamil", te: "Telugu", kn: "Kannada", ml: "Malayalam" };
-const palette: Record<string, string> = {
-  red: "#e76468", gold: "#e9b754", orange: "#fc975d", yellow: "#ffd969", green: "#6cca92",
-  mint: "#93ebcb", teal: "#319d9d", cyan: "#00e6ff", blue: "#518bea", navy: "#445483",
-  lavender: "#bcabff", purple: "#9a79e8", violet: "#9b68db", pink: "#fb95b9", brown: "#995f48",
-  black: "#252840", white: "#faf6ee", silver: "#bfcce0", grey: "#999fab", gray: "#999fab",
-};
 const kinds: [string, RegExp][] = [
   ["Robot", /\b(robot|android|mech|bot)\b/i], ["Animal", /\b(animal|cat|dog|bunny|rabbit|fox|kitten|bear|puppy)\b/i],
   ["Alien", /\b(alien|extraterrestrial)\b/i], ["Monster", /\b(monster|ogre)\b/i],
@@ -23,20 +17,12 @@ const kinds: [string, RegExp][] = [
 // Offline phrase matching is deliberately independent of the optional image model.
 export function describePet(pet: PetProfile, text: string): PetProfile {
   const description = text.trim().slice(0, 1200);
-  const lower = instructions(description).positive.toLowerCase();
+  const request = instructions(description);
+  const lower = request.positive.toLowerCase();
   const match = kinds.find(([, pattern]) => pattern.test(lower))?.[0];
   const c: PetProfile["config"] = { ...pet.config, appearanceBrief: description };
   if (match && match !== c.species) Object.assign(c, baseLook(match));
-  const colorWords = new RegExp(`\\b(${Object.keys(palette).join("|")})\\b(?:[ -]+(eyes?|irises|hair|fur|skin|body|clothing|hoodie|dress|scarf))?`, "g");
-  let primary = "", accent = pet.accent;
-  for (const hit of lower.matchAll(colorWords)) {
-    const paint = palette[hit[1]];
-    if (/^(eye|eyes|irises)$/.test(hit[2])) c.eyeColor = paint;
-    else if (hit[2] === "hair") { c.hairColor = paint; if (c.hair === "None") c.hair = "Crop"; }
-    else if (/^(hoodie|dress|scarf|clothing)$/.test(hit[2])) accent = paint;
-    else if (!primary || hit[2]) primary = paint;
-  }
-  if (primary) c.skin = primary;
+  const accent = pet.accent;
   if (/\b(tiny|small|short|mini)\b/.test(lower)) c.height = "76";
   if (/\b(tall|giant|large)\b/.test(lower)) c.height = "100";
   if (/\b(big|large|oversized) head\b/.test(lower)) c.proportion = "112";
@@ -62,7 +48,7 @@ export function describePet(pet: PetProfile, text: string): PetProfile {
   if (spoken.length || /\b(calls?|speak|jokes?|help|loves?|personality|likes?)\b/.test(lower)) {
     c.personalityDescription = description.slice(0, 500);
   }
-  return constrainDesign(pet,{ ...pet, accent, personality, config: c },description,!pet.config.species || !!match && match!==pet.config.species);
+  return constrainDesign(pet,{ ...pet, name: request.name || pet.name, accent, personality, config: c },description,!pet.config.species || !!match && match!==pet.config.species);
 }
 
 function summarize(c: PetProfile["config"]) {
@@ -455,6 +441,8 @@ export function mountStudio(host: HTMLElement, pet: PetProfile, save: (draft: Pe
         if (blocked(intent)) return report(unresolved.map(r=>r.label+" · "+r.evidence).join(" "));
         draft = candidate;
         reflect();
+        const pending=intent.requirements.filter(r=>r.state==="NEEDS USER INPUT");
+        if(pending.length) return report("Review these details before saving. " + pending.map(r=>r.label).join(" · "));
         return report(original || draft.image ? "Description applied. Switch to a drawn pet to see its parts." :
           "Applied recognised details. You can adjust any setting before saving.");
       }

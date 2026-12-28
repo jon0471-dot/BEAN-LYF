@@ -302,7 +302,10 @@ export function petArt(pet: PetProfile, state = "idle"): string {
   const speed = Math.max(.3, Math.min(3, Number(c.speed) || 1));
   const move = c.danceOnBeat === "yes" && c.motion === "dance" ? "idle" : token(c.motion);
   const symbol = ({thinking:"•••", sleeping:"Zz", excited:"✦", listening:"❩❩", happy:"♥", sad:"☂", speaking:"♫"} as Record<string, string>)[emotion];
-  return `<span class="pet-art" role="img" aria-label="${emotion} pet" data-state="${emotion}" data-motion="${animation}" data-back="${backdrop}" data-effect="${fx}" style="--pet-tint:${color(pet.accent, "#c99b52")}">
+  // Still suppresses every descendant animation, including the action itself.
+  // An explicit controller replaces idle movement without adding a float loop.
+  const mode = animation === "Still" && ["walk","run","fly","jump","dance","sleep"].includes(move) ? "Action" : animation;
+  return `<span class="pet-art" role="img" aria-label="${emotion} pet" data-state="${emotion}" data-motion="${mode}" data-back="${backdrop}" data-effect="${fx}" style="--pet-tint:${color(pet.accent, "#c99b52")}">
     <span class="pet-motion"><span class="studio-body" data-move="${move}" data-attack="${token(c.studioEffect || c.effect)}" data-sfx="${token(c.sound)}" ${c.soundSeconds && /^\d(?:\.\d+)?$/.test(c.soundSeconds) ? `data-sfx-seconds="${c.soundSeconds}"` : ""} data-follow="${c.follow==="yes"}"
       data-trigger="${c.trigger === "head" ? "head" : "body"}" data-clip="${token(c.onClick)}" data-dance-on-beat="${c.danceOnBeat === "yes"}" style="--beat:${1/speed}s">${art}</span></span>${symbol ? `<span class="pet-signal">${symbol}</span>` : ""}
     ${fx === "Stars" || fx === "Fireflies" ? '<i></i><i></i><i></i>' : ""}

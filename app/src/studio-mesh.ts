@@ -90,7 +90,11 @@ function geometry(config: Config, obj?: string[]) {
       const radius = Math.sin(t) * (taper ? 1 - a : 1);
       for (let i = 0; i < (j === 0 || j === 6 ? 1 : 10); i++) {
         const b = (i * Math.PI) / 5;
-        const p = [x + a * dx + w * radius * Math.cos(b), y - h * Math.cos(t), z + a * dz + d * radius * Math.sin(b)];
+        const p = [
+          x + a * dx + w * radius * Math.cos(b),
+          y - h * Math.cos(t),
+          z + a * dz + d * radius * Math.sin(b),
+        ];
         points.push([...p, ...rgb]);
         joints.push(joint);
         obj?.push("v " + p.map((v) => v.toFixed(5)).join(" ") + " " + rgb.map((v) => v.toFixed(3)).join(" "));
@@ -170,7 +174,10 @@ export function riggedGltf(config: Config): string {
   // glTF vertex colors use linear light. OBJ and the canvas use sRGB.
   const linear = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
   const attributes = {
-    POSITION: accessor(new Float32Array(points.flatMap((p) => p.slice(0, 3))), "VEC3", { target: 34962, bounds: true }),
+    POSITION: accessor(new Float32Array(points.flatMap((p) => p.slice(0, 3))), "VEC3", {
+      target: 34962,
+      bounds: true,
+    }),
     COLOR_0: accessor(new Float32Array(points.flatMap((p) => p.slice(3).map(linear))), "VEC3", { target: 34962 }),
     JOINTS_0: accessor(new Uint8Array(joints.flatMap((j) => [j, 0, 0, 0])), "VEC4", { target: 34962 }),
     WEIGHTS_0: accessor(new Float32Array(joints.flatMap(() => [1, 0, 0, 0])), "VEC4", { target: 34962 }),
@@ -188,24 +195,30 @@ export function riggedGltf(config: Config): string {
   // Bind-pose joint transforms are pure translations from the torso origin.
   const matrices = bones.flatMap(({ pivot: [x, y, z] }) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -x, -y, -z, 1]);
   const inverseBindMatrices = accessor(new Float32Array(matrices), "MAT4");
-  const steps = 24;
-  const frames = Array.from({ length: steps + 1 }, (_, i) => rig.pose((i % steps) / steps));
-  const input = accessor(new Float32Array(frames.map((_, i) => (period * i) / steps)), "SCALAR", { bounds: true });
-  const channels = bones.map((_, i) => ({
-    sampler: i,
-    target: { node: jointNodes[i], path: i === 0 ? "translation" : "rotation" },
-  }));
-  const samplers = bones.map(({ axis }, i) => {
-    const values = frames.flatMap(({ offset, angles }) => {
-      if (i === 0) return offset;
-      const half = angles[i] / 2;
-      const rotation = [0, 0, 0, Math.cos(half)];
-      rotation[axis] = Math.sin(half);
-      return rotation;
+  const animation = () => {
+    const steps = 24;
+    const frames = Array.from({ length: steps + 1 }, (_, i) => rig.pose((i % steps) / steps));
+    const input = accessor(new Float32Array(frames.map((_, i) => (period * i) / steps)), "SCALAR", {
+      bounds: true,
     });
-    const output = accessor(new Float32Array(values), i === 0 ? "VEC3" : "VEC4");
-    return { input, output, interpolation: "LINEAR" };
-  });
+    const channels = bones.map((_, i) => ({
+      sampler: i,
+      target: { node: jointNodes[i], path: i === 0 ? "translation" : "rotation" },
+    }));
+    const samplers = bones.map(({ axis }, i) => {
+      const values = frames.flatMap(({ offset, angles }) => {
+        if (i === 0) return offset;
+        const half = angles[i] / 2;
+        const rotation = [0, 0, 0, Math.cos(half)];
+        rotation[axis] = Math.sin(half);
+        return rotation;
+      });
+      const output = accessor(new Float32Array(values), i === 0 ? "VEC3" : "VEC4");
+      return { input, output, interpolation: "LINEAR" };
+    });
+    return [{ name: motion, channels, samplers }];
+  };
+  const animations = config.staticRig === "yes" ? undefined : animation();
   let binary = "";
   for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.slice(i, i + 8192));
   return JSON.stringify({
@@ -216,7 +229,7 @@ export function riggedGltf(config: Config): string {
     meshes: [{ primitives: [{ attributes, indices, material: 0 }] }],
     materials: [{ pbrMetallicRoughness: { metallicFactor: 0, roughnessFactor: 0.8 } }],
     skins: [{ joints: jointNodes, skeleton: 1, inverseBindMatrices }],
-    animations: [{ name: motion, channels, samplers }],
+    animations,
     accessors,
     bufferViews,
     buffers: [{ byteLength: bytes.length, uri: "data:application/octet-stream;base64," + btoa(binary) }],
@@ -242,7 +255,10 @@ export function inspectMesh(canvas: HTMLCanvasElement, obj: string, config?: Con
     if (kind === "f") faces.push({ indices: values.map((v) => Number(v) - 1), depth: 0 });
   }
   const model = config?.rig === "yes" ? geometry(config) : undefined;
-  const binding = model?.joints.length === points.length ? { rig: model.rig, joints: model.joints } : undefined;
+  const binding =
+    config?.staticRig !== "yes" && model?.joints.length === points.length
+      ? { rig: model.rig, joints: model.joints }
+      : undefined;
   canvas.style.touchAction = "none";
   let yaw = -0.44,
     pitch = 0.15,

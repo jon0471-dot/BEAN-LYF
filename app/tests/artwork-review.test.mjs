@@ -10,27 +10,35 @@ const source = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8')
   .replace(/^import .*?;\s*$/gm, '');
 const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022,
   module: ts.ModuleKind.None } }).outputText;
+const helpers = ['pet-art', 'studio-intent', 'studio-inspection', 'portrait-review'].map(name => [
+  './' + name, ts.transpileModule(readFileSync(new URL('../src/' + name + '.ts', import.meta.url), 'utf8'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS }
+  }).outputText
+]);
 const companion = { id: 'creature-1', name: 'Miso', appearance: 'A cloud fox', personality: 'Gentle',
   purpose: 'Company', accent: '#c99b52', isActive: true, createdAt: 'now', updatedAt: 'now',
   resting: false, interactionCount: 0, lastInteractedAt: null };
 const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lZkAAAAASUVORK5CYII=';
 const tick = () => new Promise(resolve => setTimeout(resolve, 15));
-function running(pending = []) {
+function running(pending = [], options = {}) {
   const dom = new JSDOM('<!doctype html><body><div id="app"></div></body>', {
     url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
   const calls = [];
-  let current = null, revision = 0, generatedPending = [];
+  let current = options.approved?.assetId ?? null, revision = 0, generatedPending = [], polls = 0;
   dom.window.__invoke = async (method, args) => {
     calls.push({method, args});
     switch (method) {
       case 'list_companions': return [companion];
       case 'local_status': return { appVersion: 'test', dataDirectory: 'test', databaseFile: 'test', companionCount: 1 };
-      case 'portrait_preview': return null;
+      case 'portrait_preview': return options.approved ?? null;
       case 'artwork_state': return { pending: [...pending, ...generatedPending], currentAssetId: current, revision, canRollback: revision > 0 };
-      case 'artwork_preview': return { assetId: args.assetId, dataUri: image, width: 64,
+      case 'artwork_preview': return options.preview?.(args.assetId) ?? { assetId: args.assetId, dataUri: image, width: 64,
         height: 64, prompt: 'A cloud fox', generatedUnix: 1234567890 };
       case 'approve_artwork': assert.equal(args.expectedRevision, revision); revision++; current = args.assetId; pending = []; return {};
-      case 'reject_artwork': pending = []; return {};
+      case 'reject_artwork':
+        pending = pending.filter(p => p.assetId !== args.assetId);
+        generatedPending = generatedPending.filter(p => p.assetId !== args.assetId);
+        return {};
       case 'restore_previous_portrait': assert.equal(args.expectedRevision, revision);
         revision++; current = null; return {};
       case 'reference_generate': return { status: 'accepted', request_id: 'guided-1' };
@@ -38,7 +46,8 @@ function running(pending = []) {
         if (args.method === 'image.generate.start') return { status: 'accepted', request_id: 'image-request-1' };
         if (args.method === 'image.poll') {
           generatedPending = [{ assetId: 'd'.repeat(64), status: 'pending' }];
-          return { status: 'completed', events: [{ kind: 'result', asset_id: 'd'.repeat(64), sha256: 'd'.repeat(64), width: 512, height: 512 }], has_more: false };
+          if (options.earlyResult && polls++) return { status: 'completed', events: [], has_more: false };
+          return { status: options.earlyResult ? 'running' : 'completed', events: [{ kind: 'result', asset_id: 'd'.repeat(64), sha256: 'd'.repeat(64), width: 512, height: 512 }], has_more: false };
         }
         if (args.method === 'image.close') return { status: 'closed' };
         if (args.method === 'image.cancel') return { status: 'cancelling' };
@@ -46,6 +55,11 @@ function running(pending = []) {
       default: throw Error(`unexpected mock IPC: ${method}`);
     }
   };
+  const modules = {};
+  for (const [key, code] of helpers) {
+    new dom.window.Function('exports', 'require', code)(modules[key] = {}, name => modules[name]);
+  }
+  dom.window.portraitReview = modules['./portrait-review'];
   dom.window.eval(`${installLatestElementRequestGuard(dom.window)}\nconst invoke = window.__invoke; const isTauri = () => true;\n${js}`);
   return { dom, calls };
 }
@@ -98,6 +112,7 @@ test('rejection leaves portrait approval command untouched', async () => {
   await tick();
   assert.equal(calls.filter(c => c.method === 'reject_artwork').length, 1);
   assert.equal(calls.some(c => c.method === 'approve_artwork'), false);
+  assert.match(dom.window.document.querySelector('.artwork-generation').textContent, /Rejected proposal’s recorded brief · A cloud fox/);
   dom.window.close();
 });
 
@@ -148,8 +163,8 @@ test('generation stores a pending artwork proposal and never auto-approves it', 
 
 const referenceBytes = readFileSync(new URL('../public/branding/bean-lyf-logo-light.png', import.meta.url));
 
-async function openGenerator() {
-  const { dom, calls } = running();
+async function openGenerator(...args) {
+  const { dom, calls } = running(...args);
   const get = selector => dom.window.document.querySelector(selector);
   await tick();
   get('[data-page="companions"]').click();
@@ -242,5 +257,117 @@ test('cancel during reference read discards permission and never starts a job', 
   assert.equal(get('#reference-consent').checked, false);
   assert.equal(get('#artwork-generate').disabled, true);
   assert.match(get('#artwork-generation-status').textContent, /cancelled/);
+  dom.window.close();
+});
+
+test('cancelling during pixel inspection consumes permission before any native generation', async () => {
+  const { dom, calls, get, select } = await openGenerator();
+  let finish;
+  dom.window.Image = class {
+    decode() { return new Promise(resolve => { finish = resolve; }); }
+  };
+  select(referenceBytes);
+  get('#reference-consent').click();
+  get('#artwork-generate').click();
+  for (let i = 0; i < 40 && !finish; i++) await tick();
+  assert.equal(typeof finish, 'function');
+  get('#artwork-cancel').click();
+  finish();
+  await tick();
+  assert.equal(calls.some(c => c.method === 'reference_generate' || c.method === 'riishe_request'), false);
+  assert.equal(get('#reference-consent').checked, false);
+  assert.match(get('#artwork-generation-status').textContent, /cancelled/);
+  dom.window.close();
+});
+
+test('only the matching proposal gets a one-use comparison, preserves its brief on rejection and waits for approval', async () => {
+  const approved = { assetId: 'a'.repeat(64), dataUri: 'data:image/png;base64,YQ==' };
+  const pending = [{ assetId: 'b'.repeat(64), status: 'pending' }];
+  const { dom, calls, get, select } = await openGenerator(pending, { approved, earlyResult: true });
+  // Supply sampled pixels for three inputs while exercising the real inspection and comparison code.
+  dom.window.Image = class { naturalWidth = 1; naturalHeight = 1; async decode() {} };
+  dom.window.HTMLCanvasElement.prototype.getContext = () => ({
+    drawImage(source) { this.src = source.src; },
+    getImageData() {
+      const rgb = this.src === approved.dataUri ? [0, 0, 255] : this.src === image ? [0, 255, 0] : [255, 0, 0];
+      return { data: new Uint8ClampedArray([...rgb, 255]) };
+    },
+  });
+  const brief = 'A fox with cyan eyes and a silver crown, no scarf.';
+  const style = 'Ink wash <b>study</b>';
+  get('#artwork-appearance').value = brief;
+  get('#artwork-style').value = style;
+  select(referenceBytes);
+  get('#reference-consent').click();
+  get('#artwork-generate').click();
+  for (let i = 0; i < 60 && !calls.some(c => c.args?.method === 'image.close'); i++) await tick();
+  const buttons = dom.window.document.querySelectorAll('#artwork-review > button[aria-label]');
+  assert.equal(buttons.length, 2);
+  assert.equal(calls.some(c => c.method === 'artwork_preview'), false);
+  buttons[0].click();
+  await tick();
+  assert.doesNotMatch(get('#artwork-preview').textContent, /#ff0000|One-time reference → proposal/);
+  buttons[1].click();
+  await tick();
+  const review = get('#artwork-preview').textContent;
+  assert.match(review, /Approved portrait → proposal .*#0000ff → #00ff00/);
+  assert.match(review, /One-time reference → proposal .*#ff0000 → #00ff00/);
+  assert.match(review, /NEEDS USER INPUT · Subject · Fox/);
+  assert.match(review, /NEEDS USER INPUT · Accessory · Crown/);
+  assert.match(review, /NEEDS USER INPUT · Exclude · scarf/);
+  assert.match(review, /Measurements cannot confirm identity/);
+  assert.doesNotMatch(review, /COMPLETED|identity verified/i);
+  assert.equal(get('#artwork-preview b'), null);
+  assert.equal(get('#artwork-preview details img').src, approved.dataUri);
+  get('#artwork-preview .secondary-button').click();
+  await tick();
+  assert.equal(get('#artwork-appearance').value, brief);
+  assert.equal(get('#artwork-style').value, style);
+  assert.equal(get('#reference-consent').checked, false);
+  assert.equal(calls.filter(c => c.method === 'reference_generate').length, 1);
+  assert.equal(calls.some(c => c.method === 'approve_artwork'), false);
+  assert.equal(dom.window.localStorage.length, 0);
+  dom.window.close();
+});
+
+test('unresolved requests and isolated pixel edits never start a whole portrait redraw', async () => {
+  const { dom, calls, get } = await openGenerator();
+  for (const [text, state] of [
+    ['Make it better', /NEEDS USER INPUT/],
+    ['Change only the eyes to cyan', /NOT SUPPORTED/],
+  ]) {
+    get('#artwork-appearance').value = text;
+    get('#artwork-generate').click();
+    await tick();
+    assert.match(get('#artwork-generation-status').textContent, state);
+    assert.equal(get('#artwork-appearance').value, text);
+  }
+  assert.equal(calls.some(c => c.method === 'reference_generate' || c.method === 'riishe_request'), false);
+  dom.window.close();
+});
+
+test('a delayed preview cannot replace the newer selection or attach the wrong decision', async () => {
+  const first = 'a'.repeat(64), last = 'b'.repeat(64);
+  const pending = [first, last].map(assetId => ({ assetId, status: 'pending' }));
+  let release;
+  const slow = new Promise(resolve => { release = resolve; });
+  const preview = async assetId => {
+    if (assetId === first) await slow;
+    return { assetId, dataUri: image, prompt: assetId === first ? 'Old prompt' : 'Latest prompt', width: 64, height: 64 };
+  };
+  const { dom, calls, get } = await openGenerator(pending, { preview });
+  const buttons = dom.window.document.querySelectorAll('#artwork-review > button[aria-label]');
+  buttons[0].click();
+  buttons[1].click();
+  await tick();
+  release();
+  await tick();
+  const text = get('#artwork-preview').textContent;
+  assert.match(text, /Latest prompt/);
+  assert.match(text, /Pixel measurements unavailable/);
+  assert.doesNotMatch(text, /Old prompt/);
+  get('#artwork-preview .primary-button').click();
+  await tick();
+  assert.equal(calls.find(c => c.method === 'approve_artwork').args.assetId, last);
   dom.window.close();
 });

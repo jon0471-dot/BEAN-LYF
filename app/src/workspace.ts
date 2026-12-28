@@ -10,7 +10,7 @@ import { verifyDraft } from "./studio-verify";
 import {
   actions,
   behavior,
-  checkedRules,
+  editBehavior,
   execute,
   fresh,
   profile,
@@ -422,6 +422,15 @@ export function mountWorkspace(
     if (blocked(intent)) throw Error("This change conflicts with the current design. Review the requirements.");
     s.intent = intent;
     s.rejected = false;
+    s.files = {
+      ...s.files,
+      "companion.json": {
+        engine: "Editor",
+        task: intent.turn,
+        input: changedArtwork ? "concept.png" : s.imageKey !== draft().imageKey ? "Vector artwork" : "behavior.json",
+        version: project.versions.length + 1,
+      },
+    };
     project.cursor = project.versions.push(s) - 1;
     block(true);
     try {
@@ -597,24 +606,7 @@ export function mountWorkspace(
       return stage(s);
     }
     if ("apply" in d) {
-      const rules = checkedRules(q<HTMLTextAreaElement>("[data-code]").value);
-      for (const k of [...Object.keys(actions), "speed", "soundSeconds"]) delete s.config[k];
-      const manual = {
-        engine: "Editor" as const,
-        task: uid(),
-        input: "behavior.json",
-        version: project.versions.length + 1,
-      };
-      s.files = { ...s.files, "behavior.json": manual, "motion.json": manual };
-      if (
-        s.config.rig === "yes" &&
-        (rules.motion !== draft().config.motion || rules.speed !== draft().config.speed)
-      )
-        s.files["companion.gltf"] = manual;
-      if (rules.sound && rules.sound !== "none") s.files["reaction.wav"] = manual;
-      else delete s.files["reaction.wav"];
-      Object.assign(s.config, rules);
-      return stage(s);
+      return stage(editBehavior(draft(), q<HTMLTextAreaElement>("[data-code]").value, project.versions.length+1));
     }
     if ("obj" in d) download("companion.obj", new Blob([mesh(s.config)]));
     if ("gltf" in d) download("companion.gltf", new Blob([riggedGltf(s.config)], { type: "model/gltf+json" }));

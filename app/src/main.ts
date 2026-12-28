@@ -14,6 +14,7 @@ import { petArt } from "./pet-art";
 import type { PetProfile } from "./pet-types";
 import { analyzePersonality } from "./behavior";
 import { createLatestElementRequestGuard } from "./latest-element-request";
+import * as portraitReview from "./portrait-review";
 import { normalizeBrowserCompanionRuntimeState } from "./browser-companion-state";
 import { applyLocalFriendVisit, applyLocalHomeTheme, applyLocalPetAction, applyLocalRoutine, readBrowserJsonArray, readBrowserPetLifeSnapshot, saveBrowserPetLifeSnapshots, type PetLifeSnapshot } from "./pet-life";
 import { bindCreatorStudio, bindMyCharacters, creatorStudioPageMarkup, myCharactersPageMarkup, prepareCreatorEdit } from "./creator-studio";
@@ -1220,7 +1221,10 @@ function readReferencePng(file: File, reader: FileReader): Promise<string> {
   });
 }
 
-async function showArtworkReview(): Promise<void> {
+async function showArtworkReview(
+  submission?: portraitReview.Submission,
+  correction?: portraitReview.Brief & { rejectedPrompt: string },
+): Promise<void> {
   const panel = appRoot?.querySelector<HTMLElement>("#artwork-review");
   if (!panel) return;
   const companion = companions.find((item) => item.id === reviewCompanionId);
@@ -1293,18 +1297,34 @@ async function showArtworkReview(): Promise<void> {
       exports.append(stop);
       panel.append(exports, feedback);
     }
+    const latest = submission?.companionId === companion.id ? submission : undefined;
+    const draft = correction ?? latest?.brief;
+    let previewRequest = 0;
     for (const item of state.pending) {
+      const submitted = latest?.assetId === item.assetId ? latest : undefined;
       const select = document.createElement("button");
       select.type = "button"; select.className = "secondary-button";
-      select.textContent = "Open pending artwork preview";
-      select.setAttribute("aria-label", `Open artwork proposal for ${companion.name}`);
+      select.textContent = "Open pending artwork preview" + (submitted ? " · Latest request" : "");
+      select.setAttribute("aria-label", `Open artwork proposal for ${companion.name}${submitted ? " · Latest request" : ""}`);
       select.addEventListener("click", async () => {
         const slot = panel.querySelector<HTMLElement>("#artwork-preview");
         if (!slot) return;
+        const sequence = ++previewRequest;
+        const current = () => token === reviewRequest && sequence === previewRequest && slot.isConnected;
         slot.replaceChildren(); slot.textContent = "Validating image…";
         try {
-          const preview = await invoke<ArtworkPreview>("artwork_preview", {companionId: companion.id, assetId: item.assetId});
-          if (token !== reviewRequest || !panel.isConnected) return;
+          const [preview, approved] = await Promise.all([
+            invoke<ArtworkPreview>("artwork_preview", {companionId: companion.id, assetId: item.assetId}),
+            state.currentAssetId ? invoke<ArtworkPreview | null>("portrait_preview", {companionId: companion.id}).catch(() => null) : undefined,
+          ]);
+          if (!current()) return;
+          if (preview.assetId !== item.assetId || (approved && approved.assetId !== state.currentAssetId)) {
+            throw Error("Artwork changed. Reopen this companion’s review.");
+          }
+          const { intent, sourceNotes } = await portraitReview.compare(
+            preview, state.revision, approved === null ? null : approved?.dataUri, submitted,
+          );
+          if (!current()) return;
           slot.replaceChildren();
           const image = document.createElement("img");
           image.src = preview.dataUri; image.alt = `Stored artwork proposal for ${companion.name}`;
@@ -1312,18 +1332,54 @@ async function showArtworkReview(): Promise<void> {
           const caption = document.createElement("p");
           const when = Number.isFinite(preview.generatedUnix) && preview.generatedUnix > 0
             ? new Date(preview.generatedUnix * 1000).toLocaleString() : "Date unavailable";
-          caption.textContent = `For ${companion.name} · ${preview.width} × ${preview.height} · Recorded ${when} · Visual brief: ${preview.prompt}`;
+          caption.textContent = `For ${companion.name} · ${preview.width} × ${preview.height} · Recorded ${when}`;
           slot.append(image, caption);
+          const review = document.createElement("section");
+          review.className = "native-tool";
+          const heading = document.createElement("h3");
+          heading.textContent = "Review the proposal against your brief";
+          review.append(heading);
+          const line = (value: string) => {
+            const p = document.createElement("p");
+            p.textContent = value;
+            review.append(p);
+          };
+          if (approved) {
+            const original = document.createElement("details");
+            const summary = document.createElement("summary");
+            summary.textContent = "Show current approved portrait";
+            const source = document.createElement("img");
+            source.src = approved.dataUri; source.alt = `Current approved portrait of ${companion.name}`;
+            source.className = "artwork-full-preview";
+            original.append(summary, source);
+            review.append(original);
+          }
+          line("Proposal · " + intent.candidateNotes);
+          if (sourceNotes) line("Approved portrait → proposal · " + sourceNotes);
+          if (intent.referenceNotes) line("One-time reference → proposal · " + intent.referenceNotes);
+          if (!submitted) line("Any one-time reference measurements are unavailable after leaving the original review.");
+          for (const requirement of intent.requirements) {
+            line(`${requirement.state} · ${requirement.label} · ${requirement.expected}`);
+          }
+          line("Measurements cannot confirm identity. Approve only after checking the subject, proportions, colours, style and exclusions.");
+          slot.append(review);
           const actions = document.createElement("div"); actions.className = "chat-actions";
           const approve = document.createElement("button"); approve.className = "primary-button";
           approve.type = "button"; approve.textContent = "Approve as portrait";
           const reject = document.createElement("button"); reject.className = "secondary-button";
           reject.type = "button"; reject.textContent = "Reject artwork";
           const decide = async (command: "approve_artwork" | "reject_artwork") => {
+            if (!current()) return;
             approve.disabled = true; reject.disabled = true;
             try {
               await invoke(command, {companionId: companion.id, assetId: item.assetId, expectedRevision: state.revision});
               toast(command === "approve_artwork" ? "Portrait approved and saved." : "Artwork rejected; portrait unchanged.");
+              if (command === "reject_artwork" && current()) {
+                await showArtworkReview(submitted ? undefined : latest, {
+                  appearance: appearanceInput.value, style: styleInput.value, rejectedPrompt: preview.prompt,
+                });
+                return;
+              }
               await refreshData(); renderShell();
             } catch (error) {
               toast(`Artwork decision failed: ${String(error)}`);
@@ -1333,7 +1389,7 @@ async function showArtworkReview(): Promise<void> {
           approve.addEventListener("click", () => void decide("approve_artwork"));
           reject.addEventListener("click", () => void decide("reject_artwork"));
           actions.append(approve, reject); slot.append(actions);
-        } catch (error) { slot.textContent = `Artwork cannot be previewed: ${String(error)}`; }
+        } catch (error) { if (current()) slot.textContent = `Artwork cannot be previewed: ${String(error)}`; }
       });
       panel.append(select);
     }
@@ -1357,7 +1413,7 @@ async function showArtworkReview(): Promise<void> {
     const generatorTitle = document.createElement("h3");
     generatorTitle.textContent = "Create a new artwork proposal";
     const generatorHelp = document.createElement("p");
-    generatorHelp.textContent = "Describe the appearance and style. Your current portrait stays in place until you approve a proposal.";
+    generatorHelp.textContent = "Describe the appearance and style. LAXII redraws the entire image. The approved portrait is used for comparison only. Reattach a reference and give permission for each guided attempt.";
     const appearanceLabel = document.createElement("label");
     appearanceLabel.textContent = "Appearance direction";
     appearanceLabel.htmlFor = "artwork-appearance";
@@ -1365,7 +1421,7 @@ async function showArtworkReview(): Promise<void> {
     appearanceInput.id = "artwork-appearance";
     appearanceInput.rows = 4;
     appearanceInput.maxLength = 1200;
-    appearanceInput.value = companion.appearance;
+    appearanceInput.value = draft?.appearance ?? companion.appearance;
     const styleLabel = document.createElement("label");
     styleLabel.textContent = "Art style";
     styleLabel.htmlFor = "artwork-style";
@@ -1373,13 +1429,14 @@ async function showArtworkReview(): Promise<void> {
     styleInput.id = "artwork-style";
     styleInput.type = "text";
     styleInput.maxLength = 120;
-    styleInput.value = "Preserve the supplied subject, colors, proportions and style";
+    styleInput.value = draft?.style ?? "Preserve the supplied subject, colors, proportions and style";
     const reference = document.createElement("div");
     reference.innerHTML = `<label>Optional reference image
       <input id="artwork-reference" type="file" accept="image/png,.png" aria-describedby="reference-help">
     </label>
     <p id="reference-help">Choose a still 8-bit RGB or RGBA PNG, 64–1024 pixels per side, up to 4 MiB.
-      The image guides this proposal locally. The proposal records a file hash. BEAN LYF does not upload or keep a copy of your reference.</p>
+      The image guides this proposal locally. The proposal records a file hash. BEAN LYF does not upload or keep a copy of your reference.
+      Sampled colours and layout stay in memory for this review only.</p>
     <label hidden><span><input id="reference-consent" type="checkbox" autocomplete="off">
       I have permission to use this image and authorize it for this generation only.</span></label>
     <button id="reference-clear" type="button" class="secondary-button" hidden>Remove reference</button>`;
@@ -1405,6 +1462,12 @@ async function showArtworkReview(): Promise<void> {
     actions.append(generate, cancel);
     generator.append(generatorTitle, generatorHelp, appearanceLabel, appearanceInput,
       styleLabel, styleInput, reference, actions, generationStatus);
+    if (correction) {
+      // Historical prompts combine appearance, style and name. Keep them intact alongside any ongoing edits.
+      const priorBrief = document.createElement("p");
+      priorBrief.textContent = "Rejected proposal’s recorded brief · " + correction.rejectedPrompt;
+      generatorHelp.after(priorBrief);
+    }
     panel.append(generator);
 
     let imageRequestId = "";
@@ -1445,22 +1508,27 @@ async function showArtworkReview(): Promise<void> {
       cancel.hidden = false;
       cancel.disabled = false;
       cancelRequested = false;
-      let completed = false;
+      let completed: portraitReview.Submission | undefined;
       try {
+        const brief = { appearance: appearanceInput.value, style: styleInput.value };
+        const intent = portraitReview.begin(brief, state.revision, !!file);
         const request = {
-          companion_id: companion.id, name: companion.name,
-          appearance: appearanceInput.value, style: styleInput.value,
+          companion_id: companion.id, name: companion.name, ...brief,
           width: 512, height: 512, steps: 20, seed: 42,
         };
         type Accepted = {status: string; request_id?: string; error?: string};
         let accepted: Accepted;
+        let guide: portraitReview.Submission["guide"];
         if (file) {
           generationStatus.textContent = "Checking your reference locally…";
           reader = new FileReader();
           const pngBase64 = await readReferencePng(file, reader);
           reader = undefined;
-          if (cancelRequested || token !== reviewRequest || !panel.isConnected
-            || selected() !== file || authorized !== file || !consent.checked) return;
+          const stillAuthorized = () => !cancelRequested && token === reviewRequest && panel.isConnected
+            && selected() === file && authorized === file && consent.checked;
+          if (!stillAuthorized()) return;
+          guide = await portraitReview.sample("data:image/png;base64," + pngBase64);
+          if (!stillAuthorized()) return;
           accepted = await invoke<Accepted>("reference_generate", { request, pngBase64, consent: true });
         } else {
           accepted = await invoke<Accepted>("riishe_request", { method: "image.generate.start", params: request });
@@ -1474,13 +1542,14 @@ async function showArtworkReview(): Promise<void> {
           await invoke("riishe_request", { method: "image.cancel", params: { request_id: imageRequestId } });
         }
         const deadline = Date.now() + 310000;
+        let assetId: string | undefined;
         while (Date.now() < deadline) {
           if (token !== reviewRequest || !panel.isConnected) {
             cancelRequested = true;
             await invoke("riishe_request", { method: "image.cancel", params: { request_id: imageRequestId } });
             break;
           }
-          const poll = await invoke<{status: string; events?: Array<{kind: string}>; error?: string}>("riishe_request", {
+          const poll = await invoke<{status: string; events?: Array<{kind: string; asset_id?: string}>; error?: string}>("riishe_request", {
             method: "image.poll", params: { request_id: imageRequestId },
           });
           if (poll.status === "failed") throw new Error(poll.error || "Artwork generation failed.");
@@ -1491,9 +1560,12 @@ async function showArtworkReview(): Promise<void> {
           if ((poll.events ?? []).some((event) => event.kind === "progress")) {
             generationStatus.textContent = "Creating artwork locally…";
           }
-          if (poll.status === "completed" && (poll.events ?? []).some((event) => event.kind === "result")) {
-            completed = true;
-            generationStatus.textContent = "Artwork proposal saved. Review it below before approving.";
+          // The native queue drains events on poll and can finish just after sending its result.
+          assetId ??= poll.events?.find(event => event.kind === "result")?.asset_id;
+          if (poll.status === "completed") {
+            if (!assetId) throw Error("LAXII returned no artwork to review.");
+            completed = { companionId: companion.id, assetId, brief, intent, guide };
+            generationStatus.textContent = "Artwork proposal saved. Open its preview before approving.";
             break;
           }
           if (cancelRequested) break;
@@ -1518,7 +1590,7 @@ async function showArtworkReview(): Promise<void> {
         generate.disabled = !!selected();
         cancel.hidden = true;
         if (cancelRequested && !completed) generationStatus.textContent = "Artwork generation was cancelled.";
-        if (completed && token === reviewRequest && panel.isConnected) await showArtworkReview();
+        if (completed && token === reviewRequest && panel.isConnected) await showArtworkReview(completed);
       }
     })());
   } catch (error) { status.textContent = `Artwork is unavailable: ${String(error)}`; }
