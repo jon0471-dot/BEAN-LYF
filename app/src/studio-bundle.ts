@@ -2,21 +2,11 @@ import { strToU8, zipSync } from "fflate";
 import { behavior, type Project } from "./studio-plan";
 import { mesh, riggedGltf } from "./studio-mesh";
 import { makeSound } from "./studio-effects";
+import { motionFile } from "./studio-verify";
+
+export { motionFile };
 
 const json = (value: unknown) => JSON.stringify(value, null, 2);
-
-export function motionFile(c: Record<string, string>) {
-  return json({
-    motion: c.motion || "idle",
-    speed: Number(c.speed || 1),
-    animation: c.animation,
-    reaction: c.studioEffect || "none",
-    trigger: c.trigger || "body",
-    onClick: c.onClick || "none",
-    perch: c.perch || "free",
-    danceOnBeat: c.danceOnBeat === "yes",
-  });
-}
 
 // Store the session plus the selected revision's usable outputs. All paths are
 // fixed here, never derived from a model response or a user-provided filename.

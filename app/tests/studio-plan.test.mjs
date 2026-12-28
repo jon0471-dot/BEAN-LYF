@@ -36,6 +36,8 @@ function setup(api = async () => {}, image = async () => ({ uri: "concept" })) {
     plan,
     run,
     mesh: modules["./studio-mesh"].mesh,
+    gltf: modules["./studio-mesh"].riggedGltf,
+    effects: modules["./studio-effects"],
     bundle: load("studio-bundle").bundle,
     inspect: modules["./studio-verify"],
     art: modules["./pet-art"],
@@ -461,4 +463,160 @@ test("the dragon renderer honors negative features and the rig cannot add them b
   assert.doesNotMatch(markup, /wyrm-horns|wyrm-wing|wyrm-tail/);
   assert.equal(s.config.sound, undefined);
   assert.ok((await run("Make a 3D rig")).intent.requirements.some((r) => r.state === "NOT SUPPORTED"));
+});
+
+test("the request is the answer key even when the first candidate omitted or replaced features", () => {
+  const { intent } = setup();
+  const before = { config: {} },
+    wrong = {
+      name: "Kit",
+      accent: "#123456",
+      config: { subject: "Cat", species: "Animal", sound: "laugh", motion: "walk" },
+    };
+  const spec = intent.specify(
+    before,
+    wrong,
+    "Create a small blue fox with cyan eyes, a scarf and a two-second roar that runs",
+    "q",
+    -1,
+  );
+  assert.deepEqual(
+    Object.fromEntries(
+      spec.requirements
+        .filter((r) =>
+          ["subject", "height", "skin", "eyeColor", "clothing", "sound", "soundSeconds", "motion"].includes(r.key),
+        )
+        .map((r) => [r.key, r.expected]),
+    ),
+    {
+      subject: "Fox",
+      height: "76",
+      skin: "#518bea",
+      eyeColor: "#00e6ff",
+      clothing: "Scarf",
+      sound: "roar",
+      soundSeconds: "2",
+      motion: "run",
+    },
+  );
+  intent.assess(spec, wrong, { sound: "A WAV exists", soundSeconds: "A WAV exists" });
+  for (const key of ["subject", "height", "skin", "eyeColor", "clothing", "sound", "soundSeconds", "motion"])
+    assert.equal(spec.requirements.find((r) => r.key === key).state, "FAILED", key);
+});
+
+test("contradictory requests, unclear revisions and unsupported anatomy never dispatch builders", async () => {
+  const { run, p } = setup();
+  await run(fox);
+  for (const request of [
+    "A fox with cyan eyes, no cyan eyes",
+    "Make it better a bit",
+    "Change only the eyes to green and add a scarf",
+    "Change the eyes to green but don't change the eyes",
+    "Add glasses and a crown",
+  ]) {
+    const t = await run(request, ["RIISHE", "LAXII"]);
+    assert.equal(t.intent.requirements[0].state, "NEEDS USER INPUT", request);
+    assert.equal(t.steps.length, 0);
+  }
+  const t = await run("Give the fox six turquoise feathered wings and a pearl tiara", ["LAXII"]);
+  assert.ok(t.intent.requirements.some((r) => r.key === "unsupportedPart" && r.state === "NOT SUPPORTED"));
+  assert.equal(p.versions.length, 1);
+  assert.ok(!t.steps.some((s) => s.engine === "LAXII"));
+});
+
+test("a visually uncertain clause is retained verbatim through a subsequent edit", async () => {
+  const { run, p } = setup();
+  const first = await run("A fox with a moonstone brooch, no scarf");
+  const edit = await run("Change only the name to Amber");
+  const r = edit.intent.requirements.find((r) => r.key === "detail" && r.expected.includes("moonstone brooch"));
+  assert.equal(r.state, "NEEDS USER INPUT");
+  assert.equal(r.source, first.id);
+  assert.equal(p.versions[1].name, "Amber");
+  assert.deepEqual(p.versions[0].config, p.versions[1].config);
+});
+
+test("explicit locks, scoped color edits and sound-only instructions isolate affected fields", async () => {
+  const { run, p } = setup();
+  await run("A red fox with cyan eyes and a blue scarf");
+  const approved = structuredClone(p.versions[0]);
+  await run("Keep the blue scarf unchanged and change the eyes to emerald");
+  assert.deepEqual(p.versions[1].config, { ...approved.config, eyeColor: "#50c878" });
+  assert.equal(p.versions[1].accent, approved.accent);
+  await run("Change only the sound to a fire sound for 750 ms");
+  assert.deepEqual(p.versions[2].config, { ...p.versions[1].config, sound: "fire", soundSeconds: "0.75" });
+  assert.deepEqual(p.versions[0], approved);
+  assert.equal(p.versions[2].files["motion.json"].task, approved.files["motion.json"].task);
+});
+
+test("a broken WAV triggers one isolated correction without another model, image, motion or rig job", async () => {
+  let images = 0,
+    builds = 0;
+  const { run, effects, p } = setup(undefined, async () => ({ uri: "concept" + ++images }));
+  const sound = effects.makeSound;
+  effects.makeSound = (...args) => (++builds === 1 ? new Blob(["bad"]) : sound(...args));
+  const t = await run("Make a 3D dragon with a skeleton that flies and roars", ["LAXII"]);
+  const step = t.steps.find((s) => s.engine === "GANGZII");
+  assert.equal(step.attempts, 2);
+  assert.match(step.correction, /WAV/);
+  assert.equal(step.state, "done");
+  assert.equal(builds, 2);
+  assert.equal(images, 1);
+  assert.ok(t.steps.filter((s) => ["JAZMII", "NIIKI"].includes(s.engine)).every((s) => s.attempts === 1));
+  assert.equal(t.intent.requirements.find((r) => r.key === "sound").state, "COMPLETED");
+  const saved = structuredClone(p.versions[0]);
+  effects.makeSound = () => new Blob(["bad"]);
+  await assert.rejects(run("Make the roar deeper"), /required asset/);
+  assert.equal(p.turns.at(-1).steps.find((s) => s.engine === "GANGZII").attempts, 2);
+  assert.equal(p.turns.at(-1).intent.requirements.find((r) => r.key === "sound").state, "FAILED");
+  assert.deepEqual(p.versions, [saved]);
+});
+
+test("manual behavior edits preserve the provenance of files whose contents are identical", async () => {
+  const { run, p, plan } = setup();
+  await run("Create a 3D dragon with a skeleton that flies and roars");
+  const first = p.versions[0],
+    rules = plan.behavior(first.config);
+  const updated = plan.editBehavior(first, JSON.stringify({ ...rules, follow: "yes" }), 2);
+  for (const file of ["motion.json", "companion.gltf", "companion.obj", "reaction.wav"])
+    assert.deepEqual(updated.files[file], first.files[file]);
+  assert.equal(updated.files["behavior.json"].version, 2);
+  assert.throws(() => plan.editBehavior(first, JSON.stringify(rules), 2), /unchanged/);
+  assert.equal(first.config.follow, undefined);
+});
+
+test("no movement produces a static skeleton and a later explicit action restores only its track", async () => {
+  const { run, p, gltf, art, plan } = setup();
+  const still = await run("A purple 3D dragon with a skeleton. No animation or sound.");
+  const source = p.versions[0];
+  assert.equal(still.intent.requirements.find((r) => r.key === "motion").state, "COMPLETED");
+  assert.equal(JSON.parse(gltf(source.config)).animations, undefined);
+  assert.match(art.petArt(plan.profile(p, {}, source)), /data-motion="Still"/);
+  await run("Make it fly");
+  const flying = p.versions[1];
+  assert.equal(JSON.parse(gltf(flying.config)).animations[0].name, "fly");
+  assert.match(art.petArt(plan.profile(p, {}, flying)), /data-motion="Action"/);
+  assert.deepEqual(flying.files["companion.obj"], source.files["companion.obj"]);
+  assert.equal(flying.config.sound, undefined);
+  assert.ok(flying.intent.requirements.some((r) => r.negative && r.key === "sound"));
+});
+
+test("transformation to an unknown subject cannot recolor a previous subject as a substitute", async () => {
+  const { run, p } = setup();
+  await run("Create a purple fox named Blue");
+  assert.equal(p.versions[0].config.skin, "#9a79e8");
+  const t = await run("Turn it into a blue pangolin");
+  assert.equal(t.intent.requirements[0].state, "NOT SUPPORTED");
+  assert.equal(p.versions.length, 1);
+});
+
+test("separate exclusions cover click reactions and retain unknown terms for review", async () => {
+  const { run, p } = setup();
+  await run("A fox that dances when I tap it");
+  assert.equal(p.versions[0].config.onClick, "dance");
+  const stop = await run("No dancing or whiskers. No sound.");
+  assert.equal(p.versions[1].config.onClick, "none");
+  assert.ok(
+    stop.intent.requirements.some((r) => r.negative && r.expected === "whiskers" && r.state === "NEEDS USER INPUT"),
+  );
+  assert.ok(stop.intent.requirements.some((r) => r.negative && r.expected === "dance" && r.state === "COMPLETED"));
 });

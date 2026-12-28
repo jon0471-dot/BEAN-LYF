@@ -260,6 +260,14 @@ const DRAGON: &str = r##"
     const activity=q('.ws-log').textContent;
     check(!q('[data-retry]')&&q('.wyrm-wing')&&q('[data-attack=fire]')&&q('[data-sfx=roar]'),activity);
     check(q('[data-obj]')&&q('[data-wav]')&&q('[data-code]'),'missing files '+activity);
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches && !q('.low-resource')) {
+      const body=q('.ws-stage [data-move=fly]');
+      const hover=body?.getAnimations().find(a=>a.animationName==='wyrm-hover');
+      const wings=q('.ws-stage .wyrm-wing')?.getAnimations().find(a=>a.animationName==='wyrm-beat');
+      check(hover && wings && hover.effect.getKeyframes().length>1 && wings.effect.getKeyframes().length>1,'Flight keyframes are inactive');
+      const first=hover.currentTime;
+      await until(()=>hover.currentTime>first && hover.playState==='running','flight playback');
+    }
       check(q('[data-gltf]')&&q('.studio-body[data-trigger=head]')&&q('.wyrm-head'),'rig or controller missing');
     if(__REQUIRE_STUDIO_MODELS__){
       check(q('[data-runtime]').textContent.includes('RIISHE')&&q('[data-png]') && !activity.includes('Used local phrase matching'),activity);
@@ -335,6 +343,18 @@ const DRAGON: &str = r##"
     click('[data-send]');
     await until(()=>q('[data-send]:enabled')&&q('.ws-log [data-check="NEEDS USER INPUT"]'),'clarification');
     check(qAllRevisions()===2,'Ambiguous change applied');
+    input('.ws-compose textarea','Keep the body color unchanged and change the eyes to emerald');
+    click('[data-send]');
+    await until(()=>qAllRevisions()===3,'studio protected color revision');
+    check(q('.ws-stage .fox-iris[fill="#50c878"]') && q('.ws-stage .fox-torso[fill="#191970"]'),'Protected body or requested eyes changed');
+    input('.ws-compose textarea','Make the eyes both cyan and gold, no cyan eyes');
+    click('[data-send]');
+    await until(()=>q('[data-send]:enabled'),'conflicting colors');
+    check(qAllRevisions()===3,'Contradictory instruction created a replacement');
+    input('.ws-compose textarea','Add a moonstone brooch');
+    click('[data-send]');
+    await until(()=>q('[data-send]:enabled'),'unmapped feature');
+    check(qAllRevisions()===3,'Unrecognized detail replaced the draft');
     const [remaining]=await api('studio_list');
     await api('studio_delete',{id:remaining.id,revision:remaining.revision});
     localStorage.removeItem('bean.default.routing');

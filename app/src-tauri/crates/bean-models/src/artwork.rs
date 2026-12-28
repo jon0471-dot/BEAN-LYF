@@ -330,8 +330,6 @@ impl Laxii<'_> {
                 "brief.txt",
                 "-o",
                 "result.png",
-                "-n",
-                "text, caption, watermark, blurry, duplicated, cropped, low quality",
                 "--sampling-method",
                 "euler_a",
                 "--steps",

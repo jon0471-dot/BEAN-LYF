@@ -3,8 +3,9 @@ use crate::{
     pets::{after_save, save_in, PetProfile},
     timestamp, AppState,
 };
-use rusqlite::{params, Connection, Row};
+use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::Serialize;
+use serde_json::{Map, Value};
 use tauri::State;
 
 pub(super) fn install(db: &Connection) -> rusqlite::Result<()> {
@@ -155,42 +156,142 @@ pub(super) async fn studio_delete(
     delete(&*connection(&state)?, &id, revision)
 }
 
-// Legacy sessions predate the requirement ledger. New drafts must be
-// explicitly approved and match the reviewed version before any SQLite write.
-fn validate_review(
-    body: &serde_json::Map<String, serde_json::Value>,
-    draft: &PetProfile,
-) -> anyhow::Result<()> {
-    use anyhow::ensure;
-    let Some(versions) = body.get("versions") else {
-        return Ok(());
+type Project = Map<String, Value>;
+
+// Reconstruct only the changes made by the approval dialog. In particular,
+// a failed or unsupported check cannot become a user-confirmed check.
+fn matches_approval(saved: &Value, selected: &Value, rename: bool) -> bool {
+    if !saved.is_object() || saved["rejected"] == true {
+        return false;
+    }
+    let mut expected = saved.clone();
+    if rename {
+        expected["name"] = selected["name"].clone();
+    }
+    if let Some(intent) = expected.get_mut("intent") {
+        let Some(items) = intent.get_mut("requirements").and_then(Value::as_array_mut) else {
+            return false;
+        };
+        for (i, item) in items.iter_mut().enumerate() {
+            if item["key"] == "name" {
+                item["expected"] = selected["name"].clone();
+            }
+            if item["state"] == "NEEDS USER INPUT"
+                && selected["intent"]["requirements"][i]["state"] == "COMPLETED"
+            {
+                item["state"] = "COMPLETED".into();
+                item["evidence"] = "Confirmed by the user during approval.".into();
+            }
+        }
+        intent["reviewed"] = true.into();
+    }
+    expected == *selected
+}
+
+// Reopening an interrupted session can update progress before the next save.
+fn matches_turns(saved: Option<&Value>, proposed: Option<&Value>) -> bool {
+    if saved == proposed {
+        return true;
+    }
+    let (Some(before), Some(after)) = (
+        saved.and_then(Value::as_array),
+        proposed.and_then(Value::as_array),
+    ) else {
+        return false;
     };
+    before.len() == after.len()
+        && before.iter().zip(after).all(|(old, new)| {
+            if old == new || old["retry"] != true || old["note"] != "Planning…" {
+                return old == new;
+            }
+            let mut interrupted = old.clone();
+            interrupted["note"] = "Interrupted. Retry to continue.".into();
+            if let Some(steps) = interrupted["steps"].as_array_mut() {
+                for step in steps {
+                    if step["state"] == "waiting" || step["state"] == "running" {
+                        step["state"] = "stopped".into();
+                    }
+                }
+            }
+            interrupted == *new
+        })
+}
+
+fn validate_review(saved: &Project, body: &Project, draft: &PetProfile) -> anyhow::Result<()> {
+    use anyhow::ensure;
+    // Only sessions that already lacked versions can use the legacy path.
+    if !saved.contains_key("versions") && !body.contains_key("versions") {
+        return Ok(());
+    }
+    let before = saved
+        .get("versions")
+        .and_then(Value::as_array)
+        .ok_or_else(|| anyhow::anyhow!("Missing saved design revisions"))?;
+    let versions = body
+        .get("versions")
+        .and_then(Value::as_array)
+        .ok_or_else(|| anyhow::anyhow!("Missing design revisions"))?;
     let index = body
         .get("cursor")
-        .and_then(|v| v.as_u64())
-        .ok_or_else(|| anyhow::anyhow!("Missing design revision"))? as usize;
+        .and_then(Value::as_u64)
+        .and_then(|v| usize::try_from(v).ok())
+        .ok_or_else(|| anyhow::anyhow!("Missing design revision"))?;
     let s = versions
         .get(index)
         .ok_or_else(|| anyhow::anyhow!("Unknown design revision"))?;
     ensure!(s["rejected"] != true, "A rejected draft cannot be approved");
-    let Some(intent) = s.get("intent") else {
-        return Ok(());
+    if let Some(revision) = saved.get("petRevision") {
+        ensure!(revision.as_i64() == Some(draft.revision), STALE);
+    }
+    ensure!(
+        saved.get("images") == body.get("images")
+            && matches_turns(saved.get("turns"), body.get("turns")),
+        "The creation instructions or reference images changed after review"
+    );
+    // The history picker can move without persisting the cursor. A rename
+    // appends one copy of the selected revision and leaves all originals intact.
+    let matches = if versions.len() == before.len() {
+        versions[..index] == before[..index]
+            && versions[index + 1..] == before[index + 1..]
+            && matches_approval(&before[index], s, false)
+    } else {
+        index == before.len()
+            && versions.len() == index + 1
+            && versions[..index] == before[..]
+            && before
+                .iter()
+                .any(|old| old["name"] != s["name"] && matches_approval(old, s, true))
     };
     ensure!(
-        intent["reviewed"] == true && body.get("published") == body.get("cursor"),
-        "Review this revision before saving"
+        matches,
+        "The saved design or requirements changed after review"
     );
-    let requirements = intent["requirements"]
-        .as_array()
-        .ok_or_else(|| anyhow::anyhow!("Invalid requirements"))?;
-    for item in requirements {
+    if let Some(intent) = s.get("intent") {
         ensure!(
-            item["state"] == "COMPLETED"
-                || (item["key"] == "concept"
-                    && item["state"] == "NEEDS USER INPUT"
-                    && s["imageKey"] != s["concept"]),
-            "Unresolved creation requirement"
+            intent["reviewed"] == true && body.get("published") == body.get("cursor"),
+            "Review this revision before saving"
         );
+        let requirements = intent["requirements"]
+            .as_array()
+            .filter(|items| !items.is_empty())
+            .ok_or_else(|| anyhow::anyhow!("Invalid requirements"))?;
+        let original = intent["original"]
+            .as_str()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let optional_concept = s["imageKey"] != s["concept"]
+            && !["concept", "portrait", "image", "repaint", "redraw"]
+                .iter()
+                .any(|word| original.contains(word));
+        for item in requirements {
+            ensure!(
+                item["state"] == "COMPLETED"
+                    || (item["key"] == "concept"
+                        && item["state"] == "NEEDS USER INPUT"
+                        && optional_concept),
+                "Unresolved creation requirement"
+            );
+        }
     }
     let image = s["imageKey"]
         .as_str()
@@ -225,12 +326,18 @@ fn publish(
         revision > 0 && data.len() <= 16 * 1024 * 1024,
         "Invalid session revision or data size"
     );
-    let mut body: serde_json::Map<String, serde_json::Value> = serde_json::from_str(data)?;
-    validate_review(&body, &draft)?;
+    let mut body: Project = serde_json::from_str(data)?;
     let tx = db.transaction()?;
     let owner = (!draft.id.is_empty()).then_some(draft.id.as_str());
-    let matches:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM studio_sessions WHERE id=?1 AND revision=?2 AND companion_id IS ?3)",params![id,revision,owner],|row|row.get(0))?;
-    anyhow::ensure!(matches, STALE);
+    let saved: String = tx
+        .query_row(
+            "SELECT data FROM studio_sessions WHERE id=?1 AND revision=?2 AND companion_id IS ?3",
+            params![id, revision, owner],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or_else(|| anyhow::anyhow!(STALE))?;
+    validate_review(&serde_json::from_str(&saved)?, &body, &draft)?;
     let pet = save_in(&tx, draft)?;
     body.insert("petRevision".into(), pet.revision.into());
     store(
@@ -272,12 +379,10 @@ pub(super) async fn studio_publish(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
-    #[test]
-    fn publication_links_once_and_rolls_back_on_either_conflict() {
-        let root = tempfile::tempdir().unwrap();
-        let mut db = crate::open_database(root.path()).unwrap();
-        let draft = PetProfile {
+    fn ivy() -> PetProfile {
+        PetProfile {
             id: String::new(),
             name: "Ivy".into(),
             personality: "Gentle".into(),
@@ -289,13 +394,181 @@ mod tests {
             revision: 0,
             config: Default::default(),
             image: None,
+        }
+    }
+
+    fn review_session() -> Value {
+        json!({
+            "cursor": 1,
+            "petRevision": 0,
+            "images": {"source": "original", "preview": "optional concept"},
+            "turns": [{"id":"t", "text":"Dragon, no wings", "attachment":"source", "result":0}],
+            "versions": [{
+                "name":"Ivy", "appearance":"Dragon", "personality":"Gentle", "config":{},
+                "accent":"#6699cc", "concept":"preview",
+                "intent":{"original":"Dragon, no wings", "reference":"source", "requirements":[
+                    {"key":"name", "state":"COMPLETED", "expected":"Ivy"},
+                    {"key":"wings", "negative":true, "state":"NEEDS USER INPUT"},
+                    {"key":"concept", "state":"NEEDS USER INPUT"}
+                ]}
+            }, {
+                "name":"Ivy", "appearance":"Dragon", "personality":"Gentle", "config":{},
+                "accent":"#6699cc", "rejected":true
+            }]
+        })
+    }
+
+    fn confirm(mut session: Value) -> Value {
+        session["cursor"] = 0.into();
+        session["published"] = 0.into();
+        let intent = &mut session["versions"][0]["intent"];
+        intent["reviewed"] = true.into();
+        intent["requirements"][1]["state"] = "COMPLETED".into();
+        intent["requirements"][1]["evidence"] = "Confirmed by the user during approval.".into();
+        session
+    }
+
+    #[test]
+    fn publication_preserves_the_stored_requirements_rejections_and_references() {
+        let root = tempfile::tempdir().unwrap();
+        let mut db = crate::open_database(root.path()).unwrap();
+        let saved = review_session();
+        store(&db, "s", None, "Ivy", &saved.to_string(), 0).unwrap();
+        let approved = confirm(saved.clone());
+        let mut reject = |body: &Value, pet: PetProfile| {
+            assert!(publish(&mut db, "s", 1, "Ivy", &body.to_string(), pet).is_err());
         };
+        reject(&json!({}), ivy());
+        let mut changed = approved.clone();
+        changed["versions"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("intent");
+        reject(&changed, ivy());
+        for (path, value) in [
+            ("/versions/0/intent/requirements", json!([])),
+            ("/versions/0/intent/requirements/1/negative", json!(false)),
+            (
+                "/versions/0/intent/requirements/1/evidence",
+                json!("Unverified"),
+            ),
+            ("/versions/0/intent/reference", json!("preview")),
+            ("/images/source", json!("replacement")),
+            ("/turns/0/attachment", json!("preview")),
+            ("/versions/1/rejected", json!(false)),
+        ] {
+            let mut changed = approved.clone();
+            *changed.pointer_mut(path).unwrap() = value;
+            reject(&changed, ivy());
+        }
+        let mut changed = approved.clone();
+        changed["versions"][0]["appearance"] = "Cat".into();
+        reject(
+            &changed,
+            PetProfile {
+                appearance: "Cat".into(),
+                ..ivy()
+            },
+        );
+        let mut changed = saved.clone();
+        changed["published"] = 1.into();
+        changed["versions"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("rejected");
+        reject(&changed, ivy());
+        let unchanged = load(&db, "s").unwrap();
+        assert_eq!(unchanged.revision, 1);
+        assert_eq!(unchanged.data.unwrap(), saved.to_string());
+        assert!(unchanged.pet_id.is_none());
+        let pet = publish(&mut db, "s", 1, "Ivy", &approved.to_string(), ivy()).unwrap();
+        assert_eq!(pet.name, "Ivy");
+    }
+
+    #[test]
+    fn approval_can_append_a_rename_of_an_earlier_design_only() {
+        let root = tempfile::tempdir().unwrap();
+        let mut db = crate::open_database(root.path()).unwrap();
+        let saved = review_session();
+        store(&db, "s", None, "Ivy", &saved.to_string(), 0).unwrap();
+        let mut rename = saved.clone();
+        let mut copy = confirm(saved.clone())["versions"][0].take();
+        copy["name"] = "Maple".into();
+        copy["intent"]["requirements"][0]["expected"] = "Maple".into();
+        rename["versions"].as_array_mut().unwrap().push(copy);
+        rename["published"] = 2.into();
+        rename["cursor"] = 2.into();
+        let maple = PetProfile {
+            name: "Maple".into(),
+            ..ivy()
+        };
+        let mut changed = rename.clone();
+        changed["versions"][2]["intent"]["requirements"]
+            .as_array_mut()
+            .unwrap()
+            .remove(1);
+        assert!(publish(&mut db, "s", 1, "Ivy", &changed.to_string(), maple.clone()).is_err());
+        let pet = publish(&mut db, "s", 1, "Ivy", &rename.to_string(), maple).unwrap();
+        assert_eq!(pet.name, "Maple");
+        let result: Value = serde_json::from_str(&load(&db, "s").unwrap().data.unwrap()).unwrap();
+        assert_eq!(result["versions"], rename["versions"]);
+    }
+
+    #[test]
+    fn only_pending_user_checks_may_be_confirmed_and_requested_concepts_need_review() {
+        for state in ["FAILED", "NOT SUPPORTED", "IN PROGRESS", "REQUIRED"] {
+            let mut saved = review_session();
+            saved["versions"][0]["intent"]["requirements"][1]["state"] = state.into();
+            let approved = confirm(saved.clone());
+            assert!(validate_review(
+                saved.as_object().unwrap(),
+                approved.as_object().unwrap(),
+                &ivy()
+            )
+            .is_err());
+        }
+        let mut saved = review_session();
+        saved["versions"][0]["intent"]["original"] = "Draw a dragon portrait".into();
+        let approved = confirm(saved.clone());
+        assert!(validate_review(
+            saved.as_object().unwrap(),
+            approved.as_object().unwrap(),
+            &ivy()
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn interrupted_progress_does_not_block_an_unchanged_legacy_snapshot() {
+        let saved = json!({
+            "cursor":0, "petRevision":0,
+            "versions":[{"name":"Ivy","appearance":"Dragon","personality":"Gentle","config":{},"accent":"#6699cc"}],
+            "turns":[{"text":"Change the eyes","note":"Planning…","retry":true,"steps":[{"state":"running"}]}]
+        });
+        let mut approved = saved.clone();
+        approved["published"] = 0.into();
+        approved["turns"][0]["note"] = "Interrupted. Retry to continue.".into();
+        approved["turns"][0]["steps"][0]["state"] = "stopped".into();
+        let saved = saved.as_object().unwrap();
+        let approved = approved.as_object().unwrap();
+        validate_review(saved, approved, &ivy()).unwrap();
+        let mut stale = ivy();
+        stale.revision = 1;
+        assert!(validate_review(saved, approved, &stale).is_err());
+    }
+
+    #[test]
+    fn publication_links_once_and_rolls_back_on_either_conflict() {
+        let root = tempfile::tempdir().unwrap();
+        let mut db = crate::open_database(root.path()).unwrap();
+        let draft = ivy();
         store(&db, "s", None, "First", "{}", 0).unwrap();
         let mut design = serde_json::json!({"cursor":0,"published":0,"versions":[{
             "name":"Ivy","appearance":"Dragon","personality":"Gentle","config":{},"accent":"#6699cc",
             "intent":{"reviewed":true,"requirements":[{"key":"subject","state":"COMPLETED"}]}
         }]});
-        assert!(validate_review(design.as_object().unwrap(), &draft).is_ok());
+        let body = design.as_object().unwrap();
+        assert!(validate_review(body, body, &draft).is_ok());
         for state in [
             "FAILED",
             "NOT SUPPORTED",
@@ -304,6 +577,8 @@ mod tests {
             "REQUIRED",
         ] {
             design["versions"][0]["intent"]["requirements"][0]["state"] = state.into();
+            let body = design.as_object().unwrap();
+            assert!(validate_review(body, body, &draft).is_err());
             assert!(publish(&mut db, "s", 1, "First", &design.to_string(), draft.clone()).is_err());
         }
         design["versions"][0]["intent"]["requirements"][0]["state"] = "COMPLETED".into();
@@ -311,6 +586,8 @@ mod tests {
         assert!(publish(&mut db, "s", 1, "First", &design.to_string(), draft.clone()).is_err());
         design["versions"][0]["rejected"] = false.into();
         design["versions"][0]["config"]["sound"] = "roar".into();
+        let body = design.as_object().unwrap();
+        assert!(validate_review(body, body, &draft).is_err());
         assert!(publish(&mut db, "s", 1, "First", &design.to_string(), draft.clone()).is_err());
         assert_eq!(load(&db, "s").unwrap().revision, 1);
         let first = publish(&mut db, "s", 1, "First", "{}", draft.clone()).unwrap();

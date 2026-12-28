@@ -5,6 +5,7 @@ import {
   blocked,
   constrainDesign,
   dispatch,
+  expectedFields,
   instructions,
   issue,
   missingInput,
@@ -12,7 +13,7 @@ import {
   startRequirements,
   unknownSubject,
 } from "./studio-intent";
-import { inspectModel, inspectRig, verifyDraft } from "./studio-verify";
+import { inspectModel, inspectRig, inspectMotion, motionFile, verifyDraft } from "./studio-verify";
 import { inspectPicture, comparePictures, type VisualEvidence } from "./studio-inspection";
 import { describePet, generate } from "./pet-studio";
 import { mesh, riggedGltf } from "./studio-mesh";
@@ -27,6 +28,8 @@ export type Step = {
   state: "waiting" | "running" | "done" | "failed" | "stopped";
   detail?: string;
   requirements?: string;
+  attempts?: number;
+  correction?: string;
 };
 export type Turn = {
   id: string;
@@ -137,6 +140,25 @@ type Response = {
   has_more?: boolean;
   events?: { kind: string; text: string }[];
 };
+// Manual changes use the same revision and artifact history as chat edits.
+export function editBehavior(source: Snapshot, raw: string, version: number): Snapshot {
+  const rules = checkedRules(raw);
+  const prior = source.config;
+  const changed = (key: string) => prior[key] !== rules[key];
+  const keys = [...Object.keys(actions), "speed", "soundSeconds"];
+  if (!keys.some(changed)) throw Error("The behavior is unchanged.");
+  const next = structuredClone(source);
+  const manual: Artifact = { engine: "Editor", task: crypto.randomUUID(), input: "behavior.json", version };
+  const files: Record<string, Artifact> = (next.files = { ...next.files, "behavior.json": manual });
+  for (const key of keys) delete next.config[key];
+  Object.assign(next.config, rules);
+  if (rules.motion && rules.motion !== "idle") delete next.config.staticRig;
+  if (motionFile(prior) !== motionFile(next.config)) files["motion.json"] = manual;
+  if (prior.rig === "yes" && (changed("motion") || changed("speed"))) files["companion.gltf"] = manual;
+  if (!rules.sound || rules.sound === "none") delete files["reaction.wav"];
+  else if (changed("sound") || changed("soundSeconds")) files["reaction.wav"] = manual;
+  return next;
+}
 const ask = (method: string, params: object) => invoke<Response>("riishe_request", { method, params });
 export async function reason(engine: "RIISHE" | "GIFTZ", prompt: string, signal: AbortSignal) {
   const start = await ask("specialist.chat.start", {
@@ -195,7 +217,7 @@ export function revise(previous: PetProfile, text: string, hints: Record<string,
     c.wings = "Bat";
     c.horns = "Pointed";
   } else if (c.species !== "Fantasy") delete c.studioDragon;
-  const name = text.match(/\b(?:named|call (?:it|him|her)|rename (?:it )?to)\s+["']?([\p{L}\p{N}_-]{1,40})/iu)?.[1];
+  const name = request.name;
   const hint = (k: string) => (typeof hints[k] === "string" ? String(hints[k]).trim() : "");
   desc.name = name || previous.name || hint("name").slice(0, 40) || c.subject || "Companion";
   desc.appearance = first ? raw.slice(0, 1200) : previous.appearance;
@@ -205,13 +227,6 @@ export function revise(previous: PetProfile, text: string, hints: Record<string,
   }
   if (first && hint("personality") && desc.personality === "Friendly")
     desc.personality = hint("personality").slice(0, 180);
-  const eye = text.match(
-    /\beyes?\s+(?:to\s+|are\s+)?(gold|silver|red|blue|purple|green|pink|cyan|orange|black|white|yellow)\b/i,
-  );
-  if (eye) {
-    c.eyeColor = describePet(previous, eye[1] + " eyes").config.eyeColor;
-    if (!first) c.skin = previous.config.skin;
-  }
   if (/\b(fly|flies|flying|flight)\b/i.test(text)) c.motion = "fly";
   for (const move of ["sleep", "jump", "walk", "run", "dance", "idle"])
     if (new RegExp("\\b" + move.slice(0, move === "dance" ? 4 : move.length) + "(s|n?ing|e)?\\b", "i").test(text))
@@ -237,7 +252,11 @@ export function revise(previous: PetProfile, text: string, hints: Record<string,
     c.danceOnBeat = /\b(stop|remove|disable|don't)\b/i.test(text) ? "no" : "yes";
     c.motion = c.perch === "edge" || previous.config.motion === "dance" ? "idle" : previous.config.motion || "idle";
   }
-  const effect = text.match(/\b(fire|flames?|lightning|water|magic)\b/i)?.[1]?.toLowerCase();
+  const effect = text
+    .match(
+      /\b(fire|flames?|lightning|water|magic)\b(?![ -](?:sound|sfx|colou?red|blue|red|orange|eyes|fur|hair)\b)/i,
+    )?.[1]
+    ?.toLowerCase();
   if (effect) c.studioEffect = effect.startsWith("flame") ? "fire" : effect;
   if (/remove (?:the )?(?:effect|attack)|no effects/i.test(text)) c.studioEffect = "none";
   if (/roar/i.test(text)) c.sound = "roar";
@@ -253,9 +272,8 @@ export function revise(previous: PetProfile, text: string, hints: Record<string,
   else if (/mute|silent|remove.*(roar|sound)/i.test(text)) c.sound = "none";
   else if (/wing.*sound/i.test(text)) c.sound = "wings";
   else if (/\b(fire|magic) (?:sound|sfx)/i.test(text)) c.sound = /fire/i.test(text) ? "fire" : "magic";
-  const seconds = text.match(/\b(\d+(?:\.\d+)?)\s*[- ]?(?:seconds?|secs?|s)\b/i);
-  if (seconds && c.sound && c.sound !== "none" && +seconds[1] >= 0.2 && +seconds[1] <= 5)
-    c.soundSeconds = String(+seconds[1]);
+  const seconds = expectedFields(text).soundSeconds;
+  if (seconds && c.sound && c.sound !== "none" && +seconds >= 0.2 && +seconds <= 5) c.soundSeconds = seconds;
   if (c.sound === "none") delete c.soundSeconds;
   if (/3d|mesh|obj\b/i.test(text)) c.mesh = "yes";
   if (/\b(rig|rigged|rigging|skeleton|skeletal|bones?|gltf)\b/i.test(text)) {
@@ -359,6 +377,12 @@ export async function execute(
   const unsupported = unknownSubject(t.text, base ? input : undefined, !!t.attachment);
   if (unsupported) return stop(unsupported, "NOT SUPPORTED", "LAXII");
   const request = instructions(t.text);
+  if (base && request.scope.length && t.attachment && t.attachment !== base.imageKey && !t.guided)
+    return stop(
+      "This limited edit would replace the current artwork. Remove the attachment or request a new image.",
+      "NEEDS USER INPUT",
+      "LAXII",
+    );
   const anchor = t.attachment || base?.imageKey;
   let evidence: VisualEvidence | undefined;
   if (anchor && p.images[anchor]?.startsWith("data:image/") && typeof Image !== "undefined") {
@@ -432,7 +456,7 @@ export async function execute(
     t.result = p.cursor =
       p.versions.push({
         ...base,
-        intent: t.intent,
+        intent: structuredClone(t.intent),
         concept: task.id,
         files: { ...base.files, "concept.png": file },
       }) - 1;
@@ -466,6 +490,22 @@ export async function execute(
     /\b(concept|portrait|illustration)\b/i.test(request.positive) &&
     /\b(repaint|redraw|generate|redo|create|recolor)\b/i.test(request.positive);
   const pet = conceptOnly ? { ...input, config: { ...input.config } } : revise(input, t.text, hints);
+  if (base && request.freedom && !conceptOnly) {
+    // Creative freedom cannot revoke an existing exclusion. Only an explicit
+    // later instruction can replace the user's earlier decision.
+    const explicit = expectedFields(request.positive);
+    for (const r of base.intent?.requirements || []) {
+      if (!r.negative || explicit[r.key] || r.key === "subject" || r.key === "unresolved") continue;
+      const value = pet.config[r.key];
+      if (
+        value !== undefined &&
+        (r.expected === "*" || value === r.expected || (r.expected === "roar" && value === "deep"))
+      ) {
+        if (r.key in input.config) pet.config[r.key] = input.config[r.key];
+        else delete pet.config[r.key];
+      }
+    }
+  }
   if (t.attachment && !guide && !base && !request.subject) {
     // An imported subject has no known vector equivalent.
     pet.config.subject = "Reference";
@@ -505,9 +545,9 @@ export async function execute(
   const imageKey = imported || base?.imageKey;
   let concept = recovered || base?.concept;
   const changed = (...keys: string[]) => keys.some((key) => prev[key] !== c[key]);
-  const wantsConcept = /concept art|generate.*(?:image|art|portrait)|redraw|repaint|new portrait/i.test(
-    request.positive,
-  );
+  const wantsConcept =
+    !!conceptOnly ||
+    /concept art|generate.*(?:image|art|portrait)|redraw|repaint|new portrait/i.test(request.positive);
   const artwork =
     !recovered &&
     available.has("LAXII") &&
@@ -570,7 +610,7 @@ export async function execute(
       ? plan("GIFTZ", "Compile safe interaction rules")
       : undefined;
   const rig =
-    c.rig === "yes" && (model || changed("rig", "motion", "speed"))
+    c.rig === "yes" && (model || changed("rig", "motion", "speed", "staticRig"))
       ? plan("NIIKI", "Bind the skeleton and animate the glTF model")
       : undefined;
   const final = plan("RIISHE", "Check and assemble the draft");
@@ -578,6 +618,26 @@ export async function execute(
   await checkpoint?.();
   signal.throwIfAborted();
   const workers: Promise<unknown>[] = [];
+  // Only deterministic, local artifact builders can be retried automatically.
+  // A reference-guided generation always needs its own consent.
+  async function checkedArtifact(step: Step, key: string, build: () => string | Promise<string>) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      signal.throwIfAborted();
+      step.attempts = attempt;
+      try {
+        const result = await build();
+        proof[key] = result;
+        step.detail = step.correction ? "Corrected after " + step.correction + " · " + result : result;
+        return;
+      } catch (error) {
+        signal.throwIfAborted();
+        if (attempt === 2) throw error;
+        step.correction = String(error);
+        step.detail = "Rebuilding only this asset. " + step.correction;
+        render();
+      }
+    }
+  }
   if (image)
     workers.push(
       run(image, async () => {
@@ -610,21 +670,21 @@ export async function execute(
     );
   if (model)
     workers.push(
-      run(model, () => {
-        model.detail = proof.mesh = inspectModel(mesh(c), c);
-      }),
+      run(model, () => checkedArtifact(model, "mesh", () => inspectModel(mesh({ ...planned }), planned))),
     );
   if (sound)
     workers.push(
-      run(sound, async () => {
-        sound.detail = proof.sound = await verifySound(makeSound(c.sound, c.soundSeconds), c.sound, c.soundSeconds);
-      }),
+      run(sound, () =>
+        checkedArtifact(sound, "sound", () =>
+          verifySound(makeSound(planned.sound, planned.soundSeconds), planned.sound, planned.soundSeconds),
+        ),
+      ),
     );
   if (motion)
     workers.push(
       run(motion, () => {
         checkedRules(JSON.stringify(behavior(c)));
-        motion.detail = "Procedural desktop animation";
+        return checkedArtifact(motion, "motion", () => inspectMotion(motionFile(planned), planned));
       }),
     );
   await Promise.allSettled(workers);
@@ -641,13 +701,15 @@ export async function execute(
           // value per key. Supply scalar choices and only the needed gesture.
           const wantsClip =
             !rules.onClick &&
+            !request.scope.length &&
+            !intent.requirements.some((r) => r.negative && ["onClick", "motion"].includes(r.key)) &&
             /\b(?:click|tap|touch)(?:s|ed|ing)?\b/i.test(t.text) &&
             /\b(?:move|motion|animate|react|bounce|leap|celebrate|groove)\b/i.test(t.text);
           const clip = wantsClip ? "For onClick choose jump or dance. " : "";
           const suggestion = await reason(
             "GIFTZ",
             `Compile this pet request to a flat JSON controller. Request: ${t.text}
-Output one JSON object only. Use one string per key. No arrays or functions. For motion choose fly, walk, run, jump, dance, idle or sleep. For studioEffect choose fire, lightning, magic, water or none. For sound choose roar, deep, fire, magic, wings or none. For follow choose yes or no. ${clip}Preserve these required values: ${JSON.stringify(rules)}`,
+Constraints: ${dispatch(intent, "GIFTZ")}. Output one JSON object only. Use one string per key. No arrays or functions. For motion choose fly, walk, run, jump, dance, idle or sleep. For studioEffect choose fire, lightning, magic, water or none. For sound choose roar, deep, fire, magic, wings or none. For follow choose yes or no. ${clip}Preserve these required values: ${JSON.stringify(rules)}`,
             signal,
           );
           // Extract the controller only. Model descriptions, names and extra
@@ -681,10 +743,7 @@ Output one JSON object only. Use one string per key. No arrays or functions. For
       } else code.detail = "Built-in rule compiler";
       checkedRules(JSON.stringify(behavior(c)));
     });
-  if (rig)
-    await run(rig, () => {
-      rig.detail = proof.rig = inspectRig(riggedGltf(c), c);
-    });
+  if (rig) await run(rig, () => checkedArtifact(rig, "rig", () => inspectRig(riggedGltf({ ...planned }), planned)));
   await run(final, async () => {
     if (imported) {
       c.source = "Imported";
