@@ -193,7 +193,8 @@ class LlamaCppServerBackend:
     @staticmethod
     def _minimal_environment() -> dict[str, str]:
         allowed = {
-            "PATH", "HOME", "USERPROFILE", "SystemRoot", "WINDIR", "TEMP", "TMP",
+            # Python uppercases Windows keys. Winsock needs SYSTEMROOT to bind loopback.
+            "PATH", "HOME", "USERPROFILE", "SystemRoot", "SYSTEMROOT", "WINDIR", "TEMP", "TMP",
             "LANG", "LC_ALL", "CUDA_PATH", "CUDA_HOME", "CUDA_VISIBLE_DEVICES",
         }
         return {key: value for key, value in os.environ.items() if key in allowed}
