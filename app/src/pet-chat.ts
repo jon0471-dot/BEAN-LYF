@@ -84,6 +84,7 @@ const panelMarkup = `
     </div>
   </form>
   <footer>
+    <label class="pc-wake" hidden><input type="checkbox" data-wake> Listen for my pet’s name in this chat</label>
     <button type="button" data-discard-voice hidden>Discard</button>
     <div data-chat-note role="status" aria-live="polite"></div>
     <form class="pet-composer">
@@ -109,6 +110,7 @@ function preferences(pet: PetProfile) {
 export function mountPetChat(
   host: HTMLElement, pet: PetProfile, voice: boolean, setState: (state: string) => void,
   save: (updated: PetProfile) => Promise<PetProfile>, close: () => void,
+  live?: {command:(text:string,signal:AbortSignal)=>Promise<string|null>;reset:()=>void;cancel:()=>void},
 ): () => void {
   host.innerHTML = panelMarkup;
   const panel = host.querySelector<HTMLElement>(".bean-pet-chat")!;
@@ -141,6 +143,7 @@ export function mountPetChat(
   const error = (reason: unknown) => {
     if (!ended) note.textContent = reason instanceof Error ? reason.message : String(reason);
   };
+  const wake=panel.querySelector<HTMLInputElement>("[data-wake]")!;
   const scroll = () => { transcript.scrollTop = transcript.scrollHeight; };
   function refresh() {
     if (ended) return;
@@ -153,7 +156,9 @@ export function mountPetChat(
     options.setAttribute("aria-expanded", String(!form.hidden));
     mic.hidden = !voice || (!!action && !finish);
     const hasDraft = !!input.value.trim();
-    mic.disabled = !finish && (busy || hasDraft || !engine?.chat_available || !whisper?.route_available);
+    wake.parentElement!.hidden=!voice || !live || !whisper?.route_available || !form.hidden;
+    wake.disabled=busy&&!wake.checked;
+    mic.disabled = !finish && (busy || hasDraft || (!live&&!engine?.chat_available) || !whisper?.route_available);
     mic.title = hasDraft ? "Send or clear the draft before recording" : "";
     mic.textContent = finish ? "Finish" : "Talk";
     discard.hidden = !reviewing || busy || !form.hidden;
@@ -162,7 +167,7 @@ export function mountPetChat(
     input.hidden = !!action;
     stop.hidden = !action;
     send.hidden = !!action;
-    send.disabled = busy || !engine?.chat_available || input.value.length > input.maxLength;
+    send.disabled = busy || (!live&&!engine?.chat_available) || input.value.length > input.maxLength;
     panel.querySelectorAll<HTMLButtonElement>(".pet-preferences button, [data-read]").forEach((b) => { b.disabled = busy; });
     controls.forEach((c) => { c.disabled = busy; });
     testMic.hidden = !!checking && !finish;
@@ -182,7 +187,7 @@ export function mountPetChat(
     get("header small").textContent = settings.engine + " · " + privacy;
     if (busy) return;
     note.textContent = !form.hidden ? "Try the settings here before saving them for this pet."
-      : !engine?.chat_available ? engine?.reason || "Local chat is unavailable."
+      : !engine?.chat_available ? live ? "Local actions are ready. Try “wave” or “jump”." : engine?.reason || "Local chat is unavailable."
       : input.value.length > input.maxLength ? "Shorten this message to 2,000 characters before sending."
       : reviewing ? "Review the text, then press Send."
       : voice && !whisper?.route_available ? whisper?.reason || "Whisper is unavailable. Type to chat."
@@ -223,6 +228,8 @@ export function mountPetChat(
   }
 
   function cancel() {
+    wake.checked=false;
+    live?.cancel();
     if (!action || action.controller.signal.aborted) return;
     const requestId = action.id;
     action.controller.abort();
@@ -236,6 +243,7 @@ export function mountPetChat(
     document.removeEventListener("visibilitychange", onVisibility);
     window.removeEventListener("pagehide", dispose);
     peer?.close();
+    live?.reset();
     cancel();
     showSample();
     setState("idle");
@@ -271,7 +279,7 @@ export function mountPetChat(
     }
   });
   stop.onclick = stopTest.onclick = cancel;
-  mode.onclick = () => { voice = !voice; refresh(); };
+  mode.onclick = () => { wake.checked=false; voice = !voice; refresh(); };
   options.onclick = () => showOptions(form.hidden);
   input.oninput = () => {
     if (!input.value.trim()) reviewing = false;
@@ -298,6 +306,7 @@ export function mountPetChat(
       problem = e;
     } finally {
       action = undefined;
+      wake.checked=false;
       finish = undefined;
       checking = undefined;
       if (!ended) {
@@ -438,6 +447,7 @@ export function mountPetChat(
   };
   button("cancel-clear").onclick = () => { confirm.hidden = true; };
   function resetConversation() {
+    live?.reset();
     session = [];
     reviewing = false;
     input.value = "";
@@ -472,12 +482,14 @@ export function mountPetChat(
           if (pinned) scroll();
         }
       });
-      const answer = await invoke<string>("pet_chat_turn", {
+      const local=live ? await live.command(question,signal) : null;
+      signal.throwIfAborted();
+      const answer = local ?? (live&&!routes(settings.engine)?.chat_available ? "Conversation is unavailable. I can still perform local pet actions." : await invoke<string>("pet_chat_turn", {
         tokens, input: { ...identity(), requestId: current.id, question, spoken: voice, recent: session },
-      });
+      }));
       signal.throwIfAborted();
       complete = true;
-      if (settings.memory === "session") session = [...session, { question, answer }].slice(-4);
+      if (!local && settings.memory === "session") session = [...session, { question, answer }].slice(-4);
       pending.article.replaceWith(response(answer));
       if (input.value.trim() === question) {
         input.value = "";
@@ -511,7 +523,10 @@ export function mountPetChat(
       const signal = current.controller.signal;
       const meterOnly = test && !routes("GANGZII")?.route_available;
       const languageChoice = test ? draftConfig().language : settings.language;
+      do {
+      let partial="";
       const transcript = await dictate(languageChoice, signal, {
+        partial:live&&!test ? fragment=>{partial=fragment.slice(-120);} : undefined,
         handsFree: true,
         meterOnly,
         level: test ? (peak) => {
@@ -523,10 +538,10 @@ export function mountPetChat(
           finish = done;
           refresh();
           setState("listening");
-          note.textContent = "Listening…";
+          note.textContent = wake.checked ? "Microphone on · Say “Hey "+pet.name+"” and a command." : "Listening…";
         },
         progress: (fraction) => {
-          if (!signal.aborted) note.textContent = "Listening · " + Math.ceil(fraction * 30) + " / 30 s";
+          if (!signal.aborted) note.textContent = (wake.checked ? "Mic on · Hey "+pet.name+" · ":"Listening · ") + (partial||Math.ceil(fraction * 30) + " / 30 s");
         },
         processing: () => {
           if (signal.aborted) return;
@@ -541,6 +556,13 @@ export function mountPetChat(
         showSample(meterOnly ? "Audio captured. Transcription is off." : transcript.text);
         return;
       }
+      if(wake.checked){
+        const {afterWake}=await import("./living-commands");
+        signal.throwIfAborted();
+        const spoken=afterWake(transcript.text,pet.name);
+        if(!spoken)continue;
+        transcript.text=spoken;
+      }
       // Language selection wins over an incorrect English detection. Mixed
       // scripts and unknown detection also deserve a chance to correct text.
       const language = settings.language === "auto" ? transcript.language : settings.language;
@@ -549,12 +571,22 @@ export function mountPetChat(
           || transcript.text.length > input.maxLength) {
         reviewing = true;
         input.value = transcript.text;
+        wake.checked=false;
         return;
       }
       await reply(transcript.text, current);
+      }while(wake.checked && voice && !signal.aborted && !document.hidden && !ended);
     }, test ? "mic" : undefined);
   }
   mic.onclick = () => record(false);
+  wake.onchange=()=>{
+    if(!wake.checked){cancel();return;}
+    if(document.hidden || !voice || input.value.trim() || action || loading ||
+       !window.confirm("Use the microphone in this visible chat to listen for Hey "+pet.name+"? Each phrase is transcribed locally. Stop or leave this chat to end listening.")){
+      wake.checked=false;return;
+    }
+    record(false);
+  };
   testMic.onclick = () => record(true);
 
   refresh();

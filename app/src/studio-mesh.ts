@@ -54,13 +54,14 @@ function skeleton(config: Config) {
   return { bones, torso, head, tail, sides, motion, period, pose };
 }
 
-function geometry(config: Config, obj?: string[]) {
+function geometry(config: Config, obj?: string[], live = false) {
   const rig = skeleton(config);
   const { torso, head, tail, sides } = rig;
   const points: number[][] = [],
     faces: number[][] = [],
     joints: number[] = [];
   const dragon = config.studioDragon === "yes";
+  const eyes = new Set<number>();
   const body = config.skin || "#9774cd",
     gold = "#e2c990";
 
@@ -123,8 +124,10 @@ function geometry(config: Config, obj?: string[]) {
   }
   for (const { side: s, arm, foot, wing } of sides) {
     part(head, 0.32 * s, 1.26, 0.02, 0.29, 0.35, 0.25, dragon ? gold : body, 0.28 * s, -0.14, true);
+    const eye = points.length;
     part(head, 0.29 * s, 0.71, 0.728, 0.119, 0.17, 0.09, config.eyeColor || "#182022");
     part(head, 0.29 * s - 0.025, 0.78, 0.802, 0.034, 0.045, 0.026, "#ffffff");
+    if (live) for (let i = eye; i < points.length; i++) eyes.add(i);
     part(foot, 0.38 * s, -0.87, 0.24, 0.27, 0.22, 0.36);
     part(arm, 0.56 * s, -0.21, 0.17, 0.15, 0.33, 0.16);
     if (dragon) {
@@ -133,7 +136,9 @@ function geometry(config: Config, obj?: string[]) {
       part(head, 0.17 * s, 0.48, 0.994, 0.043, 0.039, 0.03, "#252125");
     }
   }
-  return { points, faces, joints, rig };
+  const mouth = points.length;
+  if (live) part(head, 0, dragon ? 0.36 : 0.42, dragon ? 1.003 : 0.778, 0.142, 0.019, 0.024, "#4c2233");
+  return { points, faces, joints, rig, eyes, mouth };
 }
 
 // Low-poly Y-up OBJ with the optional vertex RGB extension.
@@ -144,9 +149,9 @@ export function mesh(config: Config): string {
 }
 
 // Embed one portable glTF buffer, aligned for typed array readers on every view.
-export function riggedGltf(config: Config): string {
-  const { points, faces, joints, rig } = geometry(config);
-  const { bones, period, motion } = rig;
+export function riggedGltf(config: Config, live = false): string {
+  const { points, faces, joints, rig, eyes, mouth } = geometry(config, undefined, live);
+  const { bones } = rig;
   const bytes: number[] = [];
   const bufferViews: object[] = [],
     accessors: object[] = [];
@@ -183,6 +188,21 @@ export function riggedGltf(config: Config): string {
     WEIGHTS_0: accessor(new Float32Array(joints.flatMap(() => [1, 0, 0, 0])), "VEC4", { target: 34962 }),
   };
   const indices = accessor(new Uint16Array(faces.flat()), "SCALAR", { target: 34963 });
+  // Runtime morphs are deltas in bind space. Keep the studio export and its
+  // byte-for-byte verification independent of the extra live expression tracks.
+  const targets = live ? ["blink", "jawOpen", "smile", "scowl"].map(name => ({
+    POSITION: accessor(new Float32Array(points.flatMap(([x, y, z], i) => {
+      if (eyes.has(i)) {
+        if (name === "blink") return [0, (0.71 - y) * 0.93, z > 0.815 ? -0.06 : 0];
+        if (name === "scowl") return [0, (Math.abs(x) - 0.29) * 0.58, 0];
+      }
+      if (i >= mouth) {
+        if (name === "jawOpen") return [0, (y - (config.studioDragon === "yes" ? 0.36 : 0.42)) * 4 - 0.038, 0];
+        if (name === "smile") return [0, 2.45 * x * x, 0];
+      }
+      return [0, 0, 0];
+    })), "VEC3", { bounds: true, target: 34962 }),
+  })) : undefined;
   const jointNodes = bones.map((_, i) => i + 1);
   const nodes = [
     { name: "Companion", mesh: 0, skin: 0 },
@@ -195,9 +215,9 @@ export function riggedGltf(config: Config): string {
   // Bind-pose joint transforms are pure translations from the torso origin.
   const matrices = bones.flatMap(({ pivot: [x, y, z] }) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -x, -y, -z, 1]);
   const inverseBindMatrices = accessor(new Float32Array(matrices), "MAT4");
-  const animation = () => {
+  const animation = ({ bones, motion, period, pose }: typeof rig) => {
     const steps = 24;
-    const frames = Array.from({ length: steps + 1 }, (_, i) => rig.pose((i % steps) / steps));
+    const frames = Array.from({ length: steps + 1 }, (_, i) => pose((i % steps) / steps));
     const input = accessor(new Float32Array(frames.map((_, i) => (period * i) / steps)), "SCALAR", {
       bounds: true,
     });
@@ -216,9 +236,11 @@ export function riggedGltf(config: Config): string {
       const output = accessor(new Float32Array(values), i === 0 ? "VEC3" : "VEC4");
       return { input, output, interpolation: "LINEAR" };
     });
-    return [{ name: motion, channels, samplers }];
+    return { name: motion, channels, samplers };
   };
-  const animations = config.staticRig === "yes" ? undefined : animation();
+  const animations = live && rig.motion !== "idle"
+    ? [animation(skeleton({ ...config, motion: "idle" })), animation(rig)]
+    : !live && config.staticRig === "yes" ? undefined : [animation(rig)];
   let binary = "";
   for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.slice(i, i + 8192));
   return JSON.stringify({
@@ -226,7 +248,10 @@ export function riggedGltf(config: Config): string {
     scene: 0,
     scenes: [{ nodes: [0, 1] }],
     nodes,
-    meshes: [{ primitives: [{ attributes, indices, material: 0 }] }],
+    meshes: [{
+      primitives: [{ attributes, indices, material: 0, targets }],
+      extras: live ? { targetNames: ["blink", "jawOpen", "smile", "scowl"] } : undefined,
+    }],
     materials: [{ pbrMetallicRoughness: { metallicFactor: 0, roughnessFactor: 0.8 } }],
     skins: [{ joints: jointNodes, skeleton: 1, inverseBindMatrices }],
     animations,

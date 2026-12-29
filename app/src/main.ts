@@ -222,6 +222,7 @@ function builtInImage(presetId: string, name: string): string {
 }
 function avatarMarkup(accent: string, size = "large", id = "", name = "companion"): string {
   if (studioPet?.id===id && (studioPet.config.species || studioPet.image)) {
+    if(size==="floating" && (studioPet.image || studioPet.config.runtimeFormat==="3d" || studioPet.config.rig==="yes"))return "";
     return petArt(studioPet,activeCompanion()?.resting?"sleeping":"idle");
   }
   const presetId = freeCreatures.find((item) => item.companionId === id)?.presetId ??
@@ -1904,6 +1905,7 @@ window.addEventListener("bean-pet-update",()=>{
 });
 window.addEventListener("bean-open-pets",()=>openPetManager("manager"));
 window.addEventListener("bean-edit-pet",()=>openPetManager("edit"));
+window.addEventListener("bean-open-create",()=>navigate("create"));
 window.addEventListener("bean-delete-pet",()=>openPetManager("delete"));
 window.addEventListener("bean-open-desktop", () => { if (!companionSurface) navigate("desktop"); });
 window.addEventListener("bean-open-riishe", () => { if (!companionSurface) navigate("riishe"); });

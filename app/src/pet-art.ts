@@ -216,7 +216,7 @@ function character(pet: PetProfile, state: string): string {
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 260" data-subject="Fox" aria-hidden="true">
       <g transform="translate(${c.tail === "Fox" ? Math.round(130 - size * 27) : 130} 236) scale(${size}) translate(0 -129)">
         ${c.tail === "Fox" ? foxTail(id, skin, c.tailPattern === "Galaxy") : tail ? `<g class="pet-tail" data-tail="Devil">${tail}</g>` : ""}
-        ${wings ? `<g class="pet-wings">${side(wings)}</g>` : ""}
+        ${wings ? `<g class="pet-wings">${side(`<g class="pet-wing">${wings}</g>`)}</g>` : ""}
         ${foxBody(c, skin, accent, trim)}
         <g transform="scale(${scale})"><g class="pet-head">
           ${locks}${side(ears + horns)}${foxHead(skin, iris, state, foxEye, mouth)}${bangs}
@@ -225,7 +225,7 @@ function character(pet: PetProfile, state: string): string {
       </g>
     </svg>`;
   }
-  const feet = side(`<ellipse cx="22" cy="117" rx="18" ry="12" fill="${shell}"/><ellipse cx="22" cy="117" rx="18" ry="12" fill="${shade}"/>`);
+  const feet = side(`<g class="pet-foot"><ellipse cx="22" cy="117" rx="18" ry="12" fill="${shell}"/><ellipse cx="22" cy="117" rx="18" ry="12" fill="${shade}"/></g>`);
   const seated = c.perch === "edge";
   return `<svg viewBox="0 0 260 260" aria-hidden="true">
     <defs>
@@ -236,11 +236,11 @@ function character(pet: PetProfile, state: string): string {
     </defs>
     <g transform="translate(130 236) scale(${size}) translate(0 -129)">
       <g class="pet-tail">${tail}</g>
-      <g class="pet-wings">${side(wings)}</g>
+      <g class="pet-wings">${wings ? side(`<g class="pet-wing">${wings}</g>`) : ""}</g>
       ${seated ? "" : feet}
-      ${side(`<ellipse cx="46" cy="70" rx="12" ry="24" transform="rotate(${state === "excited" ? -37 : 26} 46 70)" fill="${shell}"/>`)}
+      ${side(`<ellipse class="pet-arm" cx="46" cy="70" rx="12" ry="24" transform="rotate(${state === "excited" ? -37 : 26} 46 70)" fill="${shell}"/>`)}
       ${body}${trim}
-      ${seated ? ledge(0, 109) + side(`<ellipse cx="25" cy="116" rx="15" ry="20" fill="${shell}"/><ellipse cx="25" cy="121" rx="9" ry="8" fill="${accent}"/>`) : ""}
+      ${seated ? ledge(0, 109) + side(`<g class="pet-foot"><ellipse cx="25" cy="116" rx="15" ry="20" fill="${shell}"/><ellipse cx="25" cy="121" rx="9" ry="8" fill="${accent}"/></g>`) : ""}
       <g transform="scale(${scale})"><g class="pet-head">
         ${c.species === "Alien" || metal ? `<path d="M0 -42V-73" stroke="${skin}" stroke-width="7"/><circle cy="-76" r="9" fill="${accent}"/><circle cx="-2" cy="-79" r="3" fill="white"/>` : ""}
         ${locks}${side(ears)}${side(horns)}
@@ -270,11 +270,11 @@ function dragon(c: PetProfile["config"], emotion: string) {
     <ellipse cx="110" cy="149" rx="41" ry="47"/>
     <ellipse cx="110" cy="160" rx="27" ry="34" fill="#f6dca5"/>
     <path fill="none" stroke-opacity=".35" d="M85 156Q110 166 135 156M86 171Q110 181 134 171"/>
-    <ellipse cx="72" cy="147" rx="14" ry="20"/><ellipse cx="148" cy="147" rx="14" ry="20"/>
+    <ellipse class="pet-arm" cx="72" cy="147" rx="14" ry="20"/><ellipse class="pet-arm" cx="148" cy="147" rx="14" ry="20"/>
     ${c.perch === "edge" ? ledge(110, 181) + `
-      <ellipse cx="83" cy="190" rx="17" ry="21"/><ellipse cx="137" cy="190" rx="17" ry="21"/>
-      <g stroke="none" fill="#f6dca5"><ellipse cx="83" cy="195" rx="10" ry="9"/><ellipse cx="137" cy="195" rx="10" ry="9"/></g>`
-      : '<ellipse cx="80" cy="185" rx="19" ry="15"/><ellipse cx="140" cy="185" rx="19" ry="15"/>'}
+      <g class="pet-foot"><ellipse cx="83" cy="190" rx="17" ry="21"/><ellipse cx="83" cy="195" rx="10" ry="9" stroke="none" fill="#f6dca5"/></g>
+      <g class="pet-foot"><ellipse cx="137" cy="190" rx="17" ry="21"/><ellipse cx="137" cy="195" rx="10" ry="9" stroke="none" fill="#f6dca5"/></g>`
+      : '<ellipse class="pet-foot" cx="80" cy="185" rx="19" ry="15"/><ellipse class="pet-foot" cx="140" cy="185" rx="19" ry="15"/>'}
     <g class="wyrm-head">
     <path d="M64 95Q35 90 31 50L76 68M156 95Q185 90 189 50L144 68"/>
     ${c.horns==="None"?"":'<path class="wyrm-horns" fill="#efd693" d="M88 53Q59 54 57 13Q75 37 95 34M132 53Q161 54 163 13Q145 37 125 34"/>'}

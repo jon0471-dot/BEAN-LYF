@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { readPet } from "./pet-manager";
 import { petArt, expressions } from "./pet-art";
+import { mountLiving, readModel, inspectSprites, type Scene } from "./living-runtime";
+import { clips, runtimeKind } from "./living-commands";
 import { readPicture } from "./pet-studio";
 import { mesh, inspectMesh, riggedGltf } from "./studio-mesh";
 import { makeSound, playSound, playTrack, stopSound, triggerEffect } from "./studio-effects";
@@ -100,7 +102,8 @@ const examples = [
 function editor() {
   return `<div class="ws-center"><div class="ws-log" aria-live="polite"></div><div class="ws-compose"><div data-attachment></div>
   <textarea aria-label="Instructions for RIISHE" rows="3" maxlength="1200" placeholder="Describe a companion or ask for a change…"></textarea>
-  <div class="ws-line"><button data-attach title="Attach PNG or GIF" aria-label="Attach image">＋</button><input type="file" accept="image/png,image/gif" hidden>
+  <div class="ws-line"><button data-attach title="Attach PNG, WebP or GIF" aria-label="Attach image">＋</button><input type="file" accept="image/png,image/webp,image/gif" hidden>
+  <select data-format aria-label="Companion format"><option value="auto">Choose automatically</option><option value="2d">2D companion</option><option value="3d">3D companion</option></select>
   <span>RIISHE · Local</span><button data-stop hidden>Stop</button><button class="ws-gold" data-send title="Send instructions" aria-label="Send instructions">↑</button></div></div>
   <div class="ws-hint">Enter to send · Shift + Enter for a new line</div></div>
   <aside class="ws-preview"><div data-preview></div><div class="ws-approve"><button class="ws-gold" data-save disabled>Save companion</button></div></aside>`;
@@ -159,6 +162,11 @@ export function mountWorkspace(
     paused = false,
     showMesh = false,
     ready = false;
+  let scene: Scene | undefined,
+    rendered = false,
+    testAction = "idle",
+    compare = false,
+    lastRevision = -2;
   const listMarkup = (count: number) =>
     sessions
       .slice(0, count)
@@ -244,12 +252,22 @@ export function mountWorkspace(
     if (pinned || !busy) box.scrollTop = box.scrollHeight;
   }
   function preview() {
+    scene?.dispose();
+    rendered = false;
+    if (lastRevision !== project.cursor) {
+      expression = testAction = "idle";
+      showMesh = compare = paused = false;
+      lastRevision = project.cursor;
+    }
     const s = draft() || example,
       c = s.config,
       pet = profile(project, row, s);
     const live = !!draft(),
       model = c.mesh === "yes",
       audio = c.sound && c.sound !== "none";
+    const format = runtimeKind(c, !!pet.image);
+    const inspector = showMesh && model;
+    const reference = format === "reference";
     if (c.danceOnBeat !== "yes") stopSound();
     const history = project.versions
       .map(
@@ -260,8 +278,18 @@ export function mountWorkspace(
     const out = q("[data-preview]");
     const existing = out.querySelector<HTMLInputElement>("[data-name]");
     const name = existing?.dataset.version === String(project.cursor) ? existing.value : s.name;
-    out.innerHTML = `<div class="ws-line"><b>Live preview</b><small>${!live ? "Example" : project.published === project.cursor ? "Saved" : "Draft"}</small></div>
-      <div class="ws-stage ${paused ? "studio-paused" : ""}">${showMesh && model ? '<canvas width="540" height="540" aria-label="Drag to rotate the mesh"></canvas>' : `<button data-studio-trigger aria-label="Trigger reaction">${petArt(pet, expression)}</button>`}</div>
+    out.innerHTML = `<div class="ws-line"><b>${inspector ? "Mesh inspector" : compare ? "Vector comparison" : reference ? "Reference only" : format === "missing" ? "Missing model" : format === "3d" ? "Live 3D" : "Live 2D"}</b><small>${!live ? "Example" : project.published === project.cursor ? "Saved" : "Draft"}</small></div>
+      <div class="ws-stage ${paused ? "studio-paused" : ""}">${inspector ? '<canvas width="540" height="540" aria-label="Drag to rotate the mesh"></canvas>' : '<button data-studio-trigger aria-label="Trigger reaction"></button>'}</div>
+      <small data-runtime-status role="status"></small>
+      ${format === "3d" && !c.modelKey ? `<button data-compare>${compare ? "Return to live 3D" : "Compare 2D"}</button>` : ""}
+      ${
+        !inspector && !reference
+          ? `<div class="runtime-pick"><label>Preview <select data-clip-test>${clips
+              .filter((a) => a !== "stop")
+              .map((a) => `<option ${testAction === a ? "selected" : ""}>${a}</option>`)
+              .join("")}</select></label><button data-replay>Replay</button></div>`
+          : ""
+      }
       <div class="ws-line">${model ? "<button data-mesh>" + (showMesh ? "2D" : "3D") + "</button>" : ""}${!showMesh || !model || c.rig === "yes" ? `<button data-pause>${paused ? "Play" : "Pause"}</button>` : ""}${!showMesh || !model ? `<select aria-label="Expression" data-expression>${expressions.map((x) => `<option ${x === expression ? "selected" : ""}>${x}</option>`).join("")}</select><button data-trigger>Test</button>` : `<small>Drag to rotate · ${c.rig === "yes" ? "Rigged" : "Unrigged"}</small>`}</div>
       ${c.danceOnBeat === "yes" ? `<div class="ws-track"><button data-music>Play local track</button> <button data-mute>Stop</button><input type="file" hidden data-track accept="audio/*"><small>Dance to the beat in 2D. Audio stays on this device and is never saved.</small></div>` : ""}
       ${
@@ -270,6 +298,12 @@ export function mountWorkspace(
       <label>Revision<select data-history>${history}</select></label>
       ${s.rejected ? "<p>Rejected. Describe a correction to make a new draft.</p>" : project.published !== project.cursor ? "<button data-reject>Reject & correct</button>" : ""}
       ${checklist(s.intent)}
+      <details><summary>Runtime assets</summary>
+      <p>Attach a self-contained skinned GLB or glTF up to 4 MiB. Review before saving.</p>
+      <input aria-label="Import rigged 3D character" type="file" data-rig-file accept=".glb,.gltf">
+      ${format === "3d" ? `<button data-shadow>${c.shadow === "no" ? "Show" : "Hide"} shadow</button> <small>Alt + drag to rotate · Alt + scroll to zoom</small>` : ""}
+      ${s.imageKey ? `<img class="runtime-ref" alt="Approved reference" src="${esc(project.images[s.imageKey])}"><div class="runtime-pick"><label>Frames <input data-frames type="number" min="2" max="32" value="${Number(c.frames) || 2}"></label><label>FPS <input data-fps type="number" min="1" max="24" value="${Number(c.fps) || 8}"></label><button data-sprite>Use sheet</button></div>` : ""}
+      </details>
       <h4>Project files</h4>
       <details><summary>Sources & history</summary><pre>${esc(JSON.stringify(s.files || {}, null, 2))}</pre></details>
       ${s.concept ? `<div class="ws-concept"><img alt="LAXII concept" src="${esc(project.images[s.concept])}"><button data-concept>${s.imageKey === s.concept ? "Use vector" : "Use concept"}</button><button data-png>↓ PNG</button></div>` : ""}
@@ -288,8 +322,30 @@ export function mountWorkspace(
           : ""
       }
       ${row.revision ? "<button data-delete-session>Delete session</button>" : ""}`;
-    if (showMesh && model) inspectMesh(q("canvas"), mesh(c), c);
-    button("data-save").disabled = !live || busy || !!s.rejected || !!blocked(s.intent);
+    button("data-save").disabled = true;
+    if (inspector) {
+      inspectMesh(q(".ws-stage canvas"), mesh(c), c);
+      return;
+    }
+    const previewPet = compare ? { ...pet, image: null, config: { ...c, runtimeFormat: "2d" } } : pet;
+    const current = (scene = mountLiving(
+      q(".ws-stage [data-studio-trigger]"),
+      previewPet,
+      testAction === "idle" ? expression : testAction,
+      project.images[c.modelKey],
+    ));
+    void current.ready
+      .then((evidence) => {
+        if (scene !== current || ended) return;
+        rendered = !compare && !inspector;
+        q("[data-runtime-status]").textContent = compare
+          ? "Comparison only · return to live 3D to save"
+          : evidence + " · rendered";
+        button("data-save").disabled = !rendered || !live || busy || !!s.rejected || !!blocked(s.intent);
+      })
+      .catch((e) => {
+        if (scene === current && !ended) q("[data-runtime-status]").textContent = String(e);
+      });
   }
   function block(value: boolean) {
     if (value) stopSound();
@@ -297,7 +353,8 @@ export function mountWorkspace(
     button("data-stop").hidden = !value || !controller;
     button("data-send").disabled = value || !ready;
     button("data-attach").disabled = value;
-    button("data-save").disabled = value || !draft() || !!draft()?.rejected || !!blocked(draft()?.intent);
+    button("data-save").disabled =
+      !rendered || value || !draft() || !!draft()?.rejected || !!blocked(draft()?.intent);
     text.disabled = value;
     q("[data-preview]").inert = value;
     q("[data-attachment]").inert = value;
@@ -330,6 +387,7 @@ export function mountWorkspace(
     const id = uid(),
       source = again?.result ?? again?.source ?? project.cursor;
     const turn: Turn = {
+      format: again?.format || (q<HTMLSelectElement>("[data-format]").value as Turn["format"]),
       id,
       source,
       text: prompt,
@@ -395,6 +453,41 @@ export function mountWorkspace(
       }
     }
   }
+  async function importRig(file: File) {
+    if (!file.size || file.size > 4 * 1024 * 1024 || !/\.(?:glb|gltf)$/i.test(file.name))
+      throw Error("Choose a self-contained .glb or .gltf up to 4 MiB.");
+    const base = draft();
+    const key = uid();
+    const type = /\.glb$/i.test(file.name) ? "model/gltf-binary" : "model/gltf+json";
+    const uri = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(Error("Cannot open model."));
+      reader.readAsDataURL(file.slice(0, file.size, type));
+    });
+    const { validateModel } = await import("./live-3d");
+    await validateModel(uri);
+    if (ended || busy || base !== draft()) throw Error("The selected draft changed. Choose the model again.");
+    const s = structuredClone(base);
+    s.config.modelKey = key;
+    s.config.runtimeFormat = "3d";
+    s.files = {
+      ...s.files,
+      [type.endsWith("binary") ? "runtime.glb" : "runtime.gltf"]: {
+        engine: "Import",
+        task: key,
+        input: file.name.slice(0, 100),
+        version: project.versions.length + 1,
+      },
+    };
+    project.images[key] = uri;
+    try {
+      await stage(s);
+    } catch (error) {
+      delete project.images[key];
+      throw error;
+    }
+  }
   async function stage(s: Snapshot) {
     const old = project.cursor;
     const before = profile(project, row, draft());
@@ -408,6 +501,15 @@ export function mountWorkspace(
       old,
       draft().intent,
     );
+    if (s.config.modelKey && s.config.runtimeFormat === "3d")
+      intent.requirements.push({
+        key: "review",
+        label: "Compare the imported 3D character with your approved design",
+        source: intent.turn,
+        engine: "NIIKI",
+        expected: "User-supplied rig",
+        state: "NEEDS USER INPUT",
+      });
     if (changedArtwork)
       intent.requirements.push({
         key: "review",
@@ -427,7 +529,11 @@ export function mountWorkspace(
       "companion.json": {
         engine: "Editor",
         task: intent.turn,
-        input: changedArtwork ? "concept.png" : s.imageKey !== draft().imageKey ? "Vector artwork" : "behavior.json",
+        input: changedArtwork
+          ? "concept.png"
+          : s.imageKey !== draft().imageKey
+            ? "Vector artwork"
+            : "behavior.json",
         version: project.versions.length + 1,
       },
     };
@@ -445,6 +551,7 @@ export function mountWorkspace(
     }
   }
   async function publish() {
+    if (!rendered || !q(".ws-stage [data-proven]")) throw Error("Review a working runtime before saving.");
     const s = draft();
     if (s.rejected || blocked(s.intent)) throw Error("Correct the outstanding requirements first.");
     const review =
@@ -586,6 +693,16 @@ export function mountWorkspace(
       preview();
       return;
     }
+    if ("compare" in d) {
+      compare = !compare;
+      showMesh = false;
+      preview();
+      return;
+    }
+    if ("replay" in d) {
+      preview();
+      return;
+    }
     if ("trigger" in d) return triggerEffect(q(".ws-stage"));
     if ("mesh" in d) {
       showMesh = !showMesh;
@@ -594,6 +711,26 @@ export function mountWorkspace(
     }
     if (!draft()) return;
     const s = structuredClone(draft());
+    if ("shadow" in d) {
+      s.config.shadow = s.config.shadow === "no" ? "yes" : "no";
+      return stage(s);
+    }
+    if ("sprite" in d && s.imageKey) {
+      const selectedDraft = draft();
+      const count = q<HTMLInputElement>("[data-frames]").valueAsNumber;
+      const fps = q<HTMLInputElement>("[data-fps]").valueAsNumber;
+      if (!Number.isInteger(fps) || fps < 1 || fps > 24) throw Error("Use 1–24 frames per second.");
+      const { image } = await inspectSprites(project.images[s.imageKey], count);
+      if (selectedDraft !== draft() || ended || busy) return;
+      Object.assign(s.config, {
+        runtimeFormat: "2d",
+        frames: String(count),
+        fps: String(fps),
+        pixelWidth: String(image.naturalWidth),
+        pixelHeight: String(image.naturalHeight),
+      });
+      return stage(s);
+    }
     if ("play" in d) return playSound(s.config.sound, s.config.soundSeconds);
     if ("music" in d) return q<HTMLInputElement>("[data-track]").click();
     if ("mute" in d) return stopSound();
@@ -606,7 +743,7 @@ export function mountWorkspace(
       return stage(s);
     }
     if ("apply" in d) {
-      return stage(editBehavior(draft(), q<HTMLTextAreaElement>("[data-code]").value, project.versions.length+1));
+      return stage(editBehavior(draft(), q<HTMLTextAreaElement>("[data-code]").value, project.versions.length + 1));
     }
     if ("obj" in d) download("companion.obj", new Blob([mesh(s.config)]));
     if ("gltf" in d) download("companion.gltf", new Blob([riggedGltf(s.config)], { type: "model/gltf+json" }));
@@ -631,7 +768,13 @@ export function mountWorkspace(
       if (field.dataset.pref === "density") shell.dataset.density = field.value;
     }
     if (field.matches("[data-expression]")) {
+      testAction = "idle";
       expression = field.value;
+      preview();
+    }
+    if (field.matches("[data-clip-test]")) {
+      testAction = field.value;
+      expression = "idle";
       preview();
     }
     if (field.matches("[data-history]")) {
@@ -641,6 +784,10 @@ export function mountWorkspace(
     if (field.files?.[0]) {
       const file = field.files[0];
       field.value = "";
+      if (field.matches("[data-rig-file]")) {
+        if (!busy && !ended) void importRig(file).catch(report);
+        return;
+      }
       if (field.matches("[data-track]")) {
         if (!busy && !ended) void playTrack(file).catch(report);
         return;
@@ -697,6 +844,8 @@ export function mountWorkspace(
         project.petRevision = pet.revision;
         const key = uid();
         if (pet.image) project.images[key] = pet.image;
+        if (pet.config.modelKey && !project.images[pet.config.modelKey])
+          project.images[pet.config.modelKey] = await readModel(pet);
         project.cursor = project.versions.push(snapshot(pet, pet.image ? key : undefined)) - 1;
         project.published = project.cursor;
         await persist();
@@ -720,6 +869,7 @@ export function mountWorkspace(
   });
   return () => {
     ended = true;
+    scene?.dispose();
     controller?.abort();
     stopSound();
     observers.forEach((o) => o.disconnect());

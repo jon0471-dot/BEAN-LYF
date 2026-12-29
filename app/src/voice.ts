@@ -23,6 +23,8 @@ export interface VoiceUi {
   level?: (peak: number) => void;
   /** Run local activity detection without starting a recognition job. */
   meterOnly?: boolean;
+  /** Provisional local recognition for display only, never dispatched as a command. */
+  partial?: (text:string)=>void;
   handsFree?: boolean;
   requestId?: string;
 }
@@ -71,6 +73,8 @@ function peakLevel(samples: DataView): number {
 }
 
 export async function dictate(language: string, signal: AbortSignal, ui: VoiceUi): Promise<Transcript> {
+  let preview: Promise<void>|undefined;
+  let threshold=pcmRate*2*4;
   signal.throwIfAborted();
   if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) {
     throw new Error("Audio recording needs microphone access in WebView2.");
@@ -154,6 +158,15 @@ export async function dictate(language: string, signal: AbortSignal, ui: VoiceUi
             });
             if (released || signal.aborted) return;
             sent += 6400;
+            if(ui.partial && !ui.meterOnly && !preview && !activity.done && activity.started && sent>=threshold){
+              threshold=sent+pcmRate*2*4;
+              // At most one local Whisper job. Recording and VAD continue independently.
+              preview=invoke<Transcript>("voice_transcribe",{
+                pcmBase64:encode(pcm.subarray(0,sent)),language,requestId:ui.requestId,
+              }).then(result=>{
+                if(!released && !signal.aborted && result.text)ui.partial?.(result.text);
+              }).catch(()=>{}).finally(()=>{preview=undefined;});
+            }
             if (activity.done) {
               if (!activity.started) reject(new Error("No speech for 10 seconds. Conversation ended."));
               else { offset = sent; finish(); }
@@ -209,6 +222,8 @@ export async function dictate(language: string, signal: AbortSignal, ui: VoiceUi
     return { text: "", language };
   }
   ui.processing();
+  if(preview)await audioStep(signal,()=>preview!);
+  signal.throwIfAborted();
   return audioStep(signal, () => invoke<Transcript>("voice_transcribe", {
     pcmBase64: encode(pcm.subarray(0, offset)), language, requestId: ui.requestId,
   }));
@@ -223,6 +238,7 @@ interface Viseme {
 // accumulate drift. Portraits and illustrations have no articulated mouth.
 function animateSpeech(context: AudioContext, start: number, cues: Viseme[]): (() => void) | undefined {
   const mouth = document.querySelector<HTMLElement>('.pet-art[data-state="speaking"]:has(.pet-art-mouth)')?.parentElement
+    ?? document.querySelector<HTMLElement>('canvas[data-state="speaking"], [data-runtime="3d"][data-pose="talk"]')
     ?? document.querySelector<HTMLElement>("#floating-creature .creature-avatar .creature-mouth");
   if (!mouth || !cues.length || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
   let frame: number | undefined;

@@ -83,6 +83,16 @@ async function decodePicture(uri: string) {
 }
 
 export async function readPicture(file: File): Promise<Picture> {
+  if(file.type==="image/webp" && file.size>0 && file.size<=maxBytes){
+    const bitmap=await createImageBitmap(file);
+    try{
+      if(bitmap.width>2048 || bitmap.height>2048) throw Error("WebP sheets must fit within 2048 × 2048 pixels.");
+      const canvas=document.createElement("canvas");
+      canvas.width=bitmap.width;canvas.height=bitmap.height;
+      canvas.getContext("2d")!.drawImage(bitmap,0,0);
+      return decodePicture(canvas.toDataURL("image/png"));
+    }finally{bitmap.close();}
+  }
   if (!file.size || file.size > maxBytes) throw new Error("Choose a nonempty image up to 4 MiB.");
   const { mime, width, height } = checkHeader(await file.slice(0, 24).arrayBuffer());
   const uri = await new Promise<string>((resolve, reject) => {

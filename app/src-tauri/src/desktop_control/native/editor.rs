@@ -5,7 +5,7 @@ use super::{
 use windows::{
     core::{Result as WinResult, BOOL},
     Win32::{
-        Foundation::{HWND, LPARAM, WPARAM},
+        Foundation::{HWND, LPARAM, POINT, RECT, WPARAM},
         System::Com::*,
         UI::{
             Accessibility::*, Controls::*, Input::KeyboardAndMouse::IsWindowEnabled,
@@ -128,6 +128,17 @@ fn supported(hwnd: HWND) -> bool {
 }
 
 impl Editor {
+    pub(super) fn file_menu_bounds(&self, guard: &Guard<'_>) -> Result<RECT, String> {
+        self.check(guard)?;
+        let menu = self
+            .file_menu
+            .as_ref()
+            .ok_or("No supported File menu was detected.")?;
+        let bounds = visible_control(menu, self.root, self.pid)?;
+        guard()?;
+        Ok(bounds)
+    }
+
     pub(super) fn locate(target: &Target, session: &Session<'_>) -> Result<Self, String> {
         let apartment = Apartment::begin().map_err(|_| UNAVAILABLE)?;
         let automation = automation().map_err(|_| UNAVAILABLE)?;
@@ -327,6 +338,117 @@ impl Editor {
         }
         Ok(())
     }
+}
+
+fn visible_control(element: &IUIAutomationElement, root: HWND, pid: u32) -> Result<RECT, String> {
+    let bounds = unsafe { element.CurrentBoundingRectangle() }.map_err(|_| UNAVAILABLE)?;
+    let center = POINT {
+        x: bounds.left.midpoint(bounds.right),
+        y: bounds.top.midpoint(bounds.bottom),
+    };
+    if bounds.right <= bounds.left
+        || bounds.bottom <= bounds.top
+        || unsafe { element.CurrentProcessId() }.map_err(|_| UNAVAILABLE)? as u32 != pid
+        || unsafe { element.CurrentIsOffscreen() }
+            .map_err(|_| UNAVAILABLE)?
+            .as_bool()
+        || !unsafe { element.CurrentIsEnabled() }
+            .map_err(|_| UNAVAILABLE)?
+            .as_bool()
+        || unsafe { GetAncestor(WindowFromPoint(center), GA_ROOT) } != root
+    {
+        return Err("This control is hidden, unavailable or obscured.".into());
+    }
+    Ok(bounds)
+}
+
+// Strictly read-only. Never invoke a generic Export button, since its effects
+// depend on the application. Never descend into document or text fields.
+pub(super) fn guide_export(session: &Session<'_>) -> Result<super::Report, String> {
+    let hwnd = unsafe { GetForegroundWindow() };
+    let pid = owner(hwnd);
+    if pid == 0 || pid == std::process::id() {
+        return Err(
+            "Switch to your intended application during the three-second countdown.".into(),
+        );
+    }
+    let guard = || -> Result<(), String> {
+        session.check()?;
+        if unsafe { GetForegroundWindow() } != hwnd || owner(hwnd) != pid {
+            return Err("The foreground window changed. Guide stopped.".into());
+        }
+        Ok(())
+    };
+    let _apartment = Apartment::begin().map_err(|_| UNAVAILABLE)?;
+    let automation = automation().map_err(|_| UNAVAILABLE)?;
+    let walker = unsafe { automation.ControlViewWalker() }.map_err(|_| UNAVAILABLE)?;
+    guard()?;
+    let root = unsafe { automation.ElementFromHandle(hwnd) }.map_err(|_| UNAVAILABLE)?;
+    let mut parents = vec![root];
+    let mut found = None;
+    let mut count = 0;
+    while let Some(parent) = parents.pop() {
+        guard()?;
+        let mut item = child_or_end(unsafe { walker.GetFirstChildElement(&parent) })?;
+        while let Some(child) = item {
+            guard()?;
+            count += 1;
+            if count > 256 {
+                return Err("Too many controls to identify one Export button.".into());
+            }
+            let kind = unsafe { child.CurrentControlType() }.map_err(|_| UNAVAILABLE)?;
+            if unsafe { child.CurrentProcessId() }.map_err(|_| UNAVAILABLE)? as u32 == pid
+                && !unsafe { child.CurrentIsPassword() }
+                    .map_err(|_| UNAVAILABLE)?
+                    .as_bool()
+                && !unsafe { child.CurrentIsOffscreen() }
+                    .map_err(|_| UNAVAILABLE)?
+                    .as_bool()
+            {
+                if kind == UIA_ButtonControlTypeId {
+                    let name = unsafe { child.CurrentName() }
+                        .map_err(|_| UNAVAILABLE)?
+                        .to_string();
+                    if name
+                        .trim()
+                        .trim_end_matches(['.', '…'])
+                        .eq_ignore_ascii_case("export")
+                        && found.replace(child.clone()).is_some()
+                    {
+                        return Err(
+                            "Several Export buttons were found. Choose one manually.".into()
+                        );
+                    }
+                } else if ![
+                    UIA_DocumentControlTypeId,
+                    UIA_EditControlTypeId,
+                    UIA_WindowControlTypeId,
+                ]
+                .contains(&kind)
+                {
+                    parents.push(child.clone());
+                }
+            }
+            item = child_or_end(unsafe { walker.GetNextSiblingElement(&child) })?;
+        }
+    }
+    let button =
+        found.ok_or("No unique accessible Export button in the foreground application.")?;
+    guard()?;
+    let bounds = visible_control(&button, hwnd, pid)?;
+    let _guide = super::indicator::Guide::show(bounds, "Export")?;
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while std::time::Instant::now() < until {
+        guard()?;
+        session.wait()?;
+    }
+    if bounds != visible_control(&button, hwnd, pid)? {
+        return Err("The Export button moved. Request a new guide.".into());
+    }
+    guard()?;
+    Ok(super::Report::verified(
+        "I pointed to Export. Please review the settings and click it yourself.",
+    ))
 }
 
 #[cfg(test)]

@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { bindPetDrag } from "./pet-desktop";
 import { petArt } from "./pet-art";
 import { mountPetChat } from "./pet-chat";
+import { livingSession } from "./living-session";
+import { controlAgent } from "./agent-bridge";
 import { readPet, savePet } from "./pet-manager";
 import { isHeadClick, playTrack, stopSound, triggerEffect } from "./studio-effects";
 
@@ -68,17 +70,20 @@ export async function bindPetToolbar(surface:HTMLElement, report:(message:string
   const bubble=surface.querySelector<HTMLElement>("#companion-bubble")!;
   if(pet.config.greeting)bubble.textContent=pet.config.greeting;
   const label=surface.querySelector<HTMLElement>("[data-task-label]")!;
+  const live=custom && typeof livingSession==="function" ? livingSession(creature,pet,msg=>{label.textContent=msg;bubble.textContent=msg;},surface):undefined;
   let voiceState="";
   const draw=()=>{
     const mood=surface.dataset.mood;
     const state=voiceState || (mood==="sleeping" || mood==="excited" || mood==="happy" ? mood :
       mood==="curious" ? "listening" : mood==="comfort" ? "happy" : "idle");
+    if(live) {live.state(state);return;}
     if(custom && creature.querySelector(".pet-art")?.getAttribute("data-state")!==state){
       creature.innerHTML=petArt(pet,state);
     }
   };
   draw();
-  new MutationObserver(draw).observe(surface,{attributes:true,attributeFilter:["data-mood"]});
+  const moodObserver=new MutationObserver(draw);
+  moodObserver.observe(surface,{attributes:true,attributeFilter:["data-mood"]});
   const panel=document.createElement("section");
   panel.className="pm-panel";
   panel.hidden=true;
@@ -102,6 +107,28 @@ export async function bindPetToolbar(surface:HTMLElement, report:(message:string
     void invoke("set_companion_layout",{expanded:false,side:"auto"}).catch(e=>report(String(e)));
   }
   const showMain=(page:string)=>invoke("open_main_window",{page}).catch(e=>report(String(e)));
+  if(live){
+    const tools=document.createElement("div");
+    tools.className="living-tools";
+    tools.innerHTML='<button data-live-pause aria-pressed="false">Pause</button><button data-live-stop>Stop</button>';
+    source.hidden=true;
+    source.after(tools);
+    const pause=button("[data-live-pause]");
+    pause.onclick=()=>{
+      const value=!live.isPaused();
+      label.textContent=live.pause(value);
+      pause.textContent=value?"Resume":"Pause";
+      pause.setAttribute("aria-pressed",String(value));
+      controlAgent(value?"pause":"resume");
+    };
+    button("[data-live-stop]").onclick=()=>{
+      panel.querySelector<HTMLButtonElement>("[data-stop-chat]:not([hidden])")?.click();
+      label.textContent=live.stop();
+      pause.textContent="Pause";
+      pause.setAttribute("aria-pressed","false");
+      void invoke("desktop_stop").catch(()=>{});
+    };
+  }
   async function click(tool:Tool){
     if(tool==="settings")return showMain("pet-settings");
     if(tool==="hide"){
@@ -129,6 +156,7 @@ export async function bindPetToolbar(surface:HTMLElement, report:(message:string
     const next=await readPet(id);
     if(key!==request || !next.isActive || next.archived)return;
     pet=next;
+    live?.update(next);
     const side=await invoke<string>("set_companion_layout",{expanded:true,side:"auto"});
     if(key!==request)return;
     surface.dataset.pmSide=side;
@@ -138,8 +166,9 @@ export async function bindPetToolbar(surface:HTMLElement, report:(message:string
     if(tool!=="alerts"){
       cleanup=mountPetChat(panel,pet,tool==="voice",state,async draft=>{
         pet=await savePet(draft);
+        live?.update(pet);
         return pet;
-      },close);
+      },close,live);
       return;
     }
     panel.innerHTML='<div class="pm-note"><header><strong>Notifications</strong><button aria-label="Close notifications">×</button></header><div></div></div>';
@@ -181,13 +210,22 @@ export async function bindPetToolbar(surface:HTMLElement, report:(message:string
     b.onclick=()=>void click(tool).catch(e=>report(String(e)));
     row.insertBefore(b,more);
   }
-  for(const [page,text] of [["pets","Pet Manager"],["pet-settings","Pet settings"],["pet-delete","Delete Pet"]]){
+  for(const [page,text] of [["create","Companion Studio"],["pets","Pet Manager"],["pet-settings","Pet settings"],["pet-delete","Delete Pet"]]){
     const item=document.createElement("button");
     item.textContent=text;
     item.dataset.profileMenu=page;
     item.onclick=()=>void showMain(page);
     menu.append(item);
   }
-  document.addEventListener("keydown",e=>{ if(e.key==="Escape" && !panel.hidden)close(); });
-  window.addEventListener("beforeunload",()=>cleanup?.(),{once:true});
+  function escape(e:KeyboardEvent){if(e.key==="Escape"){live?.stop();if(!panel.hidden)close();}}
+  document.addEventListener("keydown",escape);
+  const removed=new MutationObserver(()=>{if(!surface.isConnected)dispose();});
+  removed.observe(document.body,{childList:true,subtree:true});
+  function dispose(){
+    removed.disconnect();moodObserver.disconnect();
+    document.removeEventListener("keydown",escape);
+    window.removeEventListener("beforeunload",dispose);
+    cleanup?.();live?.dispose();
+  }
+  window.addEventListener("beforeunload",dispose,{once:true});
 }

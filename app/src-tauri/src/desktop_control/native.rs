@@ -1,8 +1,10 @@
 //! No global keystrokes, clipboard, shell or arbitrary window handles. Only the
 //! system or installed Store Notepad may receive a targeted message.
 
+mod blender;
 mod editor;
 mod indicator;
+mod observation;
 mod target;
 
 use super::{Action, Operation, Report, Request};
@@ -10,15 +12,20 @@ use std::{
     fs,
     path::Path,
     process::Command,
+    sync::{atomic::Ordering, mpsc},
     thread,
     time::{Duration, Instant},
 };
 use target::Target;
 use windows::{
-    core::{w, HSTRING},
-    Win32::UI::{
-        Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
-        WindowsAndMessaging::*,
+    core::{w, BOOL, HSTRING},
+    Win32::{
+        Foundation::{HWND, LPARAM, WPARAM},
+        System::Threading::GetCurrentThreadId,
+        UI::{
+            Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
+            WindowsAndMessaging::*,
+        },
     },
 };
 
@@ -28,6 +35,7 @@ impl Report {
             summary,
             text: None,
             path: None,
+            snapshot: None,
         }
     }
 }
@@ -48,7 +56,7 @@ fn check_input(approved: u32, current: u32, until: Instant) -> Result<(), String
         return Err("Manual input detected. Desktop control stopped.".into());
     }
     if Instant::now() >= until {
-        return Err("Desktop action timed out. Check Notepad before retrying.".into());
+        return Err("Desktop action timed out. Check the application before retrying.".into());
     }
     Ok(())
 }
@@ -56,12 +64,21 @@ fn check_input(approved: u32, current: u32, until: Instant) -> Result<(), String
 struct Session<'a> {
     input: u32,
     operation: &'a Operation,
+    permission_epoch: usize,
     until: Instant,
 }
 
 impl Session<'_> {
     fn check(&self) -> Result<(), String> {
         self.operation.check()?;
+        if self.operation.0.pause_epoch.load(Ordering::Acquire) != self.permission_epoch {
+            // Never replay a possibly delivered action after pausing. At permission
+            // boundaries the worker can safely wait and ask for renewed consent.
+            return Err(
+                "Interrupted during an approved action. Check the application before retrying."
+                    .into(),
+            );
+        }
         check_input(self.input, last_input()?, self.until)
     }
 
@@ -84,6 +101,62 @@ impl Continuity {
         Ok(self.0.get_or_insert(next))
     }
 }
+
+// Only this worker's modal permission dialog can be withdrawn. Never close
+// another application's window or synthesize a positive response.
+unsafe extern "system" fn dismiss_prompt(hwnd: HWND, _: LPARAM) -> BOOL {
+    if target::class(hwnd) == "#32770" {
+        let _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+    }
+    BOOL(1)
+}
+
+fn approve(request: &Request, operation: &Operation) -> Result<usize, String> {
+    let worker = unsafe { GetCurrentThreadId() };
+    let message = HSTRING::from(request.prompt());
+    loop {
+        let epoch = operation.permission_epoch()?;
+        let (done, pending) = mpsc::channel::<()>();
+        let answer = thread::scope(|scope| {
+            scope.spawn(move || {
+                while let Err(mpsc::RecvTimeoutError::Timeout) =
+                    pending.recv_timeout(Duration::from_millis(30))
+                {
+                    if operation.0.stop.load(Ordering::Acquire)
+                        || operation.0.pause_epoch.load(Ordering::Acquire) != epoch
+                    {
+                        let _ =
+                            unsafe { EnumThreadWindows(worker, Some(dismiss_prompt), LPARAM(0)) };
+                    }
+                }
+            });
+            let answer = unsafe {
+                MessageBoxW(
+                    None,
+                    &message,
+                    w!("BEAN LYF · Desktop permission"),
+                    MB_YESNOCANCEL
+                        | MB_ICONQUESTION
+                        | MB_DEFBUTTON2
+                        | MB_SETFOREGROUND
+                        | MB_TOPMOST,
+                )
+            };
+            let _ = done.send(());
+            answer
+        });
+        operation.check()?;
+        if answer == IDCANCEL && operation.0.pause_epoch.load(Ordering::Acquire) != epoch {
+            // A resumed operation must request fresh permission for this step.
+            continue;
+        }
+        if answer != IDYES {
+            return Err("Permission declined. No desktop action taken.".into());
+        }
+        return Ok(epoch);
+    }
+}
+
 pub(super) fn run(
     request: Request,
     operation: &Operation,
@@ -91,27 +164,32 @@ pub(super) fn run(
     continuity: &mut Continuity,
 ) -> Result<Report, String> {
     // Consent comes from native Windows UI, never a boolean supplied by AI or the webview.
-    let answer = unsafe {
-        MessageBoxW(
-            None,
-            &HSTRING::from(request.prompt()),
-            w!("BEAN LYF · Notepad permission"),
-            MB_YESNOCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND | MB_TOPMOST,
-        )
-    };
-    if answer != IDYES {
-        return Err("Permission declined. No desktop action taken.".into());
-    }
+    let permission_epoch = approve(&request, operation)?;
     operation.check()?;
-    let _indicator = indicator::Indicator::show(operation.0.clone())?;
+    let _indicator = indicator::Indicator::show(operation.0.stop.clone(), request.action)?;
+    if request.action == Action::GuideExport {
+        // Only this preparation period permits input so the user can pick the
+        // intended foreground app. No observation takes place until it ends.
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(3) {
+            operation.check()?;
+            thread::sleep(Duration::from_millis(30));
+        }
+    }
     let session = Session {
         input: last_input()?,
         operation,
+        permission_epoch,
         until: Instant::now() + Duration::from_secs(8),
     };
     session.check()?;
-    if request.action == Action::Open {
-        return launch(&session, continuity);
+    match request.action {
+        Action::Windows => return observation::windows(&session),
+        Action::Screen => return observation::screen(&session),
+        Action::GuideExport => return editor::guide_export(&session),
+        Action::OpenBlender => return blender::launch(&session),
+        Action::Open => return launch(&session, continuity),
+        _ => {}
     }
 
     let target = continuity.bind(Target::find()?.ok_or("Open one Notepad window first.")?)?;
@@ -122,6 +200,21 @@ pub(super) fn run(
     let editor = editor::Editor::locate(target, &session)?;
     let guard = || target.check(&session);
     let report = match request.action {
+        Action::GuideFile => {
+            let bounds = editor.file_menu_bounds(&guard)?;
+            let _guide = indicator::Guide::show(bounds, "File menu")?;
+            let until = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < until {
+                guard()?;
+                session.wait()?;
+            }
+            if editor.file_menu_bounds(&guard)? != bounds {
+                return Err("The File menu moved. Request a new guide.".into());
+            }
+            Report::verified(
+                "I pointed to Notepad’s File menu. Say “click it” to request opening it.",
+            )
+        }
         Action::FileMenu => {
             editor.file_menu(&session, &guard)?;
             Report::verified("Verified the Notepad File menu is expanded.")
@@ -154,7 +247,7 @@ pub(super) fn run(
             editor.ensure_clean(&guard)?;
             return target.close(&session);
         }
-        Action::Open | Action::Focus => return Err("Unexpected Notepad operation.".into()),
+        _ => return Err("Unexpected Notepad operation.".into()),
     };
     guard()?;
     Ok(report)

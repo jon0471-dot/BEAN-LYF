@@ -32,6 +32,7 @@ export type Step = {
   correction?: string;
 };
 export type Turn = {
+  format?: "auto" | "2d" | "3d";
   id: string;
   text: string;
   source: number;
@@ -512,6 +513,41 @@ export async function execute(
     pet.config.species = "Custom";
   }
   const c = pet.config;
+  if (t.format && !conceptOnly) {
+    const wants3D = /\b(?:3d|rig|rigged|gltf|skeleton)\b/i.test(request.positive);
+    const wants2D = /\b2d\b/i.test(request.positive);
+    if ((wants3D && t.format === "2d") || (wants2D && t.format === "3d") || (wants2D && wants3D))
+      return stop("The selected format and instruction disagree. Choose 2D or 3D.", "NEEDS USER INPUT");
+    const explicit = t.format === "auto" ? (wants3D ? "3d" : wants2D ? "2d" : undefined) : t.format;
+    if (explicit === "3d" && !c.modelKey) {
+      if (request.banned.some((r) => ["rig", "mesh"].includes(r.key)) || (t.attachment && !guide) || base?.imageKey)
+        return stop(
+          "A live 3D pet needs a matching rig. Import a skinned GLB or select 2D.",
+          "NOT SUPPORTED",
+          "NIIKI",
+        );
+      c.rig = c.mesh = "yes";
+    }
+    if (explicit) c.runtimeFormat = explicit;
+    if (c.runtimeFormat === "3d" && !c.modelKey && c.rig !== "yes")
+      return stop(
+        "Removing the rig would disable this 3D companion. Choose 2D first.",
+        "NEEDS USER INPUT",
+        "NIIKI",
+      );
+    if (
+      c.modelKey &&
+      c.runtimeFormat === "3d" &&
+      ["skin", "eyeColor", "tail", "wings", "horns", "subject", "accessory", "clothing", "height"].some(
+        (k) => c[k] !== input.config[k],
+      )
+    )
+      return stop(
+        "The imported rig cannot be remodeled here. Attach a revised model or edit the 2D design.",
+        "NOT SUPPORTED",
+        "NIIKI",
+      );
+  }
   const intent = specify(
     input,
     pet,

@@ -1,0 +1,18 @@
+/* The live rig owns the joints. Keep studio clicks, beat cues, and speech
+   visemes on their original elements, outside the procedural transforms. */
+.pet-art[data-live-2d] :is(.pet-motion, .studio-body:not([data-step]), .pet-head,
+  .pet-eye, .wyrm-eye, .pet-face, .pet-tail, .pet-wings, .wyrm-wing, .pet-art-mouth) {
+  animation: none !important;
+}
+.pet-art[data-live-2d] :is(.pet-head, .pet-eye, .wyrm-eye, .pet-face, .pet-tail, .pet-wings),
+.pet-art[data-live-2d] .studio-body[data-move="sleep"] {
+  transform: none !important;
+}
+.pet-art[data-live-2d]::before { content: none; }
+.pet-art[data-live-2d] [data-particles] { pointer-events: none; }
+.pet-art[data-live-2d="glow"] [data-joint="tail"] {
+  filter: drop-shadow(0 0 3px #fff7ce) drop-shadow(0 0 8px var(--pet-tint));
+}
+.pet-art[data-live-2d]:is([data-live-2d="stop"], [data-live-2d="sleep"]) :is(.pet-signal, i) {
+  animation: none;
+}

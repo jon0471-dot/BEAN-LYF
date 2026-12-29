@@ -43,11 +43,16 @@ fn parse(goal: &str) -> Result<Vec<Request>, String> {
         let last = i + 1 == clauses.len();
         let mut text = None;
         let action = match normalized.as_str() {
+            "list windows" if i == 0 && last => Action::Windows,
+            "capture primary display" if i == 0 && last => Action::Screen,
+            "show export button" if i == 0 && last => Action::GuideExport,
+            "open blender" if i == 0 && last => Action::OpenBlender,
             "open notepad" | "launch notepad" if i == 0 => Action::Open,
             "focus notepad" | "switch to notepad" => Action::Focus,
             "read visible text" | "read notepad" | "show visible text" => Action::Observe,
             "scroll up" => Action::ScrollUp,
             "scroll down" => Action::ScrollDown,
+            "show file menu" | "highlight file menu" if last => Action::GuideFile,
             "save a copy" | "save copy"
                 if !requests.iter().any(|r| r.action == Action::SaveCopy) =>
             {
@@ -67,7 +72,7 @@ fn parse(goal: &str) -> Result<Vec<Request>, String> {
             _ => return Err(HELP.into()),
         };
         let request = Request {
-            app: Application::Notepad,
+            app: action.application(),
             action,
             text,
         };
@@ -78,6 +83,10 @@ fn parse(goal: &str) -> Result<Vec<Request>, String> {
 }
 fn label(step: &Request) -> String {
     match step.action {
+        Action::Windows => "Read the active and visible window titles once",
+        Action::Screen => "Preview one snapshot of the primary display",
+        Action::GuideExport => "Point to Export in the foreground window",
+        Action::OpenBlender => "Open the installed Blender application",
         Action::Open => "Open Notepad",
         Action::Focus => "Bring Notepad to the foreground",
         Action::Observe => "Read visible text",
@@ -85,6 +94,7 @@ fn label(step: &Request) -> String {
         Action::ScrollDown => "Scroll down",
         Action::SaveCopy => "Save and verify a new local copy",
         Action::FileMenu => "Open the File menu",
+        Action::GuideFile => "Point to the File menu without opening it",
         Action::Close => "Close Notepad only if already saved",
         Action::Append => return format!("Append {:?}", step.text.as_deref().unwrap_or_default()),
     }
@@ -93,12 +103,18 @@ fn label(step: &Request) -> String {
 #[derive(Serialize)]
 pub(crate) struct Preview {
     steps: Vec<String>,
+    modes: Vec<&'static str>,
 }
 
 #[tauri::command]
 pub(crate) fn desktop_plan(goal: String) -> Result<Preview, String> {
+    let requests = parse(&goal)?;
     Ok(Preview {
-        steps: parse(&goal)?.iter().map(label).collect(),
+        steps: requests.iter().map(label).collect(),
+        modes: requests
+            .iter()
+            .map(|request| request.action.mode())
+            .collect(),
     })
 }
 #[tauri::command]
@@ -140,12 +156,13 @@ fn sequence(
         summary: "Verified all Notepad steps.",
         text: Some(summary.join("\n")),
         path: saved,
+        snapshot: None,
     })
 }
 
 pub(super) async fn execute(window: WebviewWindow, steps: Vec<Request>) -> Result<Report, String> {
-    if window.label() != "main" {
-        return Err("Use the main window to request desktop access.".into());
+    if !matches!(window.label(), "main" | "companion") {
+        return Err("Use the main or companion window to request desktop access.".into());
     }
     for request in &steps {
         request.validate()?;
@@ -189,6 +206,42 @@ pub(super) async fn execute(window: WebviewWindow, steps: Vec<Request>) -> Resul
 mod tests {
     use super::*;
     #[test]
+    fn pointing_is_a_terminal_step_and_does_not_expand_the_menu() {
+        let preview =
+            desktop_plan("focus Notepad then read visible text then show file menu".into())
+                .unwrap();
+        assert_eq!(preview.modes, ["Assist", "Observe", "Guide"]);
+        assert_eq!(
+            parse("show file menu").unwrap()[0].action,
+            Action::GuideFile
+        );
+        assert!(parse("show file menu then open file menu").is_err());
+        assert!(parse("click it").is_err());
+    }
+
+    #[test]
+    fn desktop_observation_and_blender_are_standalone_actions() {
+        for (goal, expected) in [
+            ("list windows", "Observe"),
+            ("capture primary display", "Observe"),
+            ("show export button", "Guide"),
+            ("open blender", "Assist"),
+        ] {
+            assert_eq!(desktop_plan(goal.into()).unwrap().modes, [expected]);
+            assert!(parse(&format!("open Notepad then {goal}")).is_err());
+            assert!(parse(&format!("{goal} then read notepad")).is_err());
+        }
+        for bad in [
+            "open blender --python bad.py",
+            "list windows now",
+            "capture screen forever",
+            "click export",
+        ] {
+            assert!(parse(bad).is_err());
+        }
+    }
+
+    #[test]
     fn preview_cannot_promote_literal_text_to_an_action() {
         let input =
             r#"Open Notepad THEN append "Hello then close Notepad if saved" then save a copy"#;
@@ -214,7 +267,7 @@ mod tests {
     fn decline_interruption_or_failed_verification_blocks_following_steps() {
         // This fixture does not acquire the global operation slot or invoke Windows.
         for manual_stop in [true, false] {
-            let op = Operation(Arc::new(AtomicBool::new(false)));
+            let op = Operation(Arc::default());
             let mut calls = 0;
             let result = sequence(
                 parse("focus Notepad then save a copy").unwrap(),
@@ -224,11 +277,12 @@ mod tests {
                     if !manual_stop {
                         return Err("Permission declined".into());
                     }
-                    op.0.store(true, Ordering::Release);
+                    op.0.stop.store(true, Ordering::Release);
                     Ok(Report {
                         summary: "Verified",
                         text: None,
                         path: None,
+                        snapshot: None,
                     })
                 },
             );

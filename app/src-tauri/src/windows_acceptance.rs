@@ -256,8 +256,15 @@ const DRAGON: &str = r##"
     await until(()=>q('.ws-compose textarea:enabled'),'composer');
     input('.ws-compose textarea','Create a cute dragon named Cinder with purple scales that flies, roars and breathes fire when I click its head. Add a 3D skeleton.');
     click('[data-send]');
-    await until(()=>q('[data-save]:enabled')||q('[data-retry]'),'studio dragon');
+    await until(()=>q('[data-history]')||q('[data-retry]'),'studio dragon');
+    if(!q('[data-save]').getClientRects().length)click('[data-pane]');
+    await until(()=>q('[data-save]:enabled')||q('[data-retry]')||q('[data-runtime-status]')?.textContent.includes('Error'),'dragon render');
     const activity=q('.ws-log').textContent;
+    await until(()=>q('.ws-stage [data-proven=fly] canvas[data-rendered=yes]'),'live skinned 3D');
+    const model=q('.ws-stage canvas');
+    const gl=model.getContext('webgl2');
+    check(gl?gl.getContextAttributes().alpha:model.getContext('2d').getImageData(0,0,1,1).data[3]===0,'3D canvas needs alpha');
+    click('[data-compare]');
     check(!q('[data-retry]')&&q('.wyrm-wing')&&q('[data-attack=fire]')&&q('[data-sfx=roar]'),activity);
     check(q('[data-obj]')&&q('[data-wav]')&&q('[data-code]'),'missing files '+activity);
     if (!matchMedia('(prefers-reduced-motion: reduce)').matches && !q('.low-resource')) {
@@ -281,6 +288,8 @@ const DRAGON: &str = r##"
     check(q('.ws-stage.studio-paused canvas'),'rig pause');
     click('[data-pause]');
     click('[data-mesh]');
+    click('[data-compare]');
+    await until(()=>q('[data-save]:enabled'),'runtime ready after inspection');
     click('[data-save]');
     if(q('[data-confirm-design]')) click('[data-confirm-design]');
     click('dialog .ws-gold');
@@ -318,6 +327,34 @@ const DRAGON: &str = r##"
     }
     const petRow=await api('pet_profile',{id:row.petId});
     check(petRow.name==='Cinder' && !petRow.config.speed,'unapproved edit');
+    await api('pet_action',{id:row.petId,revision:petRow.revision,action:'activate',confirmation:null});
+"##;
+
+const ACTIVE_DRAGON: &str = r##"
+    await until(()=>q('[data-name=Cinder] #floating-creature canvas[data-rendered=yes]'),'approved desktop model');
+    const root=q('#floating-creature');
+    check(!root.querySelector('img')&&root.dataset.runtime==='3d','Desktop did not mount a rig');
+    click('[data-pet-panel=chat]');
+    await until(()=>q('.bean-pet-chat textarea:enabled'),'active chat');
+    const command=async(text,action)=>{
+      input('.bean-pet-chat textarea',text);
+      click('.bean-pet-chat [data-send]');
+      await until(()=>root.dataset.lastAction===action && q('.bean-pet-chat textarea:enabled'),'command '+text);
+    };
+    await command('Fly around my screen','fly');
+    await command('Now breathe blue fire','bluefire');
+    await command('Wave then jump','jump');
+    check(+root.dataset.actionSequence>=4,'Missing chained action');
+    click('[data-live-stop]');
+    await until(()=>root.dataset.proven==='stop','interrupt movement');
+    click('[data-close-chat]');
+"##;
+
+const FOX_CORRECTION: &str = r##"
+    const api=window.__TAURI_INTERNALS__.invoke;
+    const [row]=await api('studio_list');
+    const petRow=await api('pet_profile',{id:row.petId});
+    function qAllRevisions(){return q('[data-history]')?.options.length;}
     await api('pet_action',{id:row.petId,revision:petRow.revision,action:'delete',confirmation:petRow.name});
     check(!(await api('studio_list')).length,'project cleanup');
     localStorage.setItem('bean.default.routing','rules');
@@ -328,6 +365,10 @@ const DRAGON: &str = r##"
     await until(()=>q('[data-history]')||q('[data-retry]'),'studio fox');
     check(q('.ws-stage [data-subject=Fox] .fox-iris[fill="#00e6ff"]')&&q('.ws-stage [data-pattern=Galaxy]')&&q('.ws-stage [data-markings=Stars]')&&!q('[data-wav]')&&!q('[data-obj]'),q('.ws-log').textContent);
     check(q('.ws-log [data-requirement=subject][data-check=COMPLETED]')&&q('[data-save]:enabled'),q('.ws-log').textContent);
+    check(q('.ws-stage [data-joint]') && !q('.ws-stage img'),'Expected an articulated fox');
+    input('[data-clip-test]','wave');
+    q('[data-clip-test]').dispatchEvent(new Event('change',{bubbles:true}));
+    await until(()=>q('.ws-stage [data-proven=wave]'),'preview wave');
     click('[data-reject]');
     await until(()=>q('[data-send]:enabled')&&!q('[data-reject]'),'reject');
     check(q('[data-save]:disabled'),'Cannot save rejected art');
@@ -378,7 +419,8 @@ const CREATE_PET: &str = r#"
     const canvas=document.createElement('canvas');
     canvas.width=32;
     canvas.height=32;
-    canvas.getContext('2d').fillRect(8,8,16,16);
+    canvas.getContext('2d').fillRect(3,8,10,16);
+    canvas.getContext('2d').fillRect(20,9,9,15);
     const png=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
     const files=new DataTransfer();
     files.items.add(new File([png],'pico.png',{type:'image/png'}));
@@ -389,6 +431,7 @@ const CREATE_PET: &str = r#"
     check(q('[data-action=save]').disabled,'Unreviewed image was saveable');
     click('[data-action=apply]');
     await until(()=>q('.ps-figure img')?.naturalWidth===32,'artwork preview');
+    input('[data-key=frames]','2');
     click('[data-action=save]');
     await until(()=>pet('Pico') && active('Kumo'),'new and existing profiles');
     check(q('p',pet('Pico')).textContent==='Funny','Incorrect personality');
@@ -397,7 +440,10 @@ const CREATE_PET: &str = r#"
 "#;
 
 const CHECK_TOOLBAR: &str = r#"
-    await until(()=>q('#floating-creature .pet-art img')?.naturalWidth===32,'floating PNG');
+    await until(()=>q('#floating-creature[data-proven] canvas[data-frame]'),'floating transparent sheet');
+    const sprite=q('#floating-creature canvas');
+    const alpha=sprite.getContext('2d').getImageData(0,0,16,32).data;
+    check(sprite.width===16&&sprite.height===32&&alpha[3]===0&&alpha.some((x,i)=>i%4===3&&x===255),'sprite alpha or proportions');
     await until(()=>q('html.low-resource'),'low-resource preference after loading another pet');
     const creature=q('#floating-creature');
     check(!creature.getAnimations({subtree:true}).some(animation=>animation.playState==='running'),
@@ -419,6 +465,17 @@ const CHECK_TOOLBAR: &str = r#"
     visible('.bean-pet-chat textarea');
     check(q('.bean-pet-chat header strong').textContent==='Pico','Unexpected chat owner');
     check(q('.pet-transcript').textContent.includes('Hello from Pico'),'Missing saved greeting');
+    const sendMotion=async (text)=>{
+      input('.bean-pet-chat textarea',text);
+      click('.bean-pet-chat [data-send]');
+      await until(()=>q('.bean-pet-chat [data-send]:enabled'),'runtime command '+text);
+    };
+    await sendMotion('Follow my mouse and teleport');
+    check(!creature.dataset.lastAction,'Unhandled plan moved the pet');
+    click('[data-live-pause]');
+    check(creature.classList.contains('studio-paused'),'pause not applied');
+    click('[data-live-stop]');
+    check(!creature.classList.contains('studio-paused'),'stop did not release pause');
     click('[data-close-chat]');
     click('[data-pet-panel=voice]');
     await until(()=>q('.bean-pet-chat [data-mode][aria-pressed=true]:enabled'),'turn-based voice');
@@ -621,6 +678,18 @@ fn windows_webview_launch() {
                 if models { "true" } else { "false" },
             );
             pet_step(&main, &rx, "dragon project", &dragon);
+            pet_step(
+                &pet,
+                &rx,
+                "approved 3D character and live chat actions",
+                ACTIVE_DRAGON,
+            );
+            pet_step(
+                &main,
+                &rx,
+                "articulated fox and corrections",
+                FOX_CORRECTION,
+            );
             if models {
                 println!(
                     "Verified local RIISHE planning, LAXII concept and GIFTZ rule generation."
