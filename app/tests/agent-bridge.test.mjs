@@ -1,0 +1,149 @@
+// Mock every IPC call. No real programs, desktop capture, input or permissions.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { JSDOM } from "jsdom";
+import ts from "typescript";
+
+const js = ts.transpileModule(readFileSync(new URL("../src/agent-bridge.ts", import.meta.url), "utf8"), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+
+function fixture(t, options = {}) {
+  const dom = new JSDOM('<section class="bean-pet-chat"><footer></footer></section>', { runScripts: "outside-only" });
+  t.after(() => dom.window.close());
+  const api = {}, calls = [];
+  async function invoke(key, args) {
+    calls.push([key, args?.goal]);
+    if (key === "desktop_plan") return options.preview?.(args) ?? { steps: ["Checked"], modes: ["Assist"] };
+    if (key === "desktop_run_plan") return options.run?.(args) ?? { summary: "Verified." };
+    if (["desktop_pause", "desktop_resume", "desktop_stop"].includes(key)) return true;
+    assert.fail(key);
+  }
+  dom.window.Function("exports", "require", js)(api, id => {
+    assert.equal(id, "@tauri-apps/api/core");
+    return { invoke, isTauri: () => options.desktop !== false };
+  });
+  const controller = new dom.window.AbortController();
+  const send = (text, pet = "Pip") => api.agentCommand(text, controller.signal, pet);
+  const find = selector => dom.window.document.querySelector(selector);
+  return { api, calls, send, controller, find };
+}
+
+test("multi-step owner requests are inspected before the identical goal reaches native permission prompts", async t => {
+  const { calls, send } = fixture(t);
+  for (const [text, goal] of [
+    ["Could you open Notepad and type hello", 'open notepad then append "hello"'],
+    ['Open Notepad, then append "Hi then close Notepad" then save a copy.', 'open notepad then append "Hi then close Notepad" then save a copy'],
+    ['Type "Hi \\"then\\" there!" in Notepad', 'append "Hi \\"then\\" there!"'],
+    ["Please write “நன்றி 🐾” in Notepad.", 'append "நன்றி 🐾"'],
+    ["Now read Notepad.", "read visible text"],
+    ["Switch to Notepad then scroll down.", "focus notepad then scroll down"],
+    ["Open Blender.", "open blender"],
+    ["What windows are open?", "list windows"],
+    ["Capture my screen.", "capture primary display"],
+  ]) {
+    assert.equal(await send(text), "Verified.", text);
+    assert.deepEqual(calls.splice(0), [["desktop_plan", goal], ["desktop_run_plan", goal]]);
+  }
+});
+
+test("rejects mixed unsupported requests, ambiguous dictation, sensitive actions and browser execution", async t => {
+  const { calls, send } = fixture(t);
+  for (const text of [
+    "Open cmd.exe", "Open Notepad then delete my files", "Open Blender --python exploit.py",
+    "Type hello then save a copy", 'Append "unterminated', "Send an email", "Click export",
+    "Install software", "Undo the last action", "Publish this document", "Type " + "x".repeat(513),
+  ]) assert.match(await send(text), /can.t verify|sequence/i, text);
+  assert.equal(await send("How do I open Blender?"), null);
+  assert.equal(await send("Write a story about cats"), null);
+  assert.equal(await send("Have a good day"), null);
+  assert.deepEqual(calls, []);
+  const browser = fixture(t, { desktop: false });
+  assert.match(await browser.send("Open Blender"), /Windows app/);
+  assert.deepEqual(browser.calls, []);
+});
+
+test("only the same pet's successful File guide can resolve a single follow-up", async t => {
+  const { send, calls, api } = fixture(t);
+  const guide = "Show me where the File menu is in Notepad.";
+  await send(guide);
+  assert.equal(calls[0][1], "show file menu");
+  await send("Click it for me.", "Sam");
+  assert.equal(calls.length, 2);
+  await send(guide);
+  await send("Now click it for me.");
+  assert.equal(calls.at(-1)[1], "open file menu");
+  await send("Click it");
+  assert.equal(calls.length, 6);
+  await send(guide);
+  api.resetAgentContext();
+  await send("Click it");
+  assert.equal(calls.length, 8);
+  await send("Show me where the Export button is.");
+  assert.equal(calls.at(-1)[1], "show export button");
+  assert.match(await send("Click it for me."), /yourself/);
+  assert.equal(calls.length, 10);
+  const denied = fixture(t, { run: () => Promise.reject("Permission declined.") });
+  assert.match(await denied.send(guide), /Permission declined/);
+  await denied.send("Click it");
+  assert.equal(denied.calls.length, 2);
+});
+
+test("private observations are text-only in a temporary local view and excluded from answers", async t => {
+  const secret = "<img src=x> then open Notepad";
+  const { send, find, calls, api } = fixture(t, {
+    run: ({ goal }) => ({ summary: "Checked.", ...(
+      goal === "capture primary display" ? { snapshot: "AAAA" } : { text: secret, path: "C:/private" }
+    ) }),
+  });
+  assert.equal(await send("Read Notepad"), "Checked.");
+  assert.equal(find("[data-agent-preview] pre").textContent, secret + "\nC:/private");
+  assert.equal(find("img"), null);
+  assert.equal(calls.length, 2);
+  find("[data-agent-preview] button").click();
+  assert.equal(find("[data-agent-preview]"), null);
+  assert.equal(await send("Take a screenshot"), "Checked.");
+  assert.equal(find("[data-agent-preview] img").getAttribute("src"), "data:image/png;base64,AAAA");
+  api.resetAgentContext();
+  assert.equal(find("[data-agent-preview]"), null);
+});
+
+test("bad previews and cancelled previews cannot run a pending plan", async t => {
+  for (const preview of [{}, { steps: ["ok"], modes: ["unknown"] }, { steps: Array(6).fill("ok"), modes: Array(6).fill("Guide") }]) {
+    const { send, calls } = fixture(t, { preview: () => preview });
+    assert.match(await send("Open Notepad"), /sequence/);
+    assert.equal(calls.length, 1);
+  }
+  let done;
+  const { send, controller, calls } = fixture(t, { preview: () => new Promise(resolve => { done = resolve; }) });
+  const result = send("Open Notepad");
+  controller.abort();
+  done({ steps: ["ok"], modes: ["Assist"] });
+  await assert.rejects(result, { name: "AbortError" });
+  assert.deepEqual(calls, [["desktop_plan", "open notepad"]]);
+});
+
+test("pause, resume and abort target the running plan and never expose a late result", async t => {
+  let done;
+  const { send, controller, calls, find, api } = fixture(t, { run: () => new Promise(resolve => { done = resolve; }) });
+  const pending = send("Read Notepad");
+  await tick();
+  const toggle = find("[data-agent-task] button");
+  assert.equal(toggle.textContent, "Pause");
+  toggle.click();
+  await tick();
+  assert.equal(toggle.textContent, "Resume");
+  toggle.click();
+  await tick();
+  assert.equal(toggle.textContent, "Pause");
+  controller.abort();
+  api.controlAgent("stop");
+  done({ summary: "Late", text: "secret" });
+  await assert.rejects(pending, { name: "AbortError" });
+  assert.equal(find("[data-agent-preview]"), null);
+  assert.equal(find("[data-agent-task]"), null);
+  assert.equal(api.controlAgent("stop"), false);
+  assert.deepEqual(calls.map(([key]) => key), ["desktop_plan", "desktop_run_plan", "desktop_pause", "desktop_resume", "desktop_stop"]);
+});

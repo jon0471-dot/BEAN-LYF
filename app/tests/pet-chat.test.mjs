@@ -11,7 +11,7 @@ const script = ts.transpileModule(
 const tick = () => new Promise((resolve) => setTimeout(resolve, 2));
 const plain = (data) => JSON.parse(JSON.stringify(data));
 
-async function chat(t, { config = {}, voice = false, audio, turn, history, installed = true, discoveryError, channel } = {}) {
+async function chat(t, { config = {}, voice = false, audio, turn, history, installed = true, discoveryError, channel, live } = {}) {
   const dom = new JSDOM('<main></main>', { url: "http://localhost", runScripts: "outside-only" });
   t.after(() => dom.window.close());
   if (channel) dom.window.BroadcastChannel = channel;
@@ -48,11 +48,34 @@ async function chat(t, { config = {}, voice = false, audio, turn, history, insta
   const dispose = exports.mountPetChat(host, pet, voice, (state) => states.push(state), async (updated) => {
     saved.push(updated);
     return { ...updated, revision: updated.revision + 1 };
-  }, () => {});
+  }, () => {}, live);
   await tick();
   const send = (value) => { get("textarea").value = value; get("[data-send]").click(); };
   return { get, send, host, calls, states, saved, copies, dispose };
 }
+
+test("typed and final voice instructions use the same local handler and never dispatch provisional speech", async t=>{
+  const accepted=[];
+  const live={command:async text=>{accepted.push(text);return "Rendered."},reset(){},cancel(){}};
+  const audio={dictate:async(lang,signal,ui)=>{ui.ready(()=>{});ui.partial("Delete this");ui.processing();return {language:"en",text:"Jump."}},speak:async()=>{}};
+  const {send,get,calls}=await chat(t,{voice:true,live,audio});
+  send("Wave at me");
+  await tick();
+  get("[data-mic]").click();
+  await tick();
+  assert.deepEqual(accepted,["Wave at me","Jump."]);
+  assert.ok(!calls.some(x=>x.cmd==="pet_chat_turn"));
+});
+
+test("offline command mode stays available when language model discovery fails",async t=>{
+  const accepted=[];
+  const live={command:async text=>{accepted.push(text);return "Stopped."},reset(){},cancel(){}};
+  const {send,get}=await chat(t,{live,installed:false});
+  assert.equal(get("[data-send]").disabled,false);
+  send("Stop.");
+  await tick();
+  assert.deepEqual(accepted,["Stop."]);
+});
 
 test("chat streams untrusted text, copies the finished answer and keeps only this session’s context", async (t) => {
   let release;

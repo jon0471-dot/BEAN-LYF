@@ -18,7 +18,11 @@ pub(super) fn install(db: &Connection) -> rusqlite::Result<()> {
             updated_at TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS studio_by_pet ON studio_sessions(companion_id);
-        CREATE INDEX IF NOT EXISTS studio_recent ON studio_sessions(updated_at DESC);",
+        CREATE INDEX IF NOT EXISTS studio_recent ON studio_sessions(updated_at DESC);
+        CREATE TABLE IF NOT EXISTS companion_models (
+            companion_id TEXT PRIMARY KEY NOT NULL REFERENCES companions(id) ON DELETE CASCADE,
+            asset_key TEXT NOT NULL, data TEXT NOT NULL
+        );",
     )
 }
 
@@ -314,6 +318,21 @@ fn validate_review(saved: &Project, body: &Project, draft: &PetProfile) -> anyho
     Ok(())
 }
 
+fn published_model(db: &Connection, id: &str, key: &str) -> Result<String, String> {
+    db.query_row("SELECT m.data FROM companion_models m JOIN pet_profiles p ON p.companion_id=m.companion_id
+      WHERE m.companion_id=?1 AND m.asset_key=?2 AND json_extract(p.config,'$.modelKey')=m.asset_key",
+      params![id,key],|row| row.get(0)).map_err(|_| "The approved rig is unavailable for this companion.".to_string())
+}
+
+#[tauri::command]
+pub(super) async fn studio_model(
+    state: State<'_, AppState>,
+    id: String,
+    key: String,
+) -> Result<String, String> {
+    published_model(&*connection(&state)?, &id, &key)
+}
+
 fn publish(
     db: &mut Connection,
     id: &str,
@@ -339,6 +358,31 @@ fn publish(
         .ok_or_else(|| anyhow::anyhow!(STALE))?;
     validate_review(&serde_json::from_str(&saved)?, &body, &draft)?;
     let pet = save_in(&tx, draft)?;
+    if let Some(key) = pet.config.get("modelKey") {
+        let asset = body
+            .get("images")
+            .and_then(|v| v.get(key))
+            .and_then(Value::as_str)
+            .ok_or_else(|| anyhow::anyhow!("The reviewed 3D asset is missing."))?;
+        anyhow::ensure!(
+            !key.is_empty()
+                && key.len() <= 128
+                && asset.len() <= 5_592_512
+                && (asset.starts_with("data:model/gltf-binary;base64,")
+                    || asset.starts_with("data:model/gltf+json;base64,")),
+            "Invalid model asset"
+        );
+        tx.execute(
+            "INSERT INTO companion_models(companion_id,asset_key,data) VALUES(?1,?2,?3)
+         ON CONFLICT(companion_id) DO UPDATE SET asset_key=excluded.asset_key,data=excluded.data",
+            params![pet.id, key, asset],
+        )?;
+    } else {
+        tx.execute(
+            "DELETE FROM companion_models WHERE companion_id=?1",
+            [&pet.id],
+        )?;
+    }
     body.insert("petRevision".into(), pet.revision.into());
     store(
         &tx,
@@ -557,6 +601,46 @@ mod tests {
         assert!(validate_review(saved, approved, &stale).is_err());
     }
 
+    #[test]
+    fn approved_model_is_owned_by_the_pet_and_survives_removing_the_workspace() {
+        let root = tempfile::tempdir().unwrap();
+        let mut db = crate::open_database(root.path()).unwrap();
+        let mut draft = ivy();
+        draft.config.insert("modelKey".into(), "local-model".into());
+        draft.config.insert("runtimeFormat".into(), "3d".into());
+        let data = "data:model/gltf-binary;base64,Z2xURg==";
+        let session = json!({"cursor":0,"published":0,"petRevision":0,
+            "images":{"local-model":data},"versions":[{"name":draft.name,"appearance":draft.appearance,
+            "accent":draft.accent,"personality":draft.personality,"config":draft.config}]});
+        store(&db, "scene", None, "Model", &session.to_string(), 0).unwrap();
+        let mut altered = session.clone();
+        altered["images"]["local-model"] = "data:model/gltf-binary;base64,AAAA".into();
+        assert!(publish(
+            &mut db,
+            "scene",
+            1,
+            "Model",
+            &altered.to_string(),
+            draft.clone()
+        )
+        .is_err());
+        let pet = publish(&mut db, "scene", 1, "Model", &session.to_string(), draft).unwrap();
+        db.execute("DELETE FROM studio_sessions WHERE id='scene'", [])
+            .unwrap();
+        drop(db);
+        let db = crate::open_database(root.path()).unwrap();
+        assert_eq!(published_model(&db, &pet.id, "local-model").unwrap(), data);
+        assert!(published_model(&db, "other", "local-model").is_err());
+        assert!(published_model(&db, &pet.id, "other").is_err());
+        db.execute("DELETE FROM companions WHERE id=?1", [&pet.id])
+            .unwrap();
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM companion_models", [], |r| r
+                .get::<_, u32>(0))
+                .unwrap(),
+            0
+        );
+    }
     #[test]
     fn publication_links_once_and_rolls_back_on_either_conflict() {
         let root = tempfile::tempdir().unwrap();

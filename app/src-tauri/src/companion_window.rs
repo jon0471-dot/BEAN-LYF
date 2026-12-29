@@ -362,7 +362,13 @@ pub(super) fn restore(
 }
 
 #[cfg(windows)]
-pub(super) fn follow(window: &WebviewWindow, track: bool, edge: bool) -> Result<(), String> {
+pub(super) fn follow(
+    window: &WebviewWindow,
+    track: bool,
+    edge: bool,
+    motion: Option<&str>,
+    phase: u32,
+) -> Result<(), String> {
     if !window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(true) {
         return Ok(());
     }
@@ -370,11 +376,27 @@ pub(super) fn follow(window: &WebviewWindow, track: bool, edge: bool) -> Result<
     let Ok(mut view) = layout.view.try_lock() else {
         return Ok(());
     };
-    if matches!(*view, View::Chat(_)) {
+    let expanded = matches!(*view, View::Chat(_));
+    if expanded && motion.is_none() {
         return Ok(());
     }
     let pet = compact_bounds(window, &mut view)?;
     let area = area_for(window, pet)?;
+    // Explicit travel uses the entire expanded window as its footprint.
+    // Automatic pointer following stays suspended while someone is typing.
+    let pet = if expanded {
+        let scale = window.scale_factor().map_err(|e| e.to_string())?;
+        Collapsed {
+            origin: window.outer_position().map_err(|e| e.to_string())?,
+            size: window
+                .outer_size()
+                .map_err(|e| e.to_string())?
+                .to_logical(scale),
+            ..pet
+        }
+    } else {
+        pet
+    };
     let mouse = if track {
         let p = window.cursor_position().map_err(|e| e.to_string())?;
         Some(PhysicalPosition::new(
@@ -384,9 +406,64 @@ pub(super) fn follow(window: &WebviewWindow, track: bool, edge: bool) -> Result<
     } else {
         None
     };
-    let origin = area.step(pet.origin, area.fit(pet.size), mouse, edge);
+    let size = area.fit(pet.size);
+    let origin = match motion {
+        Some("bottomRight") => area.corner(Corner::BottomRight, size),
+        Some("bottomLeft") => area.corner(Corner::BottomLeft, size),
+        Some("topRight") => area.corner(Corner::TopRight, size),
+        Some("topLeft") => area.corner(Corner::TopLeft, size),
+        Some("away") => {
+            let cursor = window.cursor_position().map_err(|e| e.to_string())?;
+            let left = area.corner(Corner::BottomLeft, size);
+            let right = area.corner(Corner::BottomRight, size);
+            if (cursor.x - left.x as f64).abs()
+                > (cursor.x - right.x as f64 - size.width as f64).abs()
+            {
+                left
+            } else {
+                right
+            }
+        }
+        Some(kind @ ("walk" | "run" | "fly")) => {
+            let first = area.corner(Corner::TopLeft, size);
+            let last = area.corner(Corner::BottomRight, size);
+            let t = f64::from(phase % 180) * std::f64::consts::TAU / 180.;
+            let stride = if kind == "run" {
+                18.
+            } else if kind == "fly" {
+                22.
+            } else {
+                8.
+            };
+            let approach = |start: i32, min: i32, max: i32, p: f64| {
+                let target = min as f64 + (max as f64 - min as f64) * p;
+                start.saturating_add((target - start as f64).clamp(-stride, stride).round() as i32)
+            };
+            area.clamp(
+                PhysicalPosition::new(
+                    approach(pet.origin.x, first.x, last.x, 0.5 + 0.45 * t.cos()),
+                    approach(
+                        pet.origin.y,
+                        first.y,
+                        last.y,
+                        if kind == "fly" {
+                            0.5 + 0.36 * t.sin()
+                        } else {
+                            1.
+                        },
+                    ),
+                ),
+                size,
+            )
+        }
+        None | Some("follow" | "return") => area.step(pet.origin, size, mouse, edge),
+        _ => return Err("Unknown desktop motion.".into()),
+    };
     if origin != pet.origin {
         window.set_position(origin).map_err(|e| e.to_string())?;
+        if motion.is_some() && window.outer_position().map_err(|e| e.to_string())? != origin {
+            return Err("The desktop did not accept the new position.".into());
+        }
         if let Ok(mut last) = layout.automatic.lock() {
             *last = Some((
                 origin,

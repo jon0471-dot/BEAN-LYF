@@ -17,6 +17,7 @@ function setup(api = async () => {}, image = async () => ({ uri: "concept" })) {
     return exports;
   }
   load("pet-art");
+  load("living-commands");
   load("studio-effects");
   load("studio-mesh");
   load("studio-intent");

@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { petArt } from "./pet-art";
 import { mountStudio } from "./pet-studio";
 import { mountPetChat } from "./pet-chat";
+import { livingSession } from "./living-session";
 import { mountDesktopSettings } from "./pet-desktop";
 import type { PetProfile } from "./pet-types";
 import "./pet-manager.css";
@@ -150,8 +151,10 @@ export function mountManager(host:HTMLElement, go:Destination, refresh:()=>Promi
     host.innerHTML=`<div class="pm-chat"><div class="pm-art">${art(pet)}</div><section></section></div>`;
     const picture=host.querySelector<HTMLElement>(".pm-art")!;
     void loadOriginal(picture,pet);
-    disposeChat=mountPetChat(host.querySelector("section")!,pet,false,
-      state=>{if(pet.config.species || pet.image) picture.innerHTML=petArt(pet,state);},savePet,()=>void list());
+    const live=(pet.config.species||pet.image)&&typeof livingSession==="function" ? livingSession(picture,pet,msg=>picture.title=msg):undefined;
+    const close=mountPetChat(host.querySelector("section")!,pet,false,
+      state=>{if(live)live.state(state);else if(pet.config.species || pet.image)picture.innerHTML=petArt(pet,state);},savePet,()=>void list(),live);
+    disposeChat=()=>{close();live?.dispose();};
   }
   async function run(pet:Pet,key:string){
     if(key==="edit") return editor(pet);

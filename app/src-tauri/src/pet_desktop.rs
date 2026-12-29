@@ -208,7 +208,12 @@ pub(crate) fn pet_desktop_update(app: AppHandle, action: Action) -> Result<(), S
 // returning pointer coordinates to the webview or specifying a target point.
 #[cfg(windows)]
 #[tauri::command]
-pub(crate) fn pet_desktop_step(window: tauri::WebviewWindow, id: String) -> Result<(), String> {
+pub(crate) fn pet_desktop_step(
+    window: tauri::WebviewWindow,
+    id: String,
+    motion: Option<String>,
+    phase: Option<u32>,
+) -> Result<(), String> {
     if window.label() != "companion" {
         return Err("Open the desktop pet first.".into());
     }
@@ -221,10 +226,17 @@ pub(crate) fn pet_desktop_step(window: tauri::WebviewWindow, id: String) -> Resu
              FROM pet_profiles p JOIN companions c ON c.id=p.companion_id
              WHERE c.is_active=1 AND c.id=?1 AND p.archived=0 AND p.hidden=0",
              [id], |row|Ok((row.get::<_,bool>(0)?,row.get::<_,bool>(1)?)))
-            .optional().map_err(|e|e.to_string())?.unwrap_or_default()
+            .optional().map_err(|e|e.to_string())?.ok_or("The active pet changed.")?
     };
-    if track || edge {
-        companion_window::follow(&window, track, edge)?;
+    if track || edge || motion.is_some() {
+        let command = motion.as_deref();
+        companion_window::follow(
+            &window,
+            command.map_or(track, |m| matches!(m, "follow" | "return")),
+            command.is_none() && edge,
+            command,
+            phase.unwrap_or_default(),
+        )?;
     }
     Ok(())
 }

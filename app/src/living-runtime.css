@@ -1,0 +1,113 @@
+[data-runtime="3d"] canvas,
+[data-runtime="sheet"] canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: transparent;
+  touch-action: none;
+}
+body[data-surface="companion"] #floating-creature[data-runtime] {
+  width: min(60vw, 45vh, 300px);
+  height: min(60vw, 45vh, 300px);
+  min-height: 0;
+  max-width: 100%;
+  aspect-ratio: 1;
+  color: inherit;
+  font-size: 12px;
+  background: transparent;
+  border: 0;
+}
+.ws-stage [data-runtime] {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  min-width: 0;
+}
+.ws-stage [data-runtime] canvas {
+  min-height: 0;
+  max-height: 100%;
+  max-width: 100%;
+}
+.ws-stage [data-runtime] .pet-art {
+  width: 100%;
+  height: 100%;
+}
+.ws-stage [data-runtime="reference"],
+.ws-stage [data-runtime="missing"] {
+  padding: 14px;
+  font-size: 13px;
+}
+.studio-paused [data-runtime] *,
+[data-runtime].studio-paused * {
+  animation-play-state: paused !important;
+}
+.ws-preview [data-runtime-status] {
+  display: block;
+  font-size: 12px;
+  line-height: 1.5;
+  margin-block: 6px;
+  overflow-wrap: anywhere;
+}
+.ws-preview .runtime-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-block: 8px;
+}
+.runtime-pick select,
+.runtime-pick input {
+  max-width: 100%;
+}
+.runtime-pick [type="number"] {
+  width: 66px;
+}
+.ws-preview img.runtime-ref {
+  max-height: 92px;
+  max-width: 100%;
+  object-fit: contain;
+}
+.bean-workspace .ws-compose select[data-format] {
+  min-width: 0;
+  width: auto;
+  max-width: 45%;
+  font-size: 12px;
+  padding: 4px;
+}
+.living-tools {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+}
+.living-tools button {
+  border: 1px solid #d6b77a58;
+  background: #201e24;
+  color: #f1dfbd;
+  border-radius: 12px;
+  padding: 3px 7px;
+  font-size: 10px;
+}
+.living-tools button:hover {
+  border-color: #d6b77a;
+}
+.living-tools button[aria-pressed="true"] {
+  background: #d6b77a;
+  color: #181721;
+}
+.pc-wake {
+  font-size: 11px;
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+.pc-wake:has(:checked) {
+  color: #ffc976;
+}
+.pc-wake[hidden] {
+  display: none;
+}

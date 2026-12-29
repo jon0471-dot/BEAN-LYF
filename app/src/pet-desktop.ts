@@ -36,7 +36,7 @@ export function followDesktop(surface: HTMLElement, id: string, config: Record<s
   const track = config.follow === "yes";
   if (!track && config.perch !== "edge") return;
   async function tick() {
-    if (!surface.isConnected) return;
+    if (!surface.isConnected || surface.dataset.runtimeControl) return;
     const low = document.documentElement.classList.contains("low-resource");
     if (!document.hidden && !surface.matches(":active") && !surface.querySelector("details[open]")) {
       try {

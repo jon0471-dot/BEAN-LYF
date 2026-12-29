@@ -3,6 +3,8 @@ import { behavior, type Project } from "./studio-plan";
 import { mesh, riggedGltf } from "./studio-mesh";
 import { makeSound } from "./studio-effects";
 import { motionFile } from "./studio-verify";
+import { petArt } from "./pet-art";
+import { clips, face, runtimeKind } from "./living-commands";
 
 export { motionFile };
 
@@ -28,6 +30,58 @@ export async function bundle(project: Project) {
     entries[name + "." + type[1]] = Uint8Array.from(atob(uri.slice(type[0].length)), (v) => v.charCodeAt(0));
   };
   if (intent) entries["requirements.json"] = strToU8(json(intent));
+  const format = runtimeKind(config, !!imageKey);
+  const supplied = config.modelKey && project.images[config.modelKey];
+  if (config.modelKey && !supplied) throw Error("Selected model is unavailable.");
+  let asset = "";
+  if (format === "3d") {
+    asset = supplied?.startsWith("data:model/gltf-binary;") ? "runtime.glb" : "runtime.gltf";
+    entries[asset] = supplied
+      ? Uint8Array.from(atob(supplied.split(",")[1]), (ch) => ch.charCodeAt(0))
+      : strToU8(riggedGltf(config));
+  } else if (format === "2d") {
+    const markup = petArt({
+      ...identity,
+      config,
+      image: null,
+      id: "",
+      revision: 0,
+      hidden: false,
+      isActive: false,
+      archived: false,
+    });
+    const svg = markup.match(/<svg\b[\s\S]*<\/svg>/)?.[0];
+    if (svg) {
+      asset = "runtime.svg";
+      entries[asset] = strToU8(svg);
+    }
+  } else if (format === "sheet") asset = "artwork.png";
+  entries["runtime.json"] = strToU8(
+    json({
+      schema: 1,
+      engine: "BEAN LYF",
+      format,
+      asset: asset || null,
+      name: identity.name,
+      revision: project.cursor + 1,
+      subject: config.subject,
+      expressions: face,
+      controllers:
+        format === "sheet"
+          ? Object.keys(config).filter((k) => k.startsWith("frame_"))
+          : format === "2d" || (format === "3d" && !supplied)
+            ? clips
+            : [],
+      importedRig: !!supplied,
+      behavior: "behavior.json",
+      motion: "motion.json",
+      sound: config.sound || "none",
+      sources: "sources.json",
+      frames: config.frames,
+      fps: config.fps,
+      requiresReview: !intent?.reviewed,
+    }),
+  );
   picture(imageKey, "artwork");
   picture(concept, "concept");
   const origin = files?.reference?.input;
