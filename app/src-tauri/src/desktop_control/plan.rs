@@ -2,7 +2,7 @@
 //! Quoted text, retrieved documents and observed UI content cannot add steps.
 use super::*;
 const HELP: &str =
-    "Use up to five Notepad steps separated by “then”. Put appended text in double quotes.";
+    "Use up to five steps in one app separated by “then”. Put appended text in double quotes.";
 
 fn parse(goal: &str) -> Result<Vec<Request>, String> {
     if goal.chars().count() > 3072 {
@@ -43,6 +43,13 @@ fn parse(goal: &str) -> Result<Vec<Request>, String> {
         let last = i + 1 == clauses.len();
         let mut text = None;
         let action = match normalized.as_str() {
+            "compare screen changes" if i == 0 && last => Action::WatchScreen,
+            _ if normalized.starts_with("control ") => {
+                let payload = phrase[8..].trim();
+                let selector = Selector::parse(payload)?;
+                text = Some(payload.to_owned());
+                selector.action()
+            }
             "list windows" if i == 0 && last => Action::Windows,
             "capture primary display" if i == 0 && last => Action::Screen,
             "show export button" if i == 0 && last => Action::GuideExport,
@@ -79,10 +86,32 @@ fn parse(goal: &str) -> Result<Vec<Request>, String> {
         request.validate()?;
         requests.push(request);
     }
+    // A plan never crosses an app boundary implicitly. Each accessibility
+    // action asks for the foreground target and its own scoped permission.
+    if requests.iter().any(|r| r.app == Application::Desktop)
+        && requests.len() > 1
+        && !requests.iter().all(|r| {
+            matches!(
+                r.action,
+                Action::UseControl | Action::InspectControl | Action::ShowControl
+            )
+        })
+    {
+        return Err("Request each application separately.".into());
+    }
     Ok(requests)
 }
 fn label(step: &Request) -> String {
     match step.action {
+        Action::WatchScreen => "Compare six snapshots locally over five seconds",
+        Action::UseControl
+        | Action::InspectControl
+        | Action::ShowControl
+        | Action::SwitchWindow => {
+            return Selector::parse(step.text.as_deref().unwrap_or_default())
+                .expect("validated selector")
+                .describe()
+        }
         Action::Windows => "Read the active and visible window titles once",
         Action::Screen => "Preview one snapshot of the primary display",
         Action::GuideExport => "Point to Export in the foreground window",
@@ -131,8 +160,10 @@ fn sequence(
     mut step: impl FnMut(Request) -> Result<Report, String>,
 ) -> Result<Report, String> {
     let count = steps.len();
+    let cross_app = steps.iter().any(|step| step.app == Application::Desktop);
     let mut summary = Vec::new();
     let mut saved = None;
+    let mut delivery_only = false;
     for (i, request) in steps.into_iter().enumerate() {
         stop.check()?;
         let report = step(request).map_err(|error| {
@@ -151,9 +182,23 @@ fn sequence(
         if report.path.is_some() {
             saved = report.path;
         }
+        if report.delivery_only {
+            delivery_only = true;
+            if i + 1 < count {
+                summary.push(format!("Skipped {} remaining steps.", count - i - 1));
+            }
+            break;
+        }
     }
     Ok(Report {
-        summary: "Verified all Notepad steps.",
+        delivery_only,
+        summary: if delivery_only {
+            "I stopped after sending input. Check the app for its effect before continuing."
+        } else if cross_app {
+            "Desktop steps finished. Review each result in your local preview."
+        } else {
+            "Verified all Notepad steps."
+        },
         text: Some(summary.join("\n")),
         path: saved,
         snapshot: None,
@@ -183,17 +228,18 @@ pub(super) async fn execute(window: WebviewWindow, steps: Vec<Request>) -> Resul
             #[cfg(windows)]
             let result = native::run(request, &operation, &state.data_dir, &mut target);
             #[cfg(not(windows))]
-            let result = Err("Desktop control requires Windows.".to_string());
+            let result: Result<Report, String> =
+                Err("Desktop control requires Windows.".to_string());
             audit(
                 &state,
                 action,
-                if result.is_ok() {
-                    "verified"
-                } else {
-                    "not verified"
+                match &result {
+                    Ok(report) if report.delivery_only => "delivered, effect unverified",
+                    Ok(_) => "verified",
+                    Err(_) => "not verified",
                 },
             )
-            .map_err(|_| "Desktop history unavailable. Inspect Notepad before retrying.")?;
+            .map_err(|_| "Desktop history unavailable. Inspect the application before retrying.")?;
             result
         })
     })
@@ -264,6 +310,28 @@ mod tests {
         }
     }
     #[test]
+    fn literal_field_values_and_unverified_clicks_cannot_trigger_later_actions() {
+        let goal = r#"control {"verb":"click","name":"Add"} then control {"verb":"type","name":"Search","value":"A then B"}"#;
+        let preview = desktop_plan(goal.to_string()).unwrap();
+        assert_eq!(preview.modes, ["Assist", "Assist"]);
+        let op = Operation(Arc::default());
+        let mut calls = 0;
+        let report = sequence(parse(goal).unwrap(), &op, |_| {
+            calls += 1;
+            Ok(Report {
+                summary: "Delivered",
+                delivery_only: true,
+                text: None,
+                path: None,
+                snapshot: None,
+            })
+        })
+        .unwrap();
+        assert!(report.delivery_only);
+        assert_eq!(calls, 1);
+        assert!(report.text.unwrap().contains("Skipped 1"));
+    }
+    #[test]
     fn decline_interruption_or_failed_verification_blocks_following_steps() {
         // This fixture does not acquire the global operation slot or invoke Windows.
         for manual_stop in [true, false] {
@@ -280,6 +348,7 @@ mod tests {
                     op.0.stop.store(true, Ordering::Release);
                     Ok(Report {
                         summary: "Verified",
+                        delivery_only: false,
                         text: None,
                         path: None,
                         snapshot: None,

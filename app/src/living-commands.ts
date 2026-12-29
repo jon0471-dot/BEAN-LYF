@@ -7,10 +7,12 @@ const moves: [RegExp, string][] = [
   [/^(come here|come back|return to me|inga vaa?|இங்கே வா|इधर आओ)$/i, "return"],
   [/^(move out of the way|move away)$/i, "away"],
   [/^(?:sit|stay) (?:on |in )?(?:the )?bottom[- ]right(?: corner)?$/i, "bottomRight"],
+  [/^(?:sit|stay) (?:on |in )?(?:the )?bottom[- ]left(?: corner)?$/i, "bottomLeft"],
   [/^(?:sit|stay) (?:on |in )?(?:the )?top[- ]left(?: corner)?$/i, "topLeft"],
   [/^(?:sit|stay) (?:on |in )?(?:the )?top[- ]right(?: corner)?$/i, "topRight"],
   [/^(?:fly|fly around (?:my |the )?(?:screen|desktop)|para|பற)$/i, "fly"],
   [/^(?:breathe )?blue fire$/i, "bluefire"],
+  [/^(?:(?:make|open|create|summon) )?(?:a )?(?:(?:little|small) )?(?:magic(?:al)? )?portal$/i, "portal"],
   [/^breathe fire$/i, "fire"],
   [/^(?:make your )?tail glow$/i, "glow"],
   [/^(?:wave(?: at me)?|say hello)$/i, "wave"],
@@ -26,7 +28,7 @@ const moves: [RegExp, string][] = [
   [/^(?:குதி|kudhi|कूदो)$/i, "jump"],
 ];
 export const clips =
-  "idle blink walk run jump fly land sleep wake happy sad angry curious think listen talk wave dance react celebrate follow away return fire bluefire roar glow backflip stop".split(
+  "idle blink walk run jump fly land sleep wake happy sad angry curious think listen talk wave dance react celebrate follow away return fire bluefire roar glow backflip portal stop".split(
     " ",
   );
 export function afterWake(text: string, name: string) {
@@ -44,7 +46,7 @@ export function parseMoves(text: string, name: string) {
     const v = part
       .replace(/[.!?।]+$/, "")
       .replace(
-        /^(?:(?:please|now|can you|would you|could you|make my (?:dragon|fox|pet|robot|companion)|make it|do a|perform a|look|be|show me you.re)\s+)+/,
+        /^(?:(?:please|now|can you|would you|could you|make my (?:dragon|fox|pet|robot|companion)|make it|let it|do a|perform a|look|be|show me you.re)\s+)+/,
         "",
       )
       .replace(/\s+please$/, "")
@@ -69,6 +71,7 @@ export const oneShots = new Set([
   "bluefire",
   "roar",
   "backflip",
+  "portal",
   "glow",
   "happy",
   "sad",
@@ -108,6 +111,10 @@ export const face: Record<string, string> = {
   wave: "happy",
   react: "excited",
 };
+// An expression frame alone cannot verify a physical action such as waving.
+export function spritePose(action: string) {
+  return ["sleep", "think", "listen", "talk"].includes(action) ? face[action] : action;
+}
 export const stateAction: Record<string, string> = {
   speaking: "talk",
   listening: "listen",
@@ -116,9 +123,10 @@ export const stateAction: Record<string, string> = {
   excited: "celebrate",
   planning: "think",
   observing: "curious",
-  executing: "think",
+  executing: "react",
+  following: "follow",
   helping: "wave",
-  success: "happy",
+  success: "celebrate",
   error: "sad",
   interrupted: "stop",
 };

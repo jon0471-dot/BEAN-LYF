@@ -110,7 +110,7 @@ function preferences(pet: PetProfile) {
 export function mountPetChat(
   host: HTMLElement, pet: PetProfile, voice: boolean, setState: (state: string) => void,
   save: (updated: PetProfile) => Promise<PetProfile>, close: () => void,
-  live?: {command:(text:string,signal:AbortSignal)=>Promise<string|null>;reset:()=>void;cancel:()=>void},
+  live?: {command:(text:string,signal:AbortSignal, save?:(draft:PetProfile)=>Promise<PetProfile>)=>Promise<string|null>;reset:()=>void;cancel:()=>void},
 ): () => void {
   host.innerHTML = panelMarkup;
   const panel = host.querySelector<HTMLElement>(".bean-pet-chat")!;
@@ -482,7 +482,13 @@ export function mountPetChat(
           if (pinned) scroll();
         }
       });
-      const local=live ? await live.command(question,signal) : null;
+      const local=live ? await live.command(question,signal,async draft=>{
+        if (draft.id!==pet.id || draft.revision!==pet.revision) throw Error("Reopen this pet before changing its abilities.");
+        const updated=await save(draft);
+        if(updated.id!==pet.id) throw Error("Pet identity changed.");
+        pet=updated;
+        return updated;
+      }) : null;
       signal.throwIfAborted();
       const answer = local ?? (live&&!routes(settings.engine)?.chat_available ? "Conversation is unavailable. I can still perform local pet actions." : await invoke<string>("pet_chat_turn", {
         tokens, input: { ...identity(), requestId: current.id, question, spoken: voice, recent: session },

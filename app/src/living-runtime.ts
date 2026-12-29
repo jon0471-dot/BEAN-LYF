@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { PetProfile } from "./pet-types";
 import { petArt, frameCount } from "./pet-art";
-import { face, runtimeKind, stateAction, clips } from "./living-commands";
+import { face, runtimeKind, stateAction, clips, spritePose } from "./living-commands";
 import { mount2D } from "./live-2d";
 import "./living-runtime.css";
 
@@ -117,7 +117,7 @@ export function mountLiving(host: HTMLElement, pet: PetProfile, gesture = "idle"
       canvas.height = height;
       host.replaceChildren(canvas);
       const context = canvas.getContext("2d")!;
-      const chosen = Number(c["frame_" + (face[action] || action)]);
+      const chosen = Number(c["frame_" + spritePose(action)]);
       let frame = 0;
       const paint = () => {
         if (!host.isConnected || ended) return;

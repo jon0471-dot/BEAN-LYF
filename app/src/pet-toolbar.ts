@@ -15,6 +15,7 @@ const icons = {
   hide:"M2 12q10-14 20 0-10 14-20 0M3 3l18 18",
 };
 type Tool = keyof typeof icons;
+let firstMount = true;
 
 export async function bindPetToolbar(surface:HTMLElement, report:(message:string)=>void){
   const button=(selector:string)=>surface.querySelector<HTMLButtonElement>(selector)!;
@@ -82,6 +83,13 @@ export async function bindPetToolbar(surface:HTMLElement, report:(message:string
     }
   };
   draw();
+  // Native settings changes reload the same window. Only greet at initial startup.
+  if (firstMount) {
+    firstMount=false;
+    const navigation=performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming|undefined;
+    if (live && navigation?.type!=="reload" && surface.dataset.mood!=="sleeping")
+      void live.launch().catch(error=>report(String(error)));
+  }
   const moodObserver=new MutationObserver(draw);
   moodObserver.observe(surface,{attributes:true,attributeFilter:["data-mood"]});
   const panel=document.createElement("section");

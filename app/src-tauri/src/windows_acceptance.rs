@@ -345,6 +345,27 @@ const ACTIVE_DRAGON: &str = r##"
     await command('Now breathe blue fire','bluefire');
     await command('Wave then jump','jump');
     check(+root.dataset.actionSequence>=4,'Missing chained action');
+    input('.bean-pet-chat textarea','List abilities');
+    click('.bean-pet-chat [data-send]');
+    await until(()=>q('.bean-pet-chat textarea:enabled')&&q('.bean-pet-chat').textContent.includes('No custom abilities saved yet.'),'per-pet abilities');
+    const preview=await window.__TAURI_INTERNALS__.invoke('desktop_plan',{goal:'control '+JSON.stringify({verb:'guide',name:'Zoom'})+' then control '+JSON.stringify({verb:'type',name:'Search',value:'A then B'})});
+    check(preview.modes.join(',')==='Guide,Assist'&&preview.steps.length===2&&preview.steps[1].includes('A then B'),'native desktop preview');
+    await command('Let it fly behind the active window','fly');
+    check(q('.bean-pet-chat').textContent.includes('Restored the pet after a three-second flight'),'background flight and restore');
+    // Simulate approval for this one gesture in the disposable test profile.
+    const originalConfirm=window.confirm;
+    try {
+        window.confirm=question=>question==='Save “gateway” → portal for Cinder on this device?';
+        input('.bean-pet-chat textarea','Teach me gateway: make a little magic portal');
+        click('.bean-pet-chat [data-send]');
+        await until(()=>q('.bean-pet-chat textarea:enabled'),'teach gateway');
+        check(q('.bean-pet-chat').textContent.includes('Saved “gateway”'),'save new ability '+q('.bean-pet-chat').textContent.slice(-380));
+    } finally { window.confirm=originalConfirm; }
+    click('[data-close-chat]');
+    await until(()=>!q('.bean-pet-chat textarea'),'close before reloading ability');
+    click('[data-pet-panel=chat]');
+    await until(()=>q('.bean-pet-chat textarea:enabled'),'reopen saved pet');
+    await command('Gateway','portal');
     click('[data-live-stop]');
     await until(()=>root.dataset.proven==='stop','interrupt movement');
     click('[data-close-chat]');
@@ -355,6 +376,7 @@ const FOX_CORRECTION: &str = r##"
     const [row]=await api('studio_list');
     const petRow=await api('pet_profile',{id:row.petId});
     function qAllRevisions(){return q('[data-history]')?.options.length;}
+    check(JSON.parse(petRow.config.abilities).items.some(a=>a.name==='gateway'&&a.steps.join()==='portal'),'saved ability missing from profile');
     await api('pet_action',{id:row.petId,revision:petRow.revision,action:'delete',confirmation:petRow.name});
     check(!(await api('studio_list')).length,'project cleanup');
     localStorage.setItem('bean.default.routing','rules');

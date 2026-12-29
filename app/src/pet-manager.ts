@@ -153,7 +153,12 @@ export function mountManager(host:HTMLElement, go:Destination, refresh:()=>Promi
     void loadOriginal(picture,pet);
     const live=(pet.config.species||pet.image)&&typeof livingSession==="function" ? livingSession(picture,pet,msg=>picture.title=msg):undefined;
     const close=mountPetChat(host.querySelector("section")!,pet,false,
-      state=>{if(live)live.state(state);else if(pet.config.species || pet.image)picture.innerHTML=petArt(pet,state);},savePet,()=>void list(),live);
+      state=>{if(live)live.state(state);else if(pet.config.species || pet.image)picture.innerHTML=petArt(pet,state);},
+      async draft=>{
+        const saved=await savePet(draft);
+        live?.update(saved);
+        return saved;
+      },()=>void list(),live);
     disposeChat=()=>{close();live?.dispose();};
   }
   async function run(pet:Pet,key:string){
@@ -168,6 +173,7 @@ export function mountManager(host:HTMLElement, go:Destination, refresh:()=>Promi
     if(key==="duplicate") {
       const copy={...pet,id:"",revision:0,isActive:false,hidden:false,archived:false,
         name:Array.from(pet.name).slice(0,41).join("")+" copy",config:{...pet.config}};
+      delete copy.config.abilities; // Approval belongs to the original companion.
       if(!pet.image && !pet.config.species){
         const preview=await invoke<{dataUri:string}|null>("portrait_preview",{companionId:pet.id});
         if(preview) copy.image=preview.dataUri;

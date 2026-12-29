@@ -36,7 +36,11 @@ impl Indicator {
                 let target = match action {
                     Action::Screen => "One screen capture",
                     Action::Windows => "Window titles",
-                    Action::GuideExport => "Switch to your app within 3 seconds",
+                    Action::GuideExport
+                    | Action::UseControl
+                    | Action::InspectControl
+                    | Action::ShowControl => "Switch to your app within 3 seconds",
+                    Action::WatchScreen => "Comparing six screen samples",
                     _ => action.target(),
                 };
                 let title = HSTRING::from(format!(
@@ -106,7 +110,64 @@ impl Drop for Indicator {
 
 // A non-activating label sits adjacent to the checked UIA rectangle. No
 // synthetic input, clipboard access or focus steal is needed to point at it.
-pub(super) struct Guide(HWND);
+pub(super) struct Guide {
+    label: HWND,
+    ring: HWND,
+}
+
+// The hollow region keeps the target itself visible. The outline has no
+// activation or input surface over the centre of the selected control.
+fn outline(bounds: RECT) -> Result<HWND, String> {
+    use windows::Win32::Graphics::Gdi::{
+        CombineRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, RGN_DIFF, RGN_ERROR,
+    };
+    let (w, h) = (
+        bounds.right.saturating_sub(bounds.left),
+        bounds.bottom.saturating_sub(bounds.top),
+    );
+    if !(1..=16384).contains(&w) || !(1..=16384).contains(&h) {
+        return Err("Invalid guide area.".into());
+    }
+    let (width, height) = (w + 14, h + 14);
+    let radius = (width.min(height) / 2).clamp(8, 32);
+    unsafe {
+        let hwnd = CreateWindowExW(
+            WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_TRANSPARENT,
+            w!("STATIC"),
+            w!(""),
+            WS_POPUP | WINDOW_STYLE(6), // SS_WHITERECT
+            bounds.left.saturating_sub(7),
+            bounds.top.saturating_sub(7),
+            width,
+            height,
+            None,
+            None,
+            None,
+            None,
+        )
+        .map_err(|_| "Could not create the control outline.")?;
+        let outer = CreateRoundRectRgn(0, 0, width, height, radius, radius);
+        let inner = CreateRoundRectRgn(3, 3, width - 3, height - 3, radius - 5, radius - 5);
+        let visible = !outer.is_invalid()
+            && !inner.is_invalid()
+            && CombineRgn(Some(outer), Some(outer), Some(inner), RGN_DIFF) != RGN_ERROR
+            && SetWindowRgn(hwnd, Some(outer), false) != 0;
+        if !inner.is_invalid() {
+            let _ = DeleteObject(inner.into());
+        }
+        if !visible {
+            if !outer.is_invalid() {
+                let _ = DeleteObject(outer.into());
+            }
+            let _ = DestroyWindow(hwnd);
+            return Err("Could not draw the control outline.".into());
+        }
+        // Windows owns the outer region after SetWindowRgn succeeds.
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        let _ = windows::Win32::Graphics::Gdi::UpdateWindow(hwnd);
+        Ok(hwnd)
+    }
+}
 
 const WIDTH: i32 = 136;
 const HEIGHT: i32 = 36;
@@ -173,7 +234,11 @@ impl Guide {
             )
         }
         .map_err(|_| "Couldn't display the on-screen guide.")?;
-        let guide = Self(hwnd);
+        let mut guide = Self {
+            label: hwnd,
+            ring: HWND::default(),
+        };
+        guide.ring = outline(bounds)?;
         if !unsafe { windows::Win32::Graphics::Gdi::UpdateWindow(hwnd) }.as_bool()
             || !unsafe { IsWindowVisible(hwnd) }.as_bool()
         {
@@ -185,7 +250,10 @@ impl Guide {
 
 impl Drop for Guide {
     fn drop(&mut self) {
-        let _ = unsafe { DestroyWindow(self.0) };
+        if !self.ring.is_invalid() {
+            let _ = unsafe { DestroyWindow(self.ring) };
+        }
+        let _ = unsafe { DestroyWindow(self.label) };
     }
 }
 

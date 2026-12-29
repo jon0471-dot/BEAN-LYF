@@ -18,9 +18,17 @@ Commands are matched locally against supported actions. Unsupported combinations
 
 Voice requires the local speech components. Talk starts a visible capture. An optional checkbox listens for “Hey” followed by the pet name and instruction in that chat. It needs explicit confirmation and stops on cancellation, leaving the chat, a hidden window, or a silence timeout. Longer speech can display provisional local recognition. Only a final transcript can trigger a command, subject to the selected review policy. Spoken replies use the configured local voice. Existing viseme timing drives supported mouths. This is a foreground listening mode, without a background wake daemon.
 
+## Teach the companion
+
+Try “Make a little magic portal” on a vector or 3D pet. A sprite sheet needs a portal frame. In floating chat, “Let it fly behind the active window” moves only the companion behind other windows for three seconds, then restores its stacking preference. A full-screen app may hide the flight.
+
+Say “Teach me victory: jump then wave” and review the prompt before saving. Say “Victory” to run it, “List abilities” to inspect it or “Forget ability victory” to remove it. “Call that encore” saves the last repeatable gesture sequence. Each profile supports up to twelve routines, each with up to six supported steps, subject to the profile size limit. Teaching a name again requires approval to replace its steps.
+
+Try “Make it wave whenever someone opens the app” or “Let it celebrate whenever I finish a task”. The first runs once on floating companion launch. The second follows a verified desktop operation or the explicit message “I finished a task”. The companion does not monitor other apps for completion. Use “Forget on launch” or “Forget on success” to remove a reaction. Automatic routines are limited to short gestures. A saved routine cannot issue desktop commands.
+
 ## Desktop permissions and limits
 
-Use “What windows are open?” or “Capture my screen” for an explicitly approved local observation. Review the temporary result privately. Screen capture is one-shot. “Show me where the File menu is in Notepad” can be followed by “Click it for me”. “Show me where the export button is” is guidance only. “Open Notepad then append \"Hello\"” uses the existing per-step approval and verification workflow. “Open Blender” requires a supported machine-wide installation. Use Stop or Escape to interrupt. Pausing while a step is already in progress can interrupt it safely instead of replaying a potentially sensitive action. See [Windows controls](WINDOWS_CONTROL.md) for scope and recovery.
+Ask “What windows are open?”, “Capture my screen” or “Watch my screen for changes”. The last option compares six local samples over five seconds. Review results privately in the temporary preview. “List visible controls” helps identify exact names. Try “Show me where the Export button is” followed by “Click it for me”. Each step needs fresh approval. “Open Notepad then append \"Hello\"” uses verified Notepad operations. “Open Blender” requires a supported machine-wide installation. Use Stop or Escape to interrupt. See [Windows controls](WINDOWS_CONTROL.md) for permissions, steering and recovery.
 
 The agent does not provide general-purpose control of arbitrary applications, continuous screen recording, unrestricted synthetic keyboard and mouse operations, arbitrary scripts or automatic publication, payment or deletion. It cannot yet automate arbitrary video editing or manufacture arbitrary new abilities. Describing a new action does not install code.
 

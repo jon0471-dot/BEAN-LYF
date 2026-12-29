@@ -130,6 +130,22 @@ test("CPU projection draws changing skinned triangles on a clear surface and rel
   }
 });
 
+test("procedural portal projects additional rotating geometry and disposes it", async t => {
+  const { canvas, frames, points, step } = surface(t);
+  assert.ok(supported3D(glb(rig())).includes("portal"));
+  const errors = [];
+  const close = mount3D(canvas, pet, "portal", e => errors.push(e));
+  await new Promise(resolve => setImmediate(resolve));
+  const before = points.length;
+  const now = performance.now();
+  for (let i = 1; i <= 8; i++) step(now + i * 55);
+  assert.deepEqual(errors, []);
+  assert.ok(points.length > before);
+  assert.ok(points.every(Number.isFinite));
+  close();
+  assert.equal(frames.size, 0);
+});
+
 test("missing or cancelled models cannot claim a successful frame", async t => {
   const { canvas, frames } = surface(t);
   const errors = [];

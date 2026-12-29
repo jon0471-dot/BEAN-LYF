@@ -76,6 +76,35 @@ function effects(action: string, head: Element, mouth: Element | null, dragon: b
 
 const mounted = new WeakMap<HTMLElement, () => void>();
 
+function openPortal(svg: SVGSVGElement, center: number) {
+  const layer = group();
+  layer.dataset.particles = "portal";
+  layer.setAttribute("fill", "none");
+  layer.innerHTML = '<circle r="89" fill="#271450" fill-opacity=".8" stroke="#8452ff" stroke-width="9"/>' +
+    '<circle r="88" stroke="#b0ffff" stroke-width="3"/>' +
+    '<circle r="81" stroke="#6c91ff" stroke-width="5" stroke-dasharray="42 9 4 8"/>';
+  const orbit = group();
+  orbit.innerHTML = '<circle r="97" stroke="#df91ff" stroke-width="2" stroke-dasharray="26 12"/>';
+  for (let i = 0; i < 8; i++) {
+    const star = document.createElementNS(svg.namespaceURI, "path");
+    star.setAttribute("d", "M-6 -96Q0 -96 0 -106Q0 -96 6 -96Q0 -96 0 -86Q0 -96 -6 -96");
+    star.setAttribute("fill", "#dcffff");
+    star.setAttribute("transform", "rotate(" + 45 * i + ")");
+    orbit.append(star);
+  }
+  layer.append(orbit);
+  svg.prepend(layer);
+  return {
+    draw(u: number, size: number) {
+      layer.setAttribute("opacity", String(round(size)));
+      layer.setAttribute("transform", "translate(" + center + " " + center + ") scale(" +
+        round(size * center / 110) + ") rotate(" + round(u * 210) + ")");
+      orbit.setAttribute("transform", "rotate(" + round(-u * 480) + ")");
+    },
+    dispose: () => layer.remove(),
+  };
+}
+
 export function mount2D(host: HTMLElement, pet: PetProfile, action: string): () => void {
   mounted.get(host)?.();
   const art = host.matches(".pet-art") ? host : host.querySelector<HTMLElement>(".pet-art");
@@ -103,7 +132,7 @@ export function mount2D(host: HTMLElement, pet: PetProfile, action: string): () 
   const still = motion === "Still" && action === "idle" && pose === "idle";
   const resting = action === "idle" || sleep;
   const ledge = svg.querySelector(".studio-ledge");
-  const leaving = fly || walk || flip || action === "jump" || action === "land";
+  const leaving = fly || walk || flip || action === "jump" || action === "land" || action === "portal";
   const perched = !!ledge && !leaving;
   const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   const seed = Array.from(pet.id || pet.name || "").reduce((v, char) => (v * 31 + char.charCodeAt(0)) % 997, 0) / 997;
@@ -116,7 +145,8 @@ export function mount2D(host: HTMLElement, pet: PetProfile, action: string): () 
   const body = group();
   body.append(...svg.childNodes);
   svg.append(body);
-  const root = joint(body, "root", dragon ? 110 : 130, flip ? (dragon ? 110 : 130) : (dragon ? 200 : 236));
+  const portal = action === "portal" ? openPortal(svg, dragon ? 110 : 130) : undefined;
+  const root = joint(body, "root", dragon ? 110 : 130, flip || portal ? (dragon ? 110 : 130) : (dragon ? 200 : 236));
   const head = joint(skull, "head", dragon ? 110 : 0, dragon ? 125 : 39);
   const brush = svg.querySelector(".pet-tail:not(:empty), .wyrm-tail");
   const tail = brush && joint(brush, "tail", dragon ? 125 : 23, dragon ? 174 : 110);
@@ -181,7 +211,8 @@ export function mount2D(host: HTMLElement, pet: PetProfile, action: string): () 
     const y = -lift * (flip ? 21 : 32) - 9 * bounce - 7 * surprise - (fly ? 13 + 7 * sway : 0)
       - Math.abs(step) * (run ? 6 : 3) - (land ? 23 * (1 - smooth(u / 0.32)) : 0)
       - (resting && !sleep && motion === "Float" ? 2 * (1 + breath) : 0);
-    const tuck = flip ? 0.19 * lift : 0;
+    const tuck = portal ? 0.25 * pulse(u, 0.5, 0.46) : flip ? 0.19 * lift : 0;
+    portal?.draw(u, active);
     const stretch = 0.01 * breath - 0.1 * squash - 0.07 * drowsy;
     if (!perched) root(lean - (flip ? 360 * smooth(air) : 0), 5 * step + 8 * groove, y,
       1 - tuck - stretch * 0.35, 1 - tuck + stretch);
@@ -232,6 +263,7 @@ export function mount2D(host: HTMLElement, pet: PetProfile, action: string): () 
     window.cancelAnimationFrame?.(frame);
     window.removeEventListener("pointermove", point);
     art!.removeAttribute("data-live-2d");
+    portal?.dispose();
     if (ledge && leaving) ledge.removeAttribute("visibility");
     for (const extra of body.querySelectorAll("[data-particles], [data-brow]")) extra.remove();
     for (const bone of body.querySelectorAll("[data-joint]")) bone.replaceWith(...bone.childNodes);

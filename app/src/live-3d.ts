@@ -49,7 +49,7 @@ function capabilities(doc: Metadata) {
   const morphs = doc.meshes?.flatMap(m => m.extras?.targetNames || []).map(normalized) || [];
   const names = doc.nodes?.map(n => normalized(n.name)) || [];
   const result = new Set(["idle", "stop", "curious", "think", "listen", "react", "jump",
-    "land", "wake", "sad", "happy", "backflip", "celebrate", "dance", "sleep"]);
+    "land", "wake", "sad", "happy", "backflip", "celebrate", "dance", "sleep", "portal"]);
   for (const action of ["blink", "walk", "run", "fly", "angry", "talk", "wave", "roar", "glow", "fire", "bluefire"])
     if (animations.has(action)) result.add(action);
   if (morphs.some(m => eyes.test(m))) result.add("blink");
@@ -221,7 +221,41 @@ function softwareRenderer(canvas: HTMLCanvasElement, scene: THREE.Scene, camera:
   };
 }
 
+// The rings share the view's camera controls and scene disposal, independent of model scale.
+function openPortal(root: THREE.Group) {
+  const portal = new THREE.Group(), inner = new THREE.Group(), outer = new THREE.Group();
+  const ring = (a: number, b: number, color: number, span = Math.PI * 2) =>
+    new THREE.Mesh(new THREE.RingGeometry(a, b, span < 1 ? 6 : 48, 1, 0, span),
+      new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }));
+  portal.position.z = -0.45;
+  portal.add(ring(0, 0.8, 0x271450), ring(0.8, 0.88, 0x8452ff),
+    ring(0.88, 0.9, 0xb0ffff), inner, outer);
+  inner.position.z = 0.01;
+  const arc = ring(0.74, 0.78, 0x6c91ff, 0.55);
+  const orbit = ring(0.93, 0.95, 0xdf91ff, 0.42);
+  const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.047),
+    new THREE.MeshBasicMaterial({ color: 0xdcffff }));
+  for (let i = 0; i < 8; i++) {
+    const angle = i * Math.PI / 4;
+    inner.add(arc.clone().rotateZ(angle));
+    outer.add(orbit.clone().rotateZ(angle));
+    const star = crystal.clone().rotateZ(angle + 0.6).translateX(0.94);
+    star.scale.y = 0.58;
+    outer.add(star);
+  }
+  root.parent!.add(portal);
+  return (t: number) => {
+    const size = THREE.MathUtils.smoothstep(t, 0, 0.33) * THREE.MathUtils.smoothstep(1.6 - t, 0, 0.33);
+    portal.visible = size > 0;
+    portal.scale.setScalar(size);
+    outer.rotation.z = -2.8 * t;
+    inner.rotation.z = 2.2 * t;
+    root.scale.setScalar(1 - 0.25 * Math.sin(Math.PI * Math.min(1, t / 1.6)) ** 2);
+  };
+}
+
 function animate(model: GLTF, root: THREE.Group, action: string, canvas: HTMLCanvasElement) {
+  const portal = action === "portal" ? openPortal(root) : undefined;
   const mixer = new THREE.AnimationMixer(model.scene);
   const find = (name: string) => model.animations.find(clip => normalized(clip.name) === name);
   const idle = find("idle");
@@ -258,6 +292,7 @@ function animate(model: GLTF, root: THREE.Group, action: string, canvas: HTMLCan
   const gesture = [head, hand].filter((node): node is THREE.Object3D => !!node)
     .map(node => ({ node, rotation: node.quaternion.clone() }));
   function pose(t: number, delta: number) {
+    portal?.(t);
     // Undo procedural layers before progressing the embedded animation.
     for (const joint of gesture) joint.node.quaternion.copy(joint.rotation);
     mixer.update(delta);
