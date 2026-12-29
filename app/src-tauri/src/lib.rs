@@ -1456,6 +1456,7 @@ fn desktop_builder(isolated: Option<PathBuf>) -> tauri::Builder<tauri::Wry> {
             pet_desktop::pet_desktop_settings,
             pet_desktop::pet_desktop_update,
             pet_desktop::pet_desktop_step,
+            pet_desktop::pet_desktop_behind,
             list_companions,
             active_companion,
             save_companion,

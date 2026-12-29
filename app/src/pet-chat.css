@@ -80,6 +80,13 @@
 .bean-pet-chat .pet-preferences input { width: 52%; accent-color: var(--pc-gold); margin-left: auto; }
 .bean-pet-chat .pet-preferences output { min-width: 28px; }
 .bean-pet-chat .pet-chat-actions { justify-content: space-between; }
+.bean-pet-chat [data-agent-task] { flex-wrap: wrap; margin: 0 0 6px; }
+.bean-pet-chat [data-agent-task] > span { flex: 1 1 120px; }
+.bean-pet-chat [data-agent-task] form { width: 100%; display: flex; gap: 6px; }
+.bean-pet-chat [data-agent-task] form input {
+  min-width: 0; flex: 1; padding: 6px 8px; background: #252b29; color: inherit;
+  font: inherit; border: 1px solid #59615e; border-radius: 7px;
+}
 .bean-pet-chat .pc-check {
   margin: 12px 0;
   padding: 10px;

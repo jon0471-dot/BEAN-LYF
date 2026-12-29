@@ -14,13 +14,13 @@ use windows::{
 const MAX_WINDOWS: usize = 40;
 const FAILED: &str = "Windows could not capture the primary display.";
 
-fn title(hwnd: HWND) -> String {
+pub(super) fn title(hwnd: HWND) -> String {
     let mut text = [0u16; 257];
     let count = unsafe { GetWindowTextW(hwnd, &mut text) } as usize;
     String::from_utf16_lossy(&text[..count]).replace(['\r', '\n', '\t'], " ")
 }
 
-pub(super) fn windows(session: &Session<'_>) -> Result<Report, String> {
+fn visible_windows(session: &Session<'_>) -> Result<Vec<HWND>, String> {
     unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {
         // EnumWindows is synchronous and never retains this stack pointer.
         let handles = unsafe { &mut *(data.0 as *mut Vec<HWND>) };
@@ -34,10 +34,6 @@ pub(super) fn windows(session: &Session<'_>) -> Result<Report, String> {
         BOOL(1)
     }
     session.check()?;
-    let active = unsafe { GetForegroundWindow() };
-    if active.is_invalid() {
-        return Err("Windows has no active window.".into());
-    }
     let mut handles = Vec::<HWND>::with_capacity(MAX_WINDOWS);
     unsafe {
         EnumWindows(
@@ -47,6 +43,53 @@ pub(super) fn windows(session: &Session<'_>) -> Result<Report, String> {
     }
     .map_err(|_| "Windows could not list the visible windows.")?;
     session.check()?;
+    if handles.len() >= MAX_WINDOWS {
+        return Err(
+            "Too many visible windows to identify a unique target. Close unused windows first."
+                .into(),
+        );
+    }
+    Ok(handles)
+}
+
+pub(super) fn switch_to(name: &str, session: &Session<'_>) -> Result<Report, String> {
+    let matching: Vec<_> = visible_windows(session)?
+        .into_iter()
+        .filter(|h| title(*h).eq_ignore_ascii_case(name))
+        .collect();
+    let &[window] = matching.as_slice() else {
+        return Err(
+            "Use the complete title of one visible window. Ask which windows are open first."
+                .into(),
+        );
+    };
+    super::control::eligible(window)?;
+    let pid = super::process_of(window);
+    session.check()?;
+    if pid == 0 || !title(window).eq_ignore_ascii_case(name) {
+        return Err("The window changed before activation.".into());
+    }
+    if !unsafe { SetForegroundWindow(window) }.as_bool() {
+        return Err("Windows declined the switch. Bring the app forward manually.".into());
+    }
+    session.wait()?;
+    if unsafe { GetForegroundWindow() } != window
+        || super::process_of(window) != pid
+        || !title(window).eq_ignore_ascii_case(name)
+    {
+        return Err("Windows did not confirm the requested foreground window.".into());
+    }
+    Ok(Report::verified(
+        "The requested window is in the foreground.",
+    ))
+}
+
+pub(super) fn windows(session: &Session<'_>) -> Result<Report, String> {
+    let active = unsafe { GetForegroundWindow() };
+    if active.is_invalid() {
+        return Err("Windows has no active window.".into());
+    }
+    let handles = visible_windows(session)?;
     let mut lines = vec![format!("Active · {}", title(active))];
     for hwnd in handles {
         session.check()?;
@@ -201,8 +244,70 @@ pub(super) fn screen(session: &Session<'_>) -> Result<Report, String> {
     })
 }
 
+fn changed_pixels(before: &[u8], after: &[u8]) -> Result<usize, String> {
+    if before.len() != after.len() || before.is_empty() || !before.len().is_multiple_of(4) {
+        return Err("The display changed size during observation.".into());
+    }
+    Ok(before
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(after.as_chunks::<4>().0)
+        .filter(|(a, b)| (0..3).any(|i| a[i].abs_diff(b[i]) > 16))
+        .count())
+}
+
+pub(super) fn watch(session: &Session<'_>) -> Result<Report, String> {
+    use std::time::{Duration, Instant};
+    let dimensions = || unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    let source = dimensions();
+    preview_size(source.0, source.1)?;
+    let scale = (320. / f64::from(source.0))
+        .min(180. / f64::from(source.1))
+        .min(1.);
+    let size = (
+        (f64::from(source.0) * scale).round() as i32,
+        (f64::from(source.1) * scale).round() as i32,
+    );
+    if size.0 < 1 || size.1 < 1 {
+        return Err(FAILED.into());
+    }
+    let mut previous = capture(session, source, size)?;
+    let mut summary = vec!["Primary display · changed pixels between samples".to_string()];
+    for second in 1..=5 {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(1) {
+            session.wait()?;
+        }
+        if dimensions() != source {
+            return Err("Display layout changed. Observation stopped.".into());
+        }
+        let next = capture(session, source, size)?;
+        let count = changed_pixels(&previous, &next)?;
+        summary.push(format!(
+            "{second} s · {:.1}%",
+            400. * count as f64 / previous.len() as f64
+        ));
+        previous = next;
+    }
+    session.check()?;
+    Ok(Report {
+        text: Some(summary.join("\n")),
+        ..Report::verified(
+            "Compared six local samples. Pixel changes do not prove that a task succeeded.",
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn change_summary_counts_colour_changes_only() {
+        let a = [0, 10, 20, 5, 90, 70, 50, 0];
+        let b = [1, 11, 21, 255, 90, 70, 80, 1];
+        assert_eq!(super::changed_pixels(&a, &b).unwrap(), 1);
+        assert!(super::changed_pixels(&a, &b[..4]).is_err());
+    }
     use super::*;
     #[test]
     fn preview_is_bounded_and_converts_win32_colour_without_capturing_anything() {

@@ -116,6 +116,23 @@ test("speech uses a fallback jaw until the existing audio clock supplies visemes
   assert.doesNotMatch(pose("mouth"), /scale\(1 1\)/);
 });
 
+test("magic portal opens behind the pet, turns, closes and releases the effect", t => {
+  const { parseMoves, oneShots, host, start, tick } = scene(t);
+  assert.deepEqual(Array.from(parseMoves("Make a little magic portal.", "Kit")), ["portal"]);
+  assert.ok(oneShots.has("portal"));
+  const { dispose } = start(fox, "portal");
+  const layer = host.querySelector('[data-particles="portal"]');
+  tick(400);
+  assert.equal(layer.getAttribute("opacity"), "1");
+  const frame = layer.outerHTML;
+  tick(800);
+  assert.notEqual(layer.outerHTML, frame);
+  tick(1600);
+  assert.equal(layer.getAttribute("opacity"), "0");
+  dispose();
+  assert.equal(layer.isConnected, false);
+});
+
 test("mouth effects stay anchored, change over time and disappear after each gesture", (t) => {
   const { host, start, tick } = scene(t);
   for (const action of ["fire", "bluefire", "roar"]) {

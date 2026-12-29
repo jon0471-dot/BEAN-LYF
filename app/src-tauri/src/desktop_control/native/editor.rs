@@ -18,9 +18,9 @@ const MAX_DOCUMENT: usize = 32_768;
 const MAX_VISIBLE: usize = 2048;
 const UNAVAILABLE: &str = "Notepad accessibility data unavailable. No fallback to global input.";
 
-struct Apartment;
+pub(super) struct Apartment;
 impl Apartment {
-    fn begin() -> WinResult<Self> {
+    pub(super) fn begin() -> WinResult<Self> {
         unsafe {
             CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
         }
@@ -35,7 +35,7 @@ impl Drop for Apartment {
     }
 }
 
-fn automation() -> WinResult<IUIAutomation2> {
+pub(super) fn automation() -> WinResult<IUIAutomation2> {
     unsafe {
         let automation: IUIAutomation2 =
             CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)?;
@@ -340,7 +340,11 @@ impl Editor {
     }
 }
 
-fn visible_control(element: &IUIAutomationElement, root: HWND, pid: u32) -> Result<RECT, String> {
+pub(super) fn visible_control(
+    element: &IUIAutomationElement,
+    root: HWND,
+    pid: u32,
+) -> Result<RECT, String> {
     let bounds = unsafe { element.CurrentBoundingRectangle() }.map_err(|_| UNAVAILABLE)?;
     let center = POINT {
         x: bounds.left.midpoint(bounds.right),

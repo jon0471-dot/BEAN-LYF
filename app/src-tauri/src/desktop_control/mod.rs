@@ -9,6 +9,8 @@ use std::sync::{
 };
 use tauri::{Emitter, WebviewWindow};
 pub(crate) mod plan;
+mod selector;
+use selector::Selector;
 
 #[cfg(windows)]
 mod native;
@@ -32,6 +34,11 @@ enum Application {
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 enum Action {
+    InspectControl,
+    ShowControl,
+    UseControl,
+    WatchScreen,
+    SwitchWindow,
     Windows,
     Screen,
     GuideExport,
@@ -51,15 +58,26 @@ enum Action {
 impl Action {
     fn mode(self) -> &'static str {
         match self {
-            Self::Observe | Self::Screen | Self::Windows => "Observe",
-            Self::GuideFile | Self::GuideExport => "Guide",
+            Self::Observe
+            | Self::Screen
+            | Self::Windows
+            | Self::InspectControl
+            | Self::WatchScreen => "Observe",
+            Self::GuideFile | Self::GuideExport | Self::ShowControl => "Guide",
             _ => "Assist",
         }
     }
 
     fn application(self) -> Application {
         match self {
-            Self::Screen | Self::Windows | Self::GuideExport => Application::Desktop,
+            Self::Screen
+            | Self::Windows
+            | Self::GuideExport
+            | Self::InspectControl
+            | Self::ShowControl
+            | Self::UseControl
+            | Self::WatchScreen
+            | Self::SwitchWindow => Application::Desktop,
             Self::OpenBlender => Application::Blender,
             _ => Application::Notepad,
         }
@@ -77,6 +95,8 @@ impl Action {
 #[derive(Serialize)]
 pub(super) struct Report {
     summary: &'static str,
+    #[serde(rename = "deliveryOnly")]
+    delivery_only: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -91,6 +111,20 @@ impl Request {
             return Err("This action is not available for the requested application.".into());
         }
         match (&self.app, self.action, &self.text) {
+            (
+                _,
+                Action::InspectControl
+                | Action::ShowControl
+                | Action::UseControl
+                | Action::SwitchWindow,
+                _,
+            ) => {
+                let selector = Selector::parse(self.text.as_deref().unwrap_or(""))?;
+                if selector.action() != self.action {
+                    return Err("Action mode does not match the request.".into());
+                }
+                Ok(())
+            }
             (Application::Notepad, Action::Append, Some(text))
                 if !text.is_empty()
                     && text.chars().count() <= 512
@@ -114,6 +148,11 @@ impl Request {
             Action::Screen => "Capture the primary display ONCE, including visible private information. Show a reduced preview locally for up to one minute. Nothing is saved or sent to AI.",
             Action::GuideExport => "Switch to the intended app within three seconds of approval. Inspect the foreground window’s accessibility controls to point to a single Export button. This cannot click or export.",
             Action::OpenBlender => "Launch the only Blender installation in Program Files / Blender Foundation, without opening a file. Automatic Python execution will be disabled.",
+            Action::WatchScreen=>"Compare six reduced snapshots of your primary display over five seconds. Only a local change summary is shown. No images are saved.",
+            Action::SwitchWindow=>"Bring one visible application with this exact window title to the foreground.",
+            Action::InspectControl=>"Read visible accessible control names in the app you select over the next 3 seconds. No values are read.",
+            Action::ShowControl=>"Point to a named control in the app you select over the next 3 seconds. No click will occur.",
+            Action::UseControl=>"Select the intended app within 3 seconds after approving. You must confirm the target window and exact action again before it runs.",
             Action::Open => "Launch Windows Notepad if no Notepad window is open.",
             Action::Focus => "Bring the only Notepad window to the foreground.",
             Action::GuideFile => "Locate the File menu using accessibility data and point to it for three seconds without opening it.",
@@ -128,7 +167,15 @@ impl Request {
         let content = self
             .text
             .as_deref()
-            .map(|s| format!("\n\nText (escaped): {s:?}"))
+            .map(|s| {
+                if self.app == Application::Desktop {
+                    Selector::parse(s)
+                        .map(|target| format!("\n\n{}", target.describe()))
+                        .unwrap_or_default()
+                } else {
+                    format!("\n\nText (escaped): {s:?}")
+                }
+            })
             .unwrap_or_default();
         let scope = if self.app == Application::Notepad {
             "Only one visible, verified Windows Notepad may be targeted. It may be brought to the foreground.\n"

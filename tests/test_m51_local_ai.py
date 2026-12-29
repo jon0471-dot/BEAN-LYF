@@ -158,6 +158,10 @@ class LlamaServerAdapterTests(unittest.IsolatedAsyncioTestCase):
                 second = _ModelProcessLock.acquire(model)
                 second.release()
 
+    def test_server_environment_preserves_windows_system_root_and_excludes_secrets(self) -> None:
+        with mock.patch.dict(os.environ, {"SYSTEMROOT": r"C:\Windows", "PRIVATE_TOKEN": "excluded"}, clear=True):
+            self.assertEqual(LlamaCppServerBackend._minimal_environment(), {"SYSTEMROOT": r"C:\Windows"})
+
     @unittest.skipUnless(os.environ.get("BEAN_LLAMA_CPP_SERVER"), "pinned llama-server integration executable not configured")
     async def test_real_server_model_load_failure_is_reaped_and_restartable(self) -> None:
         """Negative real-process check only: the synthetic header is not inferable."""

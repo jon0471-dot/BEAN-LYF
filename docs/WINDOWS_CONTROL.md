@@ -1,5 +1,25 @@
 # Windows controls and local recovery
 
+## Use the companion in another application
+
+Open the floating pet's chat. After approval, switch to your intended window within three seconds. Leave the keyboard and pointer still while the step runs. Assist actions on named controls require a second native prompt showing the window title, process ID, control and operation. Review any text to be entered and the consequences of pressing a button before approving. A field edit replaces the entire value.
+
+| Mode | Try saying | Expected behavior |
+| --- | --- | --- |
+| Observe | “List visible controls” or “Inspect the Zoom slider” | Show accessible names and roles in the local preview. Password fields are excluded. |
+| Observe | “Capture my screen” or “Watch my screen for changes” | Preview the primary screen once or compare six reduced samples over five seconds. Changes alone cannot prove task success. |
+| Guide | “Show me where the Zoom button is” | Outline the unique visible control and show a pointer. No click. |
+| Assist | “Click it for me” | Reuse the last guided name for this pet for up to a minute. Select and approve the application again. |
+| Assist | “Select the Blue item”, “Expand the View menu”, “Toggle the Grid checkbox” | Request the matching accessibility operation and verify its reported state. |
+| Assist | “Enter \"Pip\" into the Search field”, “Press Ctrl+A in the Search field” | Replace a writable value or use a focused native edit control. Ctrl+Z requests that control's undo. |
+| Assist | “Move the pointer to the Zoom slider”, “Double click the Blue item”, “Right click the Blue item” | Resolve the accessible control again before moving the pointer or sending targeted messages. |
+| Assist | “Drag the Blue item to the Red item” | Require two unique targets on one native client surface. |
+| Assist | “Switch to window \"Image editor\"” | Use the full title of one visible window. |
+
+The agent rejects ambiguous names, unavailable accessibility providers, elevated processes, shells and protected system windows. Support depends on the application's accessibility implementation. Named steps cannot be mixed with the Notepad workflow. If only input delivery can be confirmed, the agent stops before the next step and records the unverified effect. Check that app before continuing.
+
+Use Pause, Resume, Stop or Escape. During a task, type “Wait” or “Don't click that” in the task controls. Entering a revised instruction stops the previous task and leaves the new instruction as a draft for review. Manual input after target selection may interrupt the operation first. Approval cannot be reused. Earlier changes can remain.
+
 ## Preview a Notepad plan
 
 Use the plan field on Desktop actions to preview up to five English steps. Try `Open Notepad then append "Hello" then save a copy`. The parser recognizes a fixed set of phrases, and the quoted text stays literal. Reviewing the plan grants no access. Starting it brings up one native prompt per action. The app holds the original process handle and checks the target window and process again at every step. A denial, changed target, verification failure or interruption stops the sequence. Previous edits remain in place. Close is restricted to a final step on a saved document and is excluded after Append.
@@ -24,7 +44,7 @@ Only one desktop operation can be active. A second request is rejected. The appl
 
 Full-document operations support up to 32,768 UTF-16 units. The inspection budget is 128 accessibility controls. The eight-second session starts after consent. UI Automation calls use 750 ms connection and transaction timeouts and editor messages use a 500 ms timeout. These checks are cooperative. A blocked OS call or disk write may delay the response.
 
-The desktop command accepts a fixed application and action list. It has no shell, external path, arbitrary window handle, global typing or screenshot interface. It reads accessibility text and sends targeted editor messages. Text returned by Read visible text stays in the UI until cleared or navigation. The local activity log records action and outcome without document text, window titles or exported paths. The exported text file remains on disk.
+The Notepad workflow uses a fixed action list, accessibility text and targeted editor messages. Text returned by Read visible text stays in the UI until cleared or navigation. The local activity log records action and outcome without document text, window titles or exported paths. The exported text file remains on disk.
 
 ## Restore a separate database copy
 

@@ -1,13 +1,15 @@
-//! No global keystrokes, clipboard, shell or arbitrary window handles. Only the
-//! system or installed Store Notepad may receive a targeted message.
+//! Desktop targets are resolved locally. Every operation has native consent.
+//! No global keystrokes, clipboard, shell or caller-provided window handles.
 
 mod blender;
+mod control;
 mod editor;
 mod indicator;
 mod observation;
+mod pointer;
 mod target;
 
-use super::{Action, Operation, Report, Request};
+use super::{Action, Operation, Report, Request, Selector};
 use std::{
     fs,
     path::Path,
@@ -16,6 +18,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use target::owner as process_of;
 use target::Target;
 use windows::{
     core::{w, BOOL, HSTRING},
@@ -30,9 +33,17 @@ use windows::{
 };
 
 impl Report {
+    fn delivered(summary: &'static str) -> Self {
+        Self {
+            delivery_only: true,
+            ..Self::verified(summary)
+        }
+    }
+
     fn verified(summary: &'static str) -> Self {
         Self {
             summary,
+            delivery_only: false,
             text: None,
             path: None,
             snapshot: None,
@@ -62,6 +73,8 @@ fn check_input(approved: u32, current: u32, until: Instant) -> Result<(), String
 }
 
 struct Session<'a> {
+    selected: Option<HWND>,
+    selected_pid: u32,
     input: u32,
     operation: &'a Operation,
     permission_epoch: usize,
@@ -71,6 +84,15 @@ struct Session<'a> {
 impl Session<'_> {
     fn check(&self) -> Result<(), String> {
         self.operation.check()?;
+        if let Some(selected) = self.selected {
+            if unsafe { GetForegroundWindow() } != selected
+                || process_of(selected) != self.selected_pid
+            {
+                return Err(
+                    "The foreground application changed. No further steps will run.".into(),
+                );
+            }
+        }
         if self.operation.0.pause_epoch.load(Ordering::Acquire) != self.permission_epoch {
             // Never replay a possibly delivered action after pausing. At permission
             // boundaries the worker can safely wait and ask for renewed consent.
@@ -111,9 +133,9 @@ unsafe extern "system" fn dismiss_prompt(hwnd: HWND, _: LPARAM) -> BOOL {
     BOOL(1)
 }
 
-fn approve(request: &Request, operation: &Operation) -> Result<usize, String> {
+fn approve(prompt: &str, operation: &Operation) -> Result<usize, String> {
     let worker = unsafe { GetCurrentThreadId() };
-    let message = HSTRING::from(request.prompt());
+    let message = HSTRING::from(prompt);
     loop {
         let epoch = operation.permission_epoch()?;
         let (done, pending) = mpsc::channel::<()>();
@@ -164,19 +186,53 @@ pub(super) fn run(
     continuity: &mut Continuity,
 ) -> Result<Report, String> {
     // Consent comes from native Windows UI, never a boolean supplied by AI or the webview.
-    let permission_epoch = approve(&request, operation)?;
+    let mut permission_epoch = approve(&request.prompt(), operation)?;
     operation.check()?;
     let _indicator = indicator::Indicator::show(operation.0.stop.clone(), request.action)?;
-    if request.action == Action::GuideExport {
+    let targeted = matches!(
+        request.action,
+        Action::GuideExport | Action::UseControl | Action::ShowControl | Action::InspectControl
+    );
+    if targeted {
         // Only this preparation period permits input so the user can pick the
         // intended foreground app. No observation takes place until it ends.
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(3) {
             operation.check()?;
+            if operation.0.pause_epoch.load(Ordering::Acquire) != permission_epoch {
+                return Err("Target selection interrupted. Choose the application again.".into());
+            }
             thread::sleep(Duration::from_millis(30));
         }
     }
+    let selected = targeted.then(|| unsafe { GetForegroundWindow() });
+    let selected_pid = selected.map(process_of).unwrap_or_default();
+    if let Some(handle) = selected {
+        control::eligible(handle)?;
+        if selected_pid == 0 {
+            return Err("Cannot verify the selected application.".into());
+        }
+        if request.action == Action::UseControl {
+            let title = observation::title(handle);
+            if title.trim().is_empty() || title.chars().count() >= 256 {
+                return Err("Choose a window with a clear title.".into());
+            }
+            let selector = Selector::parse(request.text.as_deref().unwrap_or_default())?;
+            let message=format!("Assist · Selected application (PID {selected_pid})\nWindow: {title:?}\n\n{}\n\nThis can change the application's data. Review the window and control before approving. Allow this action once?",selector.describe());
+            let confirmed = approve(&message, operation)?;
+            if confirmed != permission_epoch
+                || title != observation::title(handle)
+                || selected_pid != process_of(handle)
+            {
+                return Err("The approved window changed. Select a target again.".into());
+            }
+            permission_epoch = confirmed;
+            control::eligible(handle)?;
+        }
+    }
     let session = Session {
+        selected,
+        selected_pid,
         input: last_input()?,
         operation,
         permission_epoch,
@@ -184,6 +240,21 @@ pub(super) fn run(
     };
     session.check()?;
     match request.action {
+        Action::WatchScreen => return observation::watch(&session),
+        Action::UseControl
+        | Action::ShowControl
+        | Action::InspectControl
+        | Action::SwitchWindow => {
+            let selector = Selector::parse(request.text.as_deref().unwrap_or_default())?;
+            let verb = selector.verb.as_str();
+            return match verb {
+                "window" => observation::switch_to(&selector.name, &session),
+                "pointer" | "doubleClick" | "rightClick" | "drag" | "shortcut" => {
+                    pointer::run(verb, &selector.name, &selector.value, &session)
+                }
+                _ => control::run(verb, &selector.name, &selector.value, &session),
+            };
+        }
         Action::Windows => return observation::windows(&session),
         Action::Screen => return observation::screen(&session),
         Action::GuideExport => return editor::guide_export(&session),

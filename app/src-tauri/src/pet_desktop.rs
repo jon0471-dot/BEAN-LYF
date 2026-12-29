@@ -18,6 +18,8 @@ use tauri::{
 };
 
 #[cfg(windows)]
+mod depth;
+#[cfg(windows)]
 mod startup;
 #[cfg(windows)]
 pub(crate) use startup::model_registry;
@@ -245,6 +247,31 @@ pub(crate) fn pet_desktop_step(
 #[tauri::command]
 pub(crate) fn pet_desktop_step() -> Result<(), String> {
     Err("Desktop movement requires Windows.".into())
+}
+
+#[tauri::command]
+pub(crate) async fn pet_desktop_behind(
+    window: tauri::WebviewWindow,
+    stop: bool,
+) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        if window.label() != "companion" {
+            return Err("Open the desktop pet first.".into());
+        }
+        if stop {
+            depth::stop();
+            return Ok(());
+        }
+        tauri::async_runtime::spawn_blocking(move || depth::fly(&window))
+            .await
+            .map_err(|_| "Depth change interrupted.")?
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, stop);
+        Err("Desktop movement requires Windows.".into())
+    }
 }
 
 #[cfg(not(windows))]
