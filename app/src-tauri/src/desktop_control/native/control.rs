@@ -477,18 +477,34 @@ pub(super) fn map_window(session: &Session<'_>, title: &str) -> Result<Report, S
         }
         Ok(markers)
     };
+    checked_map(stable, measure, || {
+        observation::snapshot_crop(session, crop)
+    })
+}
+
+fn checked_map(
+    stable: impl Fn() -> Result<(), String>,
+    measure: impl Fn() -> Result<Vec<Marker>, String>,
+    capture: impl FnOnce() -> Result<String, String>,
+) -> Result<Report, String> {
     let markers = measure()?;
     if markers.is_empty() {
         return Err("No named controls were visible in the selected window.".into());
     }
     stable()?;
-    let snapshot = observation::snapshot_crop(session, crop)?;
+    let snapshot = capture()?;
     stable()?;
     if markers != measure()? {
         return Err(CHANGED.into());
     }
     stable()?;
-    Ok(Report{markers,snapshot:Some(snapshot),..Report::verified("Mapped up to 48 controls on one local window preview. Overlapping windows may obscure them.")})
+    Ok(Report {
+        markers,
+        snapshot:Some(snapshot),
+        ..Report::verified(
+            "Mapped up to 48 controls on one local window preview. Overlapping windows may obscure them."
+        )
+    })
 }
 
 fn moved(before: f64, after: f64, down: bool) -> bool {
@@ -677,6 +693,126 @@ pub(super) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn private_map_pixels_align_with_clipped_controls_after_scaling() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let rect = |left, top, right, bottom| RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let crop = rect(-768, -96, 1792, 160);
+        let measure = || {
+            Ok(vec![
+                marker(
+                    crop,
+                    rect(-960, -128, -448, -32),
+                    "Private item",
+                    "Button",
+                    true,
+                )
+                .unwrap(),
+                marker(crop, rect(0, 0, 512, 64), "Private folder", "Menu", false).unwrap(),
+            ])
+        };
+        let report = checked_map(
+            || Ok(()),
+            measure,
+            || observation::fixture::snapshot(crop, || Ok(())),
+        )
+        .unwrap();
+        let value = serde_json::to_value(&report).unwrap();
+        assert!(!report.summary.contains("Private"));
+        assert!(value.get("text").is_none() && value.get("path").is_none());
+        assert_eq!(value["markers"][0]["name"], "Private item");
+        let image = STANDARD
+            .decode(value["snapshot"].as_str().unwrap())
+            .unwrap();
+        let mut reader = png::Decoder::new(&image[..]).read_info().unwrap();
+        let mut rgba = vec![0; reader.output_buffer_size()];
+        let frame = reader.next_frame(&mut rgba).unwrap();
+        assert_eq!((frame.width, frame.height), (1280, 128));
+        assert_eq!(frame.color_type, png::ColorType::Rgba);
+        let boxes: Vec<_> = report
+            .markers
+            .iter()
+            .map(|m| {
+                let x = |v: f64| (v * frame.width as f64 / 100.).round() as usize;
+                let y = |v: f64| (v * frame.height as f64 / 100.).round() as usize;
+                (x(m.x)..x(m.x + m.w), y(m.y)..y(m.y + m.h))
+            })
+            .collect();
+        for (i, pixel) in rgba.as_chunks::<4>().0.iter().enumerate() {
+            let hit =
+                |k: usize| boxes[k].0.contains(&(i % 1280)) && boxes[k].1.contains(&(i / 1280));
+            let color = if hit(0) {
+                [224, 52, 18, 255]
+            } else if hit(1) {
+                [33, 123, 216, 255]
+            } else {
+                [16, 32, 48, 255]
+            };
+            assert_eq!(*pixel, color, "mismatch at pixel {i}");
+        }
+    }
+
+    #[test]
+    fn interrupted_or_changed_map_never_returns_a_private_preview() {
+        use std::cell::Cell;
+        let crop = RECT {
+            left: -768,
+            top: -96,
+            right: 1792,
+            bottom: 160,
+        };
+        let enabled = Cell::new(true);
+        let measure = || {
+            Ok(vec![marker(
+                crop,
+                crop,
+                "Private item",
+                "Button",
+                enabled.get(),
+            )
+            .unwrap()])
+        };
+        assert!(checked_map(
+            || Ok(()),
+            || Ok(vec![]),
+            || panic!("no capture without controls")
+        )
+        .is_err());
+        let changed = checked_map(
+            || Ok(()),
+            measure,
+            || {
+                let image = observation::fixture::snapshot(crop, || Ok(()))?;
+                enabled.set(false);
+                Ok(image)
+            },
+        );
+        assert_eq!(changed.err().as_deref(), Some(CHANGED));
+        for stop_at in 1..=3 {
+            let checks = Cell::new(0);
+            let stopped = checked_map(
+                || Ok(()),
+                measure,
+                || {
+                    observation::fixture::snapshot(crop, || {
+                        checks.set(checks.get() + 1);
+                        if checks.get() == stop_at {
+                            Err("Stopped".into())
+                        } else {
+                            Ok(())
+                        }
+                    })
+                },
+            );
+            assert_eq!(stopped.err().as_deref(), Some("Stopped"));
+        }
+    }
 
     #[test]
     fn control_map_clips_cross_monitor_bounds_and_serializes_percentages() {

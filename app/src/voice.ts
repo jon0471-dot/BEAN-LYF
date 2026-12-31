@@ -5,7 +5,7 @@ const pcmRate = 16_000;
 const maxSeconds = 30;
 const maxBytes = pcmRate * 2 * maxSeconds;
 const levelBytes = pcmRate * 2 * 80 / 1000;
-interface Transcript { text: string; language: string }
+interface Transcript { text: string; language: string; gestureSuggestion?: string }
 
 function encode(bytes: Uint8Array): string {
   const parts: string[] = [];
@@ -25,6 +25,8 @@ export interface VoiceUi {
   meterOnly?: boolean;
   /** Provisional local recognition for display only, never dispatched as a command. */
   partial?: (text:string)=>void;
+  /** Optional, review-only gesture candidate for a final manual pet recording. */
+  gestureHints?: boolean;
   handsFree?: boolean;
   requestId?: string;
 }
@@ -226,6 +228,7 @@ export async function dictate(language: string, signal: AbortSignal, ui: VoiceUi
   signal.throwIfAborted();
   return audioStep(signal, () => invoke<Transcript>("voice_transcribe", {
     pcmBase64: encode(pcm.subarray(0, offset)), language, requestId: ui.requestId,
+    ...(ui.gestureHints ? { gestureHints: true } : {}),
   }));
 }
 

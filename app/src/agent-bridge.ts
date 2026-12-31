@@ -25,7 +25,7 @@ interface Marker {
 interface Context {
   petId: string;
   expires: number;
-  guide: "file" | "export" | "notepad" | "control";
+  guide: "file" | "export" | "notepad" | "control" | "field";
   name?: string;
 }
 
@@ -40,10 +40,10 @@ export function controlAgent(action: Control): boolean {
   return true;
 }
 
-export function resetAgentContext() {
+export function resetAgentContext(stopTask = true) {
   context = undefined;
   clearPreview?.();
-  controlAgent("stop");
+  if (stopTask) controlAgent("stop");
 }
 
 // These are owner utterances only. Model replies, window titles and document
@@ -139,6 +139,12 @@ function namedGoal(input: string): string | null {
     /^(?:switch to|activate|focus|bring forward) (?:the )?(?:window (?:named )?)?["“]([^"”]+)["”](?: window)?$/i,
   );
   if (window && !/(?:button|field|control|tab|menu)$/i.test(input)) return make("window", window[1]);
+  // Redirect to an existing, exactly titled window. Never replay the previous
+  // action in the new application or launch a program inferred from a title.
+  const redirect = input.match(
+    /^use (?:the )?(?:window (?:named )?)?(?:["“]([^"”]+)["”]|(Premiere Pro|Adobe Premiere Pro|Blender|Notepad|DaVinci Resolve))(?: window)? instead$/i,
+  );
+  if (redirect) return make("window", redirect[1] || redirect[2]);
   const type = input.match(/^(?:type|enter|write) ["“]([^"”]+)["”] (?:in|into) (.+)$/i);
   if (type) {
     const name = label(type[2]);
@@ -436,8 +442,20 @@ export async function agentCommand(
   const previousContext = context?.petId === petId && context.expires > Date.now() ? context : undefined;
   const previous = previousContext?.guide;
   context = undefined;
+  if (/^undo (?:that|(?:the |your )?last (?:action|edit|change))$/i.test(normalized)) {
+    if (previous !== "field" || !previousContext?.name || !isTauri()) return unsupported;
+    // This is the selected control's own undo stack. Never imply that it
+    // tracks our edits or send Ctrl+Z to an arbitrary foreground window.
+    const name = previousContext.name;
+    if (!window.confirm(
+      "Request Undo in the field “" + name + "”? Windows can undo only its most recent edit. " +
+      "Cancel if you changed the field since my edit. Check the window and field before approving in Windows.",
+    )) return "Undo cancelled.";
+    signal.throwIfAborted();
+    return executeGoal("control " + JSON.stringify({ verb: "shortcut", name, value: "undo" }), signal, petId, state);
+  }
   const followup = /^(?:click|open) (?:it|that)$/i.test(normalized);
-  if (followup && previous !== "file" && !previousContext?.name)
+  if (followup && (previous === "field" || (previous !== "file" && !previousContext?.name)))
     return "Ask me to point to a specific control first.";
   const goal = followup
     ? previous === "file"
@@ -579,6 +597,8 @@ async function executeGoal(
       const entry = JSON.parse(goal.slice(8));
       if (entry.verb === "guide")
         context = { petId, expires: Date.now() + 60_000, guide: "control", name: entry.name };
+      else if (entry.verb === "type" && !report.deliveryOnly && preview.modes[0] === "Assist")
+        context = { petId, expires: Date.now() + 60_000, guide: "field", name: entry.name };
     } else if (goal.endsWith("show file menu") || goal === "show export button" || goal.includes("notepad")) {
       context = {
         petId,

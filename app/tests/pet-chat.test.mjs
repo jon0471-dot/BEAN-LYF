@@ -319,6 +319,69 @@ test("a reviewed voice draft sends only the correction to this pet and protects 
   assert.equal(get("[data-discard-voice]").hidden, true);
 });
 
+for (const [language, text, gestureSuggestion, meaning] of [
+  ["ta", "Wrong words", "கை அசை", "Wave"],
+  ["hi", "", "कूदो", "Jump"],
+  ["en", "done", "dance pannu", "Dance"],
+  ["auto", "why", "wake up", "wake up"],
+]) {
+  test("a manual " + language + " gesture hint stays reversible and requires Send", async t => {
+    const accepted = [];
+    const live = { command: async value => { accepted.push(value); return "Rendered."; }, reset(){}, cancel(){} };
+    const audio = {
+      async dictate(_, signal, ui) {
+        assert.equal(ui.gestureHints, true);
+        return { language, text, gestureSuggestion };
+      },
+      async speak() {},
+    };
+    const { get } = await chat(t, { live, audio, voice:true, config:{language,voiceSend:"send"} });
+    const hint = get("[data-gesture-hint]"), draft = get("textarea");
+    get("[data-mic]").click();
+    await tick();
+    assert.equal(draft.value, text);
+    assert.equal(hint.hidden, false);
+    assert.ok(hint.textContent.includes(meaning));
+    hint.click();
+    assert.equal(draft.value, gestureSuggestion);
+    hint.click();
+    assert.equal(draft.value, text);
+    hint.click();
+    assert.deepEqual(accepted, []);
+    get("[data-send]").click();
+    await tick();
+    assert.deepEqual(accepted, [gestureSuggestion]);
+    assert.equal(hint.hidden, true);
+    assert.equal(hint.textContent, "");
+  });
+}
+
+test("edits and discard clear acoustic suggestions and arbitrary candidates are never offered", async t => {
+  const accepted = [];
+  const live = {command:async text => {accepted.push(text); return "Rendered.";}, reset(){}, cancel(){}};
+  let gestureSuggestion = "open a file";
+  const audio = {async dictate() {return {language:"en", text:"jump", gestureSuggestion};}, async speak(){}};
+  const { get } = await chat(t, {live, audio, voice:true, config:{voiceSend:"send"}});
+  const hint = get("[data-gesture-hint]");
+  get("[data-mic]").click();
+  await tick();
+  assert.equal(hint.hidden, true);
+  get("[data-discard-voice]").click();
+  gestureSuggestion = "wave";
+  get("[data-mic]").click();
+  await tick();
+  assert.equal(hint.hidden, false);
+  get("textarea").value = "edited";
+  get("textarea").oninput();
+  assert.equal(hint.hidden, true);
+  hint.click();
+  assert.equal(get("textarea").value, "edited");
+  get("[data-discard-voice]").click();
+  assert.equal(hint.textContent, "");
+  assert.equal(get("textarea").value, "");
+  assert.deepEqual(accepted, []);
+});
+
 test("incompatible recognition stays editable even in immediate mode and corrections wait for Send", async t => {
   const accepted = [];
   const live = { command: async text => { accepted.push(text); return "Rendered."; }, reset(){}, cancel(){} };

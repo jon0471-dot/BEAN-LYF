@@ -87,6 +87,7 @@ const panelMarkup = `
   <footer>
     <label class="pc-wake" hidden><input type="checkbox" data-wake> Listen for my pet’s name in this chat</label>
     <button type="button" data-discard-voice hidden>Discard</button>
+    <button type="button" data-gesture-hint hidden></button>
     <select data-voice-correction hidden aria-label="Replace transcript with a pet command">
       <option value="">Correct a gesture…</option>
     </select>
@@ -126,19 +127,31 @@ export function mountPetChat(
   const mode = button("mode"), options = button("options"), stop = button("stop-chat");
   const mic = button("mic"), send = button("send"), earlier = button("earlier");
   const discard = button("discard-voice");
+  const suggest = button("gesture-hint");
+  let hint: { text: string; meaning: string; raw: string; used: boolean } | undefined;
   const correction = get<HTMLSelectElement>("[data-voice-correction]");
   const gestures = [
-    ["Come here", "இங்கே வா", "यहाँ आओ"],
-    ["Wave", "கை அசை", "हाथ हिलाओ"],
-    ["Jump", "குதி", "कूदो"],
+    ["Come here", "இங்கே வா", "यहाँ आओ", "inga vaa"],
+    ["Wave", "கை அசை", "हाथ हिलाओ", "wave pannu"],
+    ["Jump", "குதி", "कूदो", "jump pannu"],
     ["Fly", "பற", "उड़ो"],
-    ["Dance", "நடனம் ஆடு", "नाचो"],
-    ["Sleep", "தூங்கு", "सो जाओ"],
-    ["Stop", "நிறுத்து", "रुको"],
+    ["Dance", "நடனம் ஆடு", "नाचो", "dance pannu"],
+    ["Sleep", "தூங்கு", "सो जाओ", "thoongu"],
+    ["Stop", "நிறுத்து", "रुको", "niruthu"],
+    ["Wake up", "எழுந்திரு", "जागो", "ezhundhiru"],
   ];
+  const normalized = (text: string) => text.normalize().toLowerCase().trim().replace(/[.!?।]+$/u, "");
   // A correction is a draft, never permission to perform a guessed action.
+  suggest.onclick = () => {
+    if (!hint || suggest.hidden) return;
+    hint.used = !hint.used;
+    input.value = hint.used ? hint.text : hint.raw;
+    refresh();
+    input.focus();
+  };
   correction.onchange = () => {
     if (!correction.value || correction.hidden) return;
+    hint = undefined;
     input.value = correction.value;
     correction.value = "";
     refresh();
@@ -199,6 +212,11 @@ export function mountPetChat(
     mic.textContent = finish ? "Finish" : "Talk";
     discard.hidden = !reviewing || busy || !form.hidden;
     correction.hidden = !live || discard.hidden;
+    if (!reviewing) hint = undefined;
+    suggest.hidden = correction.hidden || !hint;
+    suggest.textContent = !hint || suggest.hidden ? "" : hint.used
+      ? hint.raw ? "Restore transcript" : "Undo suggestion"
+      : "Use “" + hint.text + "”" + (normalized(hint.text) === normalized(hint.meaning) ? "" : " · " + hint.meaning);
     input.rows = reviewing ? 3 : 1;
     input.disabled = busy;
     input.hidden = !!action;
@@ -224,9 +242,9 @@ export function mountPetChat(
     get("header small").textContent = settings.engine + " · " + privacy;
     if (busy) return;
     note.textContent = !form.hidden ? "Try the settings here before saving them for this pet."
-      : !engine?.chat_available ? live ? "Local actions are ready. Try “wave” or “jump”." : engine?.reason || "Local chat is unavailable."
       : input.value.length > input.maxLength ? "Shorten this message to 2,000 characters before sending."
-      : reviewing ? "Review the text, then press Send."
+      : reviewing ? hasDraft ? "Review the text, then press Send." : "No clear transcript. Choose a gesture or type your own."
+      : !engine?.chat_available ? live ? "Local actions are ready. Try “wave” or “jump”." : engine?.reason || "Local chat is unavailable."
       : voice && !whisper?.route_available ? whisper?.reason || "Whisper is unavailable. Type to chat."
       : voice && !status?.speech_available ? "Install eSpeak NG for spoken replies."
       : voice && hasDraft ? "Send or clear this message before recording."
@@ -319,6 +337,7 @@ export function mountPetChat(
   mode.onclick = () => { wake.checked=false; voice = !voice; refresh(); };
   options.onclick = () => showOptions(form.hidden);
   input.oninput = () => {
+    hint = undefined;
     if (!input.value.trim()) reviewing = false;
     refresh();
   };
@@ -562,13 +581,16 @@ export function mountPetChat(
   function record(test: boolean) {
     if (finish) { finish(); return; }
     void run(async (current) => {
+      if (!test) hint = undefined;
       note.textContent = "Waiting for microphone permission…";
       const signal = current.controller.signal;
       const meterOnly = test && !routes("GANGZII")?.route_available;
       const languageChoice = test ? draftConfig().language : settings.language;
       do {
       let partial="";
+      const gestureHints = !!live && !test && !wake.checked;
       const transcript = await dictate(languageChoice, signal, {
+        gestureHints,
         partial:live&&!test ? fragment=>{partial=fragment.slice(-120);} : undefined,
         handsFree: true,
         meterOnly,
@@ -612,7 +634,13 @@ export function mountPetChat(
       const otherScript = /(?=\p{L})[^\p{Script=Latin}\u0900-\u0d7f]/u.test(transcript.text);
       const codeSwitched = /\b(?:pannu|ippo|kudhi|thoongu|aadu|inga|vaa|karo|aao|ruko)\b/i.test(transcript.text);
       const english = language === "en" && !codeSwitched && !/[\u0900-\u0d7f]/u.test(transcript.text);
-      if (otherScript || settings.voiceSend === "review" || (settings.voiceSend === "smart" && !english)
+      const candidate = gestureHints ? transcript.gestureSuggestion : undefined;
+      const conflict = !!candidate && normalized(candidate) !== normalized(transcript.text);
+      if (conflict) {
+        const row = gestures.find(phrases => phrases.some(phrase => normalized(phrase) === candidate));
+        if (row) hint = { text: candidate, meaning: row[0], raw: transcript.text, used: false };
+      }
+      if (conflict || !transcript.text.trim() || otherScript || settings.voiceSend === "review" || (settings.voiceSend === "smart" && !english)
           || transcript.text.length > input.maxLength) {
         reviewing = true;
         input.value = transcript.text;

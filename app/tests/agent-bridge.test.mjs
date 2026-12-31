@@ -16,6 +16,7 @@ function fixture(t, options = {}) {
     { runScripts: "outside-only" },
   );
   t.after(() => dom.window.close());
+  dom.window.confirm = options.confirm ?? (() => assert.fail("Unexpected approval prompt"));
   const api = {},
     calls = [];
   async function invoke(key, args) {
@@ -116,6 +117,44 @@ test("only a successful guide for this pet can resolve a single follow-up with n
   assert.equal(denied.calls.length, 2);
 });
 
+test("a verified single field edit can request a freshly approved, one-shot native undo", async t => {
+  const prompts = [];
+  const { send, calls } = fixture(t, {confirm: text => prompts.push(text) === 2});
+  const edit = 'Type "private words" into the Caption field';
+  await send(edit);
+  assert.match(await send("Undo that"), /cancelled/i);
+  assert.equal(calls.length, 2);
+  await send(edit);
+  await send("Undo the last action.");
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[0], /Caption/);
+  assert.doesNotMatch(prompts[0], /private words/);
+  const goal = 'control {"verb":"shortcut","name":"Caption","value":"undo"}';
+  assert.deepEqual(calls.slice(-2), [["desktop_plan", goal], ["desktop_run_plan", goal]]);
+  await send("Undo the last edit");
+  assert.equal(calls.length, 6);
+  assert.equal(prompts.length, 2);
+});
+
+test("undo context never crosses pets or turns and cannot authorize a click", async t => {
+  const edit = 'Type "yes" in the Caption field';
+  const { send, calls } = fixture(t);
+  await send(edit);
+  await send("Click it");
+  await send(edit);
+  await send("Undo that", "Other");
+  await send(edit);
+  await send("Hello");
+  await send("Undo that");
+  assert.equal(calls.length, 6);
+  for (const run of [() => ({summary:"Sent", deliveryOnly:true}), () => Promise.reject("Access denied.")]) {
+    const other = fixture(t, {run});
+    await other.send(edit);
+    await other.send("Undo the last action");
+    assert.equal(other.calls.length, 2);
+  }
+});
+
 test("named accessibility commands never accept raw locations, arbitrary shortcuts or inferred control labels", async (t) => {
   const { send, calls } = fixture(t);
   for (const [text, verb, name, value] of [
@@ -130,6 +169,8 @@ test("named accessibility commands never accept raw locations, arbitrary shortcu
     ["Press Ctrl+A in the Search field", "shortcut", "Search", "selectAll"],
     ['Enter "Pip then open Notepad" into the Search field', "type", "Search", "Pip then open Notepad"],
     ['Switch to window "Image editor"', "window", "Image editor"],
+    ["Use Premiere Pro instead.", "window", "Premiere Pro"],
+    ['Use "Project - Edit" instead.', "window", "Project - Edit"],
     ["List visible controls", "inspect", ""],
   ]) {
     const count = calls.length;
@@ -142,6 +183,8 @@ test("named accessibility commands never accept raw locations, arbitrary shortcu
   const count = calls.length;
   for (const bad of [
     "click 100,200",
+    "use the other layer instead",
+    "use Premiere Pro instead then send the project",
     "click it",
     "Press Win+R in the search field",
     "double click it then run a script",

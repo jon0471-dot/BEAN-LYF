@@ -52,6 +52,8 @@ The agent does not provide general-purpose control of arbitrary applications, co
 
 ## Reproduce verification
 
-The speech tests include short synthetic wake and motion requests. Some non-English phrases are transcribed incorrectly. Use **Always review** for spoken instructions. Review mode offers gesture corrections as editable drafts. Unrecognized text and partial recognition never authorize desktop access.
+The speech tests include short synthetic wake and motion requests. Some non-English phrases are transcribed incorrectly. Use **Always review** for spoken instructions. [Talk mode](PET_CHAT.md) offers manual gesture corrections and local acoustic suggestions as editable drafts. Suggestions and partial recognition never authorize desktop access.
+
+The Windows map tests use an in-memory bitmap and synthetic control bounds. They verify clipped markers and every pixel of the scaled PNG, including negative display coordinates, and reject interrupted or changed maps. No physical screen or external application is needed for those checks.
 
 Run `npm run test:ui --prefix app` and `npm run build --prefix app`. Within `app/src-tauri` run `cargo test --workspace --locked` and `cargo clippy --workspace --locked --all-targets -- -D warnings`. The isolated Windows test `windows_webview_launch` exercises the real WebView2 surfaces, sprite alpha, the approved 3D model on the desktop, natural-language flight and fire, multi-step gestures, stop and revision recovery. Run it with `--features tauri/custom-protocol -- --ignored --test-threads=1` after building the frontend. Tests of speech use synthetic inputs and injected transcripts. Live microphones, physical second displays and approvals in external applications require separate validation.

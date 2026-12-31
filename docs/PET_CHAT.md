@@ -8,11 +8,17 @@ Open **Pet Manager**, select a pet and choose **Chat**. In the header, use the s
 - **Stop** or **Escape** interrupts the current turn. A stopped generation leaves the question available for retry. Stopping speech after a completed reply keeps the text. If microphone permission is still pending, Stop ends that request in the app and discards any later grant, even if the operating system prompt stays open.
 - **Copy** copies one reply. With eSpeak NG installed, **Read** plays a reply in the selected voice.
 - Turn on **Voice** for spoken replies. **Talk** starts microphone capture for a single turn. **Finish** ends capture early. Transcription runs locally. Send or clear any existing draft before recording.
-- Under **After Talk**, **Review except English** sends English turns immediately and holds other transcripts for review. With Automatic language, this relies on the recognizer's language detection. A mix of English and supported Indic scripts also prompts review. Use **Always review** to check every recording, including English, or **Send immediately** to skip review. This choice belongs to the current pet.
+- Under **After Talk**, **Review except English** normally sends English turns immediately and holds other transcripts for review. Automatic language uses the recognizer’s language detection. A mix of English and supported Indic scripts also prompts review. Choose **Always review** to check every recording. **Send immediately** still pauses for incompatible scripts, missing or overlong text and conflicting gesture suggestions. This choice belongs to the current pet.
 - Review the text in the message box, edit it and use **Send** or **Enter**. **Discard** removes a draft and lets you record again. No draft goes to the assistant or the saved conversation before you send it. A transcript over 2,000 characters always requires editing.
 - Listening ends after a pause of about 0.9 seconds, ten seconds without speech, or 30 seconds total. Hiding the chat window stops the current voice turn. The microphone closes before transcription and playback. Each additional voice turn needs a new tap. Background sounds and long pauses can change the result.
 - Choose **Automatic**, English, Hindi, Kannada, Malayalam, Tamil or Telugu. Automatic speech synthesis switches by writing system. Recognition accuracy varies, especially for non-English speech.
 - Standard, F3 and M3 are local eSpeak NG voice variants. Speed uses words per minute from 100 to 280. Pitch is the eSpeak setting from 10 to 90. The animated vector face follows the phoneme timings of the actual audio. Imported images use the speaking state without articulated mouth tracking.
+
+## Review a suggested gesture
+
+In the floating pet’s **Talk** mode, a short recording can produce a second, optional suggestion. For example, you might see **Use “கை அசை” · Wave**. The message box shows the original transcript if one was available. Select the suggestion to copy it into the draft. **Restore transcript** reverses that choice before you edit. You can also pick a gesture manually or discard the recording. Only **Send** or **Enter** submits a correction.
+
+With local eSpeak NG installed, the app compares the sound of short speech against synthesized examples of seven gestures in English, Tamil, Hindi and a limited set of Tanglish phrases. It can offer a correction even when Whisper finds no words. It skips uncertain matches. The in-memory reference cache holds only synthetic features. Microphone tests, provisional transcripts and wake listening skip this comparison.
 
 ## Test a microphone or preview the voice
 
@@ -54,3 +60,5 @@ cargo test --locked -p bean-lyf-desktop --lib --features tauri/custom-protocol w
 ```
 
 It sends a synthetic English greeting through a MediaStream, the production audio worklet, pause detection, Whisper, local chat and timed eSpeak playback. The same test checks the mic meter, test transcription and a Tamil voice preview. It checks for non-silent samples, ended tracks, closed contexts and a single real exchange in the temporary database. The WebView2 output is muted and no physical microphone is opened.
+
+The same test sends Tamil and Hindi recordings through the capture path. It requires a correct draft or matching correction, checks that each action waits for Send, verifies a single wave or jump, then interrupts the spoken response. To test the acoustic matcher separately with different synthetic voices, speeds, pitches and unrelated speech, run `cargo test --locked -p bean-models --test gesture_suggestions -- --ignored --nocapture`. These tests do not establish human-speaker accuracy.

@@ -7,6 +7,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::AtomicBool;
 
+mod gestures;
 #[cfg(windows)]
 mod windows;
 
