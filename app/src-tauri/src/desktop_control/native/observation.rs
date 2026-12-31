@@ -5,7 +5,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use windows::{
     core::BOOL,
     Win32::{
-        Foundation::{HWND, LPARAM},
+        Foundation::{HWND, LPARAM, RECT},
         Graphics::Gdi::*,
         UI::WindowsAndMessaging::*,
     },
@@ -145,7 +145,12 @@ impl Drop for Surface {
     }
 }
 
-fn capture(session: &Session<'_>, source: (i32, i32), size: (i32, i32)) -> Result<Vec<u8>, String> {
+fn capture(
+    session: &Session<'_>,
+    origin: (i32, i32),
+    source: (i32, i32),
+    size: (i32, i32),
+) -> Result<Vec<u8>, String> {
     let (width, height) = size;
     let mut surface = Surface {
         screen: unsafe { GetDC(None) },
@@ -173,8 +178,8 @@ fn capture(session: &Session<'_>, source: (i32, i32), size: (i32, i32)) -> Resul
             width,
             height,
             Some(surface.screen),
-            0,
-            0,
+            origin.0,
+            origin.1,
             source.0,
             source.1,
             SRCCOPY,
@@ -183,6 +188,7 @@ fn capture(session: &Session<'_>, source: (i32, i32), size: (i32, i32)) -> Resul
     if unsafe { SelectObject(surface.buffer, previous) }.is_invalid() || !copied.as_bool() {
         return Err(FAILED.into());
     }
+    session.check()?;
     let mut info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -234,7 +240,7 @@ fn png_preview((width, height): (i32, i32), mut pixels: Vec<u8>) -> Result<Strin
 pub(super) fn screen(session: &Session<'_>) -> Result<Report, String> {
     let source = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
     let size = preview_size(source.0, source.1)?;
-    let pixels = capture(session, source, size)?;
+    let pixels = capture(session, (0, 0), source, size)?;
     session.check()?;
     let snapshot = png_preview(size, pixels)?;
     session.check()?;
@@ -242,6 +248,51 @@ pub(super) fn screen(session: &Session<'_>) -> Result<Report, String> {
         snapshot: Some(snapshot),
         ..Report::verified("I captured one local preview of your primary display.")
     })
+}
+
+pub(super) fn clip(a: RECT, b: RECT) -> Option<RECT> {
+    let area = RECT {
+        left: a.left.max(b.left),
+        top: a.top.max(b.top),
+        right: a.right.min(b.right),
+        bottom: a.bottom.min(b.bottom),
+    };
+    (area.left < area.right && area.top < area.bottom).then_some(area)
+}
+
+pub(super) fn window_crop(hwnd: HWND) -> Result<RECT, String> {
+    let mut window = RECT::default();
+    let display = unsafe {
+        if IsIconic(hwnd).as_bool() {
+            return Err("Selected window is minimized.".into());
+        }
+        GetWindowRect(hwnd, &mut window).map_err(|_| FAILED)?;
+        let left = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        let top = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        RECT {
+            left,
+            top,
+            right: left
+                .checked_add(GetSystemMetrics(SM_CXVIRTUALSCREEN))
+                .ok_or(FAILED)?,
+            bottom: top
+                .checked_add(GetSystemMetrics(SM_CYVIRTUALSCREEN))
+                .ok_or(FAILED)?,
+        }
+    };
+    clip(window, display).ok_or_else(|| "Selected window is outside the desktop.".into())
+}
+
+pub(super) fn snapshot_crop(session: &Session<'_>, crop: RECT) -> Result<String, String> {
+    let source = (
+        crop.right.saturating_sub(crop.left),
+        crop.bottom.saturating_sub(crop.top),
+    );
+    let size = preview_size(source.0, source.1)?;
+    session.check()?;
+    let pixels = capture(session, (crop.left, crop.top), source, size)?;
+    session.check()?;
+    png_preview(size, pixels)
 }
 
 fn changed_pixels(before: &[u8], after: &[u8]) -> Result<usize, String> {
@@ -272,7 +323,7 @@ pub(super) fn watch(session: &Session<'_>) -> Result<Report, String> {
     if size.0 < 1 || size.1 < 1 {
         return Err(FAILED.into());
     }
-    let mut previous = capture(session, source, size)?;
+    let mut previous = capture(session, (0, 0), source, size)?;
     let mut summary = vec!["Primary display · changed pixels between samples".to_string()];
     for second in 1..=5 {
         let start = Instant::now();
@@ -282,7 +333,7 @@ pub(super) fn watch(session: &Session<'_>) -> Result<Report, String> {
         if dimensions() != source {
             return Err("Display layout changed. Observation stopped.".into());
         }
-        let next = capture(session, source, size)?;
+        let next = capture(session, (0, 0), source, size)?;
         let count = changed_pixels(&previous, &next)?;
         summary.push(format!(
             "{second} s · {:.1}%",

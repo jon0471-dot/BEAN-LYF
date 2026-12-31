@@ -34,6 +34,7 @@ enum Application {
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 enum Action {
+    MapWindow,
     InspectControl,
     ShowControl,
     UseControl,
@@ -59,6 +60,7 @@ impl Action {
     fn mode(self) -> &'static str {
         match self {
             Self::Observe
+            | Self::MapWindow
             | Self::Screen
             | Self::Windows
             | Self::InspectControl
@@ -71,6 +73,7 @@ impl Action {
     fn application(self) -> Application {
         match self {
             Self::Screen
+            | Self::MapWindow
             | Self::Windows
             | Self::GuideExport
             | Self::InspectControl
@@ -92,6 +95,17 @@ impl Action {
     }
 }
 
+#[derive(Serialize, PartialEq)]
+struct Marker {
+    name: String,
+    role: &'static str,
+    enabled: bool,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+}
+
 #[derive(Serialize)]
 pub(super) struct Report {
     summary: &'static str,
@@ -103,6 +117,8 @@ pub(super) struct Report {
     path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     snapshot: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    markers: Vec<Marker>,
 }
 
 impl Request {
@@ -146,6 +162,7 @@ impl Request {
         let operation = match self.action {
             Action::Windows => "Read the active window title and up to 40 visible window titles once. These may contain private information. The list is displayed temporarily on this device.",
             Action::Screen => "Capture the primary display ONCE, including visible private information. Show a reduced preview locally for up to one minute. Nothing is saved or sent to AI.",
+            Action::MapWindow => "Select your app within three seconds after approval. Confirm the title and process again before reading control names and capturing the visible screen area of that window once. Private content and overlapping windows may appear. No image or names are saved or sent to AI.",
             Action::GuideExport => "Switch to the intended app within three seconds of approval. Inspect the foreground window’s accessibility controls to point to a single Export button. This cannot click or export.",
             Action::OpenBlender => "Launch the only Blender installation in Program Files / Blender Foundation, without opening a file. Automatic Python execution will be disabled.",
             Action::WatchScreen=>"Compare six reduced snapshots of your primary display over five seconds. Only a local change summary is shown. No images are saved.",

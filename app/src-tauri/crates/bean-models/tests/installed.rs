@@ -15,6 +15,23 @@ fn setup() -> (tempfile::TempDir, Registry, AtomicBool) {
 
 #[test]
 #[ignore = "requires local Qwen GGUF and llama-completion"]
+fn motion_proposal() {
+    let (_root, registry, cancel) = setup();
+    let brief = r#"Design one gesture for an articulated pet. Only return a JSON object of numeric keyframes. Never give instructions, code or commands.
+Choose numeric period, count and frames to match the motion below. For a single slow gesture choose 2000 ms and count 1. For dipping, lower the lift below zero, for a sideways lean use slide and lean, for a raised paw set the last number above 40.
+Use 1 to 6 interior poses. Start and end at neutral are added automatically. Each pose is five integers in this order: slide -18 to 18 positive right, lift -9 to 24 positive up, lean degrees -36 to 36, nod -30 to 30, raised paw -20 to 115.
+Period is 800 to 2400 milliseconds. Repeat count 1 to 3. For unsupported props, sounds or external actions respond with {"unsupported":true}. Otherwise animate the requested joints.
+Owner's gesture description: "a slow sideways dip with the head lowered and a gently raised paw""#;
+    let reply = registry.choreograph(brief, &cancel, |_| {}).unwrap();
+    println!("Generated gesture {reply}");
+    let value: serde_json::Value = serde_json::from_str(reply.trim()).unwrap();
+    assert!(value["frames"]
+        .as_array()
+        .is_some_and(|frames| !frames.is_empty()));
+}
+
+#[test]
+#[ignore = "requires local Qwen GGUF and llama-completion"]
 fn text_inference() {
     let (_root, registry, cancel) = setup();
     for (owner, prompt, expected) in [

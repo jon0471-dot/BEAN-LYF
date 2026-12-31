@@ -20,6 +20,22 @@ Voice requires the local speech components. Talk starts a visible capture. An op
 
 ## Teach the companion
 
+Open chat and select the sparkle button beside the message field. The **Companion abilities** dialog lists saved routines for the current pet and offers movement, window and video tools. Choosing a tool or submitting the form puts a draft in chat. Read the draft and send it to proceed. You can also type or speak requests directly.
+
+### Design a movement
+
+Try “Sway while nodding twice”, “Bounce while raising a paw” or “Bow gently then wave”. The offline composer combines motion channels, pace and repetitions. To keep a movement, choose **Design a new gesture**, enter a name such as Ripple, and describe how it should move. You can also say “Design a move called ripple: sway while nodding twice”.
+
+For other descriptions, local RIISHE proposes keyframes when its model is installed. It can move the body horizontally and vertically, lean, angle the head and lift one paw. The model is restricted to numeric poses or an unsupported response. The player checks timing and joint limits, adds rest poses and interpolates the movement on the active skeleton. It verifies that the renderer sampled a changing pose and reached the end. Review how the result looks before saving. The same description can produce different results on different rigs.
+
+Ask “Design a gesture: a slow sideways dip with the head lowered” to preview without saving. A sprite sheet cannot acquire new joint motion from this procedure. New anatomy, props, imported model clips or sounds require matching assets. Reduced motion can prevent a preview. An incomplete preview does not save a new motion.
+
+Reopen the pet in Studio after teaching it. The selected revision’s project ZIP includes `abilities.json` when routines are present, with named steps and editable numeric poses. The routines use the BEAN LYF runtime. Duplicating a companion excludes its saved routines and reactions.
+
+### Position and gestures
+
+“Stay beside this window” asks before reading the position and size of a selected application. Switch to it within three seconds. The pet tracks that window within the monitor’s work area and can overlap a maximized window at the edge. Stop, Escape, manual dragging or losing the target ends tracking. No screen content is needed for positioning.
+
 Try “Make a little magic portal” on a vector or 3D pet. A sprite sheet needs a portal frame. In floating chat, “Let it fly behind the active window” moves only the companion behind other windows for three seconds, then restores its stacking preference. A full-screen app may hide the flight.
 
 Say “Teach me victory: jump then wave” and review the prompt before saving. Say “Victory” to run it, “List abilities” to inspect it or “Forget ability victory” to remove it. “Call that encore” saves the last repeatable gesture sequence. Each profile supports up to twelve routines, each with up to six supported steps, subject to the profile size limit. Teaching a name again requires approval to replace its steps.
@@ -28,10 +44,14 @@ Try “Make it wave whenever someone opens the app” or “Let it celebrate whe
 
 ## Desktop permissions and limits
 
+“Help me edit this video” or “Help me with my project” starts an approved window map. Choose the editor and confirm the displayed title and process. Filter the controls by name. Select a row to see its location on the local image. Use **Point** for a separate, approved guide. Follow up with an explicit action for a supported control. Editing tools depend on what the selected application exposes. There is no automatic timeline edit or publication.
+
 Ask “What windows are open?”, “Capture my screen” or “Watch my screen for changes”. The last option compares six local samples over five seconds. Review results privately in the temporary preview. “List visible controls” helps identify exact names. Try “Show me where the Export button is” followed by “Click it for me”. Each step needs fresh approval. “Open Notepad then append \"Hello\"” uses verified Notepad operations. “Open Blender” requires a supported machine-wide installation. Use Stop or Escape to interrupt. See [Windows controls](WINDOWS_CONTROL.md) for permissions, steering and recovery.
 
 The agent does not provide general-purpose control of arbitrary applications, continuous screen recording, unrestricted synthetic keyboard and mouse operations, arbitrary scripts or automatic publication, payment or deletion. It cannot yet automate arbitrary video editing or manufacture arbitrary new abilities. Describing a new action does not install code.
 
 ## Reproduce verification
+
+The speech tests include short synthetic wake and motion requests. Some non-English phrases are transcribed incorrectly. Use **Always review** for spoken instructions. Review mode offers gesture corrections as editable drafts. Unrecognized text and partial recognition never authorize desktop access.
 
 Run `npm run test:ui --prefix app` and `npm run build --prefix app`. Within `app/src-tauri` run `cargo test --workspace --locked` and `cargo clippy --workspace --locked --all-targets -- -D warnings`. The isolated Windows test `windows_webview_launch` exercises the real WebView2 surfaces, sprite alpha, the approved 3D model on the desktop, natural-language flight and fire, multi-step gestures, stop and revision recovery. Run it with `--features tauri/custom-protocol -- --ignored --test-threads=1` after building the frontend. Tests of speech use synthetic inputs and injected transcripts. Live microphones, physical second displays and approvals in external applications require separate validation.

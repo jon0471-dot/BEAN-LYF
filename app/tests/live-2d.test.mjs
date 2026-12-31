@@ -26,11 +26,11 @@ function scene(t) {
     frames.clear();
     callbacks.forEach((fn) => fn(time));
   }
-  function start(config, action, id = "astra", image = null) {
+  function start(config, action, id = "astra", image = null, track) {
     const pet = { id, config, image, personality: "curious", accent: "#d1ae59" };
     host.innerHTML = api.petArt(pet, api.face[action] || action);
     const original = host.innerHTML;
-    const dispose = api.mount2D(host, pet, action);
+    const dispose = api.mount2D(host, pet, action,track);
     tick(0);
     return { dispose, original, pet };
   }
@@ -40,6 +40,19 @@ function scene(t) {
 
 const fox = { species: "Animal", subject: "Fox", tailPattern: "Galaxy", tail: "Fox", skin: "#191970" };
 const dragon = { studioDragon: "yes" };
+
+test("custom vectors independently drive the head, root and arm before releasing them", t=>{
+  const {start,tick,pose,host,frames}=scene(t);
+  const {dispose,original}=start(dragon,"custom","cinder",null,t=>t?[11,9,18,19,85]:[0,0,0,0,0]);
+  const joints=["root","head","arm"];
+  const before=joints.map(name=>pose(name,name==="arm"?1:0));
+  tick(300);
+  joints.forEach((name,i)=>assert.notEqual(pose(name,name==="arm"?1:0),before[i]));
+  assert.doesNotMatch(host.innerHTML,/NaN|Infinity/);
+  dispose();
+  assert.equal(host.innerHTML,original);
+  assert.equal(frames.size,0);
+});
 
 test("every vector clip binds the approved anatomy and unmounts reversibly", (t) => {
   const { start, clips, host, frames, tick } = scene(t);

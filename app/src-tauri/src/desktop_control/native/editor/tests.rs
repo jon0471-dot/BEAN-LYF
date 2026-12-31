@@ -1,25 +1,34 @@
 //! Hidden Win32 fixture. Never enumerate, activate or type into a user's windows.
 use super::*;
 use std::{sync::mpsc, thread, time::Duration};
-use windows::core::w;
+use windows::core::{w, PCWSTR};
 
 // Both fixtures register providers in this process. Keep their COM apartments
 // from shutting down while another fixture is discovering a control.
-static UIA: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(in super::super) static UIA: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-struct Fixture {
-    hwnd: HWND,
+pub(in super::super) struct Fixture {
+    pub(in super::super) hwnd: HWND,
     worker: Option<thread::JoinHandle<()>>,
 }
 
 impl Fixture {
     fn create(style: i32) -> Self {
+        Self::popup(|| (w!("EDIT"), w!("Original")), style)
+    }
+
+    pub(in super::super) fn button() -> Self {
+        Self::popup(|| (w!("BUTTON"), w!("Export…")), 0)
+    }
+
+    fn popup(labels: fn() -> (PCWSTR, PCWSTR), style: i32) -> Self {
         let (send, recv) = mpsc::sync_channel(1);
         let worker = thread::spawn(move || unsafe {
+            let (class_name, caption) = labels();
             let hwnd = CreateWindowExW(
                 WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
-                w!("EDIT"),
-                w!("Original"),
+                class_name,
+                caption,
                 WS_POPUP | WS_VSCROLL | WINDOW_STYLE(style as u32),
                 0,
                 0,
@@ -60,12 +69,23 @@ impl Fixture {
     fn editor(&self) -> Editor {
         let apartment = Apartment::begin().unwrap();
         let automation = automation().unwrap();
+        Editor {
+            file_menu: None,
+            hwnd: self.hwnd,
+            root: self.hwnd,
+            pid: std::process::id(),
+            element: self.element(&automation),
+            _apartment: apartment,
+        }
+    }
+
+    pub(in super::super) fn element(&self, automation: &IUIAutomation2) -> IUIAutomationElement {
         // The HWND exists before its owner begins pumping accessibility
         // messages. Retry only discovery, never a write or an assertion.
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
-        let element = loop {
+        loop {
             match unsafe { automation.ElementFromHandle(self.hwnd) } {
-                Ok(element) => break element,
+                Ok(element) => return element,
                 Err(err)
                     if err.code() == windows::Win32::Foundation::E_FAIL
                         && std::time::Instant::now() < deadline =>
@@ -74,14 +94,6 @@ impl Fixture {
                 }
                 Err(err) => panic!("UI Automation could not locate the fixture: {err}"),
             }
-        };
-        Editor {
-            file_menu: None,
-            hwnd: self.hwnd,
-            root: self.hwnd,
-            pid: std::process::id(),
-            element,
-            _apartment: apartment,
         }
     }
 }

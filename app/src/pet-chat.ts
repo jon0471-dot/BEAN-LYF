@@ -1,6 +1,7 @@
 import { invoke, Channel } from "@tauri-apps/api/core";
 import type { PetProfile } from "./pet-types";
 import { dictate, speak } from "./voice";
+import { actionsDialog } from "./companion-actions";
 import "./pet-chat.css";
 
 interface Turn { id?: number; question: string; answer: string }
@@ -86,8 +87,14 @@ const panelMarkup = `
   <footer>
     <label class="pc-wake" hidden><input type="checkbox" data-wake> Listen for my pet’s name in this chat</label>
     <button type="button" data-discard-voice hidden>Discard</button>
+    <select data-voice-correction hidden aria-label="Replace transcript with a pet command">
+      <option value="">Correct a gesture…</option>
+    </select>
     <div data-chat-note role="status" aria-live="polite"></div>
     <form class="pet-composer">
+      <button type="button" data-abilities hidden title="Companion abilities" aria-label="Companion abilities" aria-haspopup="dialog">
+        <svg width="16" height="16" viewBox="0 0 20 20" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M8 3Q8 11 1 11Q8 11 8 18Q8 11 15 11Q8 11 8 3ZM16 1v6m-3-3h6"/></svg>
+      </button>
       <textarea rows="1" maxlength="2000" aria-label="Message" placeholder="Write a message…" required></textarea>
       <button data-mic type="button" hidden>Talk</button>
       <button data-send type="submit" class="pc-primary">Send</button>
@@ -119,12 +126,40 @@ export function mountPetChat(
   const mode = button("mode"), options = button("options"), stop = button("stop-chat");
   const mic = button("mic"), send = button("send"), earlier = button("earlier");
   const discard = button("discard-voice");
+  const correction = get<HTMLSelectElement>("[data-voice-correction]");
+  const gestures = [
+    ["Come here", "இங்கே வா", "यहाँ आओ"],
+    ["Wave", "கை அசை", "हाथ हिलाओ"],
+    ["Jump", "குதி", "कूदो"],
+    ["Fly", "பற", "उड़ो"],
+    ["Dance", "நடனம் ஆடு", "नाचो"],
+    ["Sleep", "தூங்கு", "सो जाओ"],
+    ["Stop", "நிறுத்து", "रुको"],
+  ];
+  // A correction is a draft, never permission to perform a guessed action.
+  correction.onchange = () => {
+    if (!correction.value || correction.hidden) return;
+    input.value = correction.value;
+    correction.value = "";
+    refresh();
+    input.focus();
+  };
   const testMic = button("test-mic"), preview = button("test-voice"), stopTest = button("test-stop");
   const level = get<HTMLMeterElement>("[data-level]");
   const sample = get("[data-test-result]"), clearSample = button("test-clear");
   const testHelp = get("[data-test-help]");
   const form = get<HTMLFormElement>(".pet-preferences");
   const composer = get<HTMLFormElement>(".pet-composer");
+  const abilities=button("abilities");
+  abilities.onclick=()=>{
+    if(!live || ended || action || input.value.trim())return;
+    actionsDialog(panel,pet.config.abilities,value=>{
+      if(ended || action || input.value.trim())return;
+      input.value=value;
+      refresh();
+      input.focus();
+    });
+  };
   const input = get<HTMLTextAreaElement>("textarea");
   const transcript = get(".pet-transcript"), turns = get("[data-turns]"), note = get("[data-chat-note]");
   const confirm = get("[data-confirm-clear]");
@@ -156,12 +191,14 @@ export function mountPetChat(
     options.setAttribute("aria-expanded", String(!form.hidden));
     mic.hidden = !voice || (!!action && !finish);
     const hasDraft = !!input.value.trim();
+    abilities.hidden=!live || busy || hasDraft || reviewing;
     wake.parentElement!.hidden=!voice || !live || !whisper?.route_available || !form.hidden;
     wake.disabled=busy&&!wake.checked;
     mic.disabled = !finish && (busy || hasDraft || (!live&&!engine?.chat_available) || !whisper?.route_available);
     mic.title = hasDraft ? "Send or clear the draft before recording" : "";
     mic.textContent = finish ? "Finish" : "Talk";
     discard.hidden = !reviewing || busy || !form.hidden;
+    correction.hidden = !live || discard.hidden;
     input.rows = reviewing ? 3 : 1;
     input.disabled = busy;
     input.hidden = !!action;
@@ -572,11 +609,19 @@ export function mountPetChat(
       // Language selection wins over an incorrect English detection. Mixed
       // scripts and unknown detection also deserve a chance to correct text.
       const language = settings.language === "auto" ? transcript.language : settings.language;
-      const english = language === "en" && !/[\u0900-\u0d7f]/u.test(transcript.text);
-      if (settings.voiceSend === "review" || (settings.voiceSend === "smart" && !english)
+      const otherScript = /(?=\p{L})[^\p{Script=Latin}\u0900-\u0d7f]/u.test(transcript.text);
+      const codeSwitched = /\b(?:pannu|ippo|kudhi|thoongu|aadu|inga|vaa|karo|aao|ruko)\b/i.test(transcript.text);
+      const english = language === "en" && !codeSwitched && !/[\u0900-\u0d7f]/u.test(transcript.text);
+      if (otherScript || settings.voiceSend === "review" || (settings.voiceSend === "smart" && !english)
           || transcript.text.length > input.maxLength) {
         reviewing = true;
         input.value = transcript.text;
+        correction.length = 1;
+        const index = language === "ta" ? 1 : language === "hi" ? 2 : 0;
+        for (const phrases of gestures) {
+          const value = phrases[index];
+          correction.add(new Option(index ? value + " · " + phrases[0] : value, value));
+        }
         wake.checked=false;
         return;
       }

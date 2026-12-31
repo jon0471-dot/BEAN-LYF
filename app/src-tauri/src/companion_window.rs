@@ -18,6 +18,8 @@ use tauri::{
 
 #[cfg(windows)]
 mod display_events;
+#[cfg(windows)]
+pub(super) mod perch;
 #[cfg(all(test, windows))]
 pub(super) mod test_displays;
 
@@ -99,6 +101,10 @@ impl View {
 
 #[derive(Default)]
 struct Layout {
+    #[cfg(windows)]
+    perch: Mutex<Option<perch::Session>>,
+    #[cfg(windows)]
+    manual_move: std::sync::atomic::AtomicUsize,
     view: Mutex<View>,
     #[cfg(windows)]
     automatic: Mutex<Option<(PhysicalPosition<i32>, [u32; 2])>>,
@@ -110,6 +116,10 @@ struct Layout {
 pub(super) fn prepare(app: &AppHandle) -> Result<(), String> {
     app.manage(Layout::default());
     let layout = app.state::<Layout>();
+    #[cfg(windows)]
+    if let Ok(mut session) = layout.perch.lock() {
+        *session = None;
+    }
     layout.queued.store(false, Ordering::Relaxed);
     #[cfg(windows)]
     layout.reflow.store(false, Ordering::Relaxed);

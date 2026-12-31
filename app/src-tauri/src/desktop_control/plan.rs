@@ -44,6 +44,7 @@ fn parse(goal: &str) -> Result<Vec<Request>, String> {
         let mut text = None;
         let action = match normalized.as_str() {
             "compare screen changes" if i == 0 && last => Action::WatchScreen,
+            "map visible controls" if i == 0 && last => Action::MapWindow,
             _ if normalized.starts_with("control ") => {
                 let payload = phrase[8..].trim();
                 let selector = Selector::parse(payload)?;
@@ -104,6 +105,7 @@ fn parse(goal: &str) -> Result<Vec<Request>, String> {
 fn label(step: &Request) -> String {
     match step.action {
         Action::WatchScreen => "Compare six snapshots locally over five seconds",
+        Action::MapWindow => "Map named controls on one local capture of the selected window",
         Action::UseControl
         | Action::InspectControl
         | Action::ShowControl
@@ -202,6 +204,7 @@ fn sequence(
         text: Some(summary.join("\n")),
         path: saved,
         snapshot: None,
+        markers: vec![],
     })
 }
 
@@ -270,6 +273,7 @@ mod tests {
         for (goal, expected) in [
             ("list windows", "Observe"),
             ("capture primary display", "Observe"),
+            ("map visible controls", "Observe"),
             ("show export button", "Guide"),
             ("open blender", "Assist"),
         ] {
@@ -324,6 +328,7 @@ mod tests {
                 text: None,
                 path: None,
                 snapshot: None,
+                markers: vec![],
             })
         })
         .unwrap();
@@ -352,6 +357,7 @@ mod tests {
                         text: None,
                         path: None,
                         snapshot: None,
+                        markers: vec![],
                     })
                 },
             );

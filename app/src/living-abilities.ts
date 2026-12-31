@@ -1,4 +1,5 @@
 import { clips, oneShots, parseMoves, travel } from "./living-commands";
+import { composedSteps, decodeMotion, motionName } from "./motion-score";
 
 export type Ability = { name: string; steps: string[] };
 export type Trigger = "on launch" | "on success";
@@ -21,6 +22,7 @@ function validName(name: string) {
     /^[\p{L}\p{N}][\p{L}\p{N}\p{M} -]{0,31}$/u.test(name) &&
     normalize(name) === name &&
     !parseMoves(name, "") &&
+    !composedSteps(name, "", parseMoves) &&
     !/^(?:on|when|teach|learn|list|show|forget|remember|call|do|perform|stop|cancel|wait|pause|resume|continue|open|close|click|type|send|read|write|delete|save|capture|observe|guide|assist|take|find|point|help|please|now|no|yes)\b/.test(
       name,
     )
@@ -36,14 +38,16 @@ function validAbility(entry: Ability) {
     entry.steps.length > 0 &&
     entry.steps.length <= 6 &&
     entry.steps.every(
-      (step) => validSteps.has(step) && (!trigger(entry.name) || oneShots.has(step) || step === "dance"),
+      (step) =>
+        !!decodeMotion(step) ||
+        (validSteps.has(step) && (!trigger(entry.name) || oneShots.has(step) || step === "dance")),
     )
   );
 }
 
 // Treat profile data as untrusted. Only canonical clip IDs can reach the renderer.
 // Never parse persisted strings as fresh chat, desktop actions or other abilities.
-function readAbilities(raw?: string): Ability[] | null {
+export function readAbilities(raw?: string): Ability[] | null {
   if (raw === undefined) return [];
   if (typeof raw !== "string" || raw.length > 1600) return null;
   try {
@@ -73,7 +77,7 @@ export function describeAbility({ name, steps }: Ability) {
       : name === "on success"
         ? "after a successful desktop task or “I finished a task”"
         : "“" + name + "”";
-  return event + " → " + steps.join(" → ");
+  return event + " → " + steps.map(motionName).join(" → ");
 }
 
 export function abilityRequest(text: string, raw: string | undefined, last: string[]): Request | null {
@@ -121,7 +125,11 @@ export function abilityRequest(text: string, raw: string | undefined, last: stri
       name = "on launch";
     else if (/^i (?:finish|complete) (?:a|my|the) task$/.test(event)) name = "on success";
     else return null;
-    steps = parseMoves(automatic[1], "") ?? find(automatic[1])?.steps ?? null;
+    steps =
+      parseMoves(automatic[1], "") ??
+      composedSteps(automatic[1], "", parseMoves) ??
+      find(automatic[1])?.steps ??
+      null;
   } else if (previous) {
     name = previous[1];
     steps = last;
@@ -131,20 +139,31 @@ export function abilityRequest(text: string, raw: string | undefined, last: stri
     const parts = /^(.+?)(?:\s*[:=,]\s*| (?:means|to|as) )(.+)$/.exec(teach[1]) ?? /^(\S+) (.+)$/.exec(teach[1]);
     if (!parts) return reply(instructions);
     name = parts[1];
-    steps = parseMoves(parts[2], "");
+    steps = parseMoves(parts[2], "") ?? composedSteps(parts[2], "", parseMoves);
   } else return null;
 
+  return changeAbility(raw, name, steps, !!forget, !!automatic);
+}
+
+export function changeAbility(
+  raw: string | undefined,
+  name: string,
+  steps: string[] | null,
+  forget = false,
+  automatic = false,
+): Request {
+  const items = readAbilities(raw);
   if (!items) return reply(invalid);
   if (!forget && !automatic && !validName(name))
     return reply("Choose a short, distinct name for the new ability. " + instructions);
-  const before = find(name);
+  const before = items.find((a) => a.name === name);
   if (forget && !before) return reply("This pet has no saved ability named “" + name + "”.");
   const after = steps ? { name, steps } : undefined;
   if (!forget && (!after || !validAbility(after)))
     return reply(
       automatic
         ? "Automatic reactions need a short gesture, such as wave, jump or celebrate. They can’t move the desktop window."
-        : "I can save up to six supported pet gestures. New movements need an approved animation in Studio. " +
+        : "Try combining up to six steps, or describe a new movement with “Design a move called ripple: sway while nodding”. New body parts and props need matching artwork or a new rig in Studio. " +
             instructions,
     );
   const updated = items.filter((item) => item.name !== name);

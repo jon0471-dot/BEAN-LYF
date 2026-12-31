@@ -15,7 +15,9 @@ function compile(name) {
   };
 }
 const commands = compile("living-commands")();
-const abilities = compile("living-abilities")({ "./living-commands": commands });
+const motion = compile("motion-score")();
+const perch = compile("living-perch")();
+const abilities = compile("living-abilities")({ "./living-commands": commands, "./motion-score": motion });
 const session = compile("living-session");
 const profile = (id) => ({ name: "Kit", id, revision: 7, config: { species: "Animal", greeting: "Hi!" } });
 
@@ -29,6 +31,8 @@ function fixture(initial = profile("one"), options = {}) {
     {
       "./living-commands": commands,
       "./living-abilities": abilities,
+      "./living-perch": perch,
+      "./motion-score": options.motion || motion,
       "./studio-effects": { stopSound() {} },
       "./agent-bridge": {
         resetAgentContext() {},
@@ -59,6 +63,70 @@ function fixture(initial = profile("one"), options = {}) {
   const run = (text, persist = save) => live.command(text, new AbortController().signal, persist);
   return { run, saved: () => saved, live, prompts, actions, activities, host };
 }
+
+test("new motion is previewed before saving, can be refused, and only numeric joints survive reopening", async () => {
+  const declined = fixture(undefined, { approve: false });
+  assert.match(await declined.run("Teach me flutter: sway while nodding twice"), /No abilities/);
+  assert.ok(declined.actions.some(motion.decodeMotion));
+  assert.equal(declined.saved().revision, 7);
+  const f = fixture();
+  assert.match(await f.run("Design a move called ripple: sway while nodding twice"), /Saved.*ripple.*head/);
+  const stored = JSON.parse(f.saved().config.abilities).items[0].steps[0];
+  const score = motion.decodeMotion(stored);
+  assert.equal(score.count, 2);
+  assert.equal(score.frames.length, 3);
+  const reopened = fixture(f.saved());
+  assert.match(await reopened.run("ripple"), /Rendered/);
+  assert.ok(reopened.actions.includes(stored));
+  assert.match(await reopened.run("Please bounce while raising a paw twice then wave"), /Rendered.*wave/);
+  assert.match(await reopened.run("Stay beside this window"), /floating chat/);
+  assert.equal(await reopened.run("sway and send mail"), null);
+});
+
+test("invalid proposals, non-canonical values and unsupported actions cannot be saved", async () => {
+  const valid = {
+    period: 1200,
+    count: 2,
+    frames: [
+      [0, 12, -7, 0, 68],
+      [0, 4, 10, -20, 0],
+    ],
+  };
+  const propose = async (value) =>
+    compile("motion-score")({ "./studio-plan": { reason: async () => value } }).designMotion(
+      "cheer",
+      new AbortController().signal,
+    );
+  const encoded = await propose(valid);
+  const design = compile("motion-score")({ "./studio-plan": { reason: async () => valid } });
+  const anchored = motion.decodeMotion(
+    await design.designMotion("a gentle slow dip to the left, head lowered twice", new AbortController().signal),
+  );
+  assert.ok(anchored.frames.every(([x, y, lean, head]) => x <= 0 && y <= 0 && lean <= 0 && head >= 0));
+  assert.equal(anchored.period, 2000);
+  assert.equal(anchored.count, 2);
+  assert.deepEqual(motion.decodeMotion(encoded), valid);
+  for (const bad of [
+    { ...valid, command: "click" },
+    { ...valid, period: 50 },
+    { ...valid, count: 6 },
+    { ...valid, frames: [[0, 0, 0, 0, 0]] },
+    { ...valid, frames: [[0, 0, 180, 0, 0]] },
+    { ...valid, frames: [["script", 0, 1, 3, 0]] },
+    { ...valid, frames: [[0, NaN, 0, 9, 0]] },
+  ])
+    assert.equal(await propose(bad), null);
+  for (const bad of [null, {}, encoded + ",", encoded + "\n", encoded.replace("1200", "01200"), "@1/1200,1,3,4,5"])
+    assert.equal(motion.decodeMotion(bad), null);
+  const track = motion.poseTrack(valid);
+  assert.deepEqual(track(400), valid.frames[0]);
+  assert.deepEqual(track(1600), valid.frames[0]);
+  assert.deepEqual(track(2400), [0, 0, 0, 0, 0]);
+  assert.ok(track(200)[1] > 0 && track(200)[1] < 12);
+  const f = fixture({ ...profile("sheet"), image: "sheet", config: { frames: "2" } });
+  assert.match(await f.run("Teach me shim: bounce twice"), /vector or 3D/);
+  assert.equal(f.saved().revision, 7);
+});
 
 test("a named sequence survives reopening, replacement and forgetting without touching another pet", async () => {
   const first = fixture();

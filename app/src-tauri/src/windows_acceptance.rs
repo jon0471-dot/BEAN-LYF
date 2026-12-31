@@ -140,11 +140,13 @@ fn pet_step(window: &tauri::WebviewWindow, rx: &mpsc::Receiver<String>, step: &s
     })()"#.replace("__ACTIONS__", actions);
     window.eval(script).unwrap();
     let result = rx
-        .recv_timeout(Duration::from_secs(if step == "dragon project" {
-            540
-        } else {
-            22
-        }))
+        .recv_timeout(Duration::from_secs(
+            if step == "dragon project" || step == "designed choreography" {
+                540
+            } else {
+                22
+            },
+        ))
         .unwrap_or_else(|error| panic!("WebView2 {step} did not finish: {error}"));
     assert_eq!(result, "\"pet-step-ok\"", "{step}: {result}");
     println!("WebView2 checked {step}.");
@@ -371,12 +373,52 @@ const ACTIVE_DRAGON: &str = r##"
     click('[data-close-chat]');
 "##;
 
+const CHOREOGRAPHY: &str = r##"
+    const root=q('#floating-creature');
+    click('[data-pet-panel=chat]');
+    await until(()=>q('.bean-pet-chat textarea:enabled'),'choreography chat');
+    const send=async text=>{
+      input('.bean-pet-chat textarea',text);
+      click('.bean-pet-chat [data-send]');
+      await until(()=>q('.bean-pet-chat textarea:enabled'),'studio new motion '+text);
+    };
+    const confirmBefore=window.confirm;
+    let previews=0;
+    try {
+      window.confirm=question=>{
+        if(!question.startsWith('Save “ripple” → ')||!question.endsWith(' for Cinder on this device?'))return false;
+        if(root.dataset.lastAction!=='custom')return false;
+        previews++;
+        return true;
+      };
+      click('.bean-pet-chat [data-abilities]');
+      const mode=q('.companion-actions [name=mode]');
+      mode.value='design';
+      mode.dispatchEvent(new Event('change'));
+      input('.companion-actions [name=cue]','ripple');
+      input('.companion-actions [name=move]','sway while nodding twice');
+      click('.companion-actions [type=submit]');
+      check(q('.bean-pet-chat textarea').value==='Design a move called ripple: sway while nodding twice'&&previews===0,'ability editor must only prepare a draft');
+      await send(q('.bean-pet-chat textarea').value);
+      check(previews===1&&q('.bean-pet-chat').textContent.includes('Saved “ripple”'),'preview before approval '+q('.bean-pet-chat').textContent.slice(-220));
+    } finally {window.confirm=confirmBefore;}
+    const before=Number(root.dataset.actionSequence);
+    await send('ripple');
+    check(root.dataset.lastAction==='custom'&&Number(root.dataset.actionSequence)===before+1,'replay numeric pose track');
+    if (__REQUIRE_STUDIO_MODELS__) {
+      await send('Design a new gesture: a slow sideways dip with the head lowered and a gently raised paw');
+      check(root.dataset.lastAction==='custom'&&Number(root.dataset.actionSequence)===before+2,'local RIISHE motion proposal did not render '+q('.bean-pet-chat [data-turns]').textContent.slice(-300));
+    }
+    click('[data-close-chat]');
+"##;
+
 const FOX_CORRECTION: &str = r##"
     const api=window.__TAURI_INTERNALS__.invoke;
     const [row]=await api('studio_list');
     const petRow=await api('pet_profile',{id:row.petId});
     function qAllRevisions(){return q('[data-history]')?.options.length;}
     check(JSON.parse(petRow.config.abilities).items.some(a=>a.name==='gateway'&&a.steps.join()==='portal'),'saved ability missing from profile');
+    check(JSON.parse(petRow.config.abilities).items.some(a=>a.name==='ripple'&&a.steps[0].startsWith('@1/')),'missing numeric keyframes');
     await api('pet_action',{id:row.petId,revision:petRow.revision,action:'delete',confirmation:petRow.name});
     check(!(await api('studio_list')).length,'project cleanup');
     localStorage.setItem('bean.default.routing','rules');
@@ -706,6 +748,11 @@ fn windows_webview_launch() {
                 "approved 3D character and live chat actions",
                 ACTIVE_DRAGON,
             );
+            let choreography = CHOREOGRAPHY.replace(
+                "__REQUIRE_STUDIO_MODELS__",
+                if models { "true" } else { "false" },
+            );
+            pet_step(&pet, &rx, "designed choreography", &choreography);
             pet_step(
                 &main,
                 &rx,

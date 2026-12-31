@@ -37,6 +37,7 @@ impl Indicator {
                     Action::Screen => "One screen capture",
                     Action::Windows => "Window titles",
                     Action::GuideExport
+                    | Action::MapWindow
                     | Action::UseControl
                     | Action::InspectControl
                     | Action::ShowControl => "Switch to your app within 3 seconds",
@@ -117,7 +118,7 @@ pub(super) struct Guide {
 
 // The hollow region keeps the target itself visible. The outline has no
 // activation or input surface over the centre of the selected control.
-fn outline(bounds: RECT) -> Result<HWND, String> {
+fn create_outline(bounds: RECT) -> Result<HWND, String> {
     use windows::Win32::Graphics::Gdi::{
         CombineRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, RGN_DIFF, RGN_ERROR,
     };
@@ -163,8 +164,6 @@ fn outline(bounds: RECT) -> Result<HWND, String> {
             return Err("Could not draw the control outline.".into());
         }
         // Windows owns the outer region after SetWindowRgn succeeds.
-        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        let _ = windows::Win32::Graphics::Gdi::UpdateWindow(hwnd);
         Ok(hwnd)
     }
 }
@@ -238,9 +237,14 @@ impl Guide {
             label: hwnd,
             ring: HWND::default(),
         };
-        guide.ring = outline(bounds)?;
+        guide.ring = create_outline(bounds)?;
+        unsafe {
+            let _ = ShowWindow(guide.ring, SW_SHOWNOACTIVATE);
+            let _ = windows::Win32::Graphics::Gdi::UpdateWindow(guide.ring);
+        }
         if !unsafe { windows::Win32::Graphics::Gdi::UpdateWindow(hwnd) }.as_bool()
             || !unsafe { IsWindowVisible(hwnd) }.as_bool()
+            || !unsafe { IsWindowVisible(guide.ring) }.as_bool()
         {
             return Err("The guide could not be drawn.".into());
         }
@@ -260,6 +264,41 @@ impl Drop for Guide {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hidden_native_outline_keeps_center_clear_and_is_destroyed() {
+        use windows::Win32::Graphics::Gdi::{
+            CreateRectRgn, DeleteObject, GetWindowRgn, PtInRegion, RGN_ERROR,
+        };
+        let bounds = RECT {
+            left: 110,
+            top: 110,
+            right: 210,
+            bottom: 150,
+        };
+        let ring = create_outline(bounds).unwrap();
+        let guide = Guide {
+            label: HWND::default(),
+            ring,
+        };
+        unsafe {
+            assert!(!IsWindowVisible(ring).as_bool());
+            let styles = GetWindowLongW(ring, GWL_EXSTYLE) as u32;
+            let required = (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT).0;
+            assert_eq!(styles & required, required);
+            let region = CreateRectRgn(0, 0, 0, 0);
+            assert!(!region.is_invalid());
+            let shape = GetWindowRgn(ring, region);
+            let edge = PtInRegion(region, 1, 27).as_bool();
+            let center = PtInRegion(region, 57, 27).as_bool();
+            let _ = DeleteObject(region.into());
+            assert_ne!(shape, RGN_ERROR);
+            assert!(edge && !center);
+            drop(guide);
+            assert!(!IsWindow(Some(ring)).as_bool());
+        }
+        assert!(create_outline(RECT::default()).is_err());
+    }
+
     #[test]
     fn pointers_stay_on_the_same_display_and_avoid_invalid_rectangles() {
         let work = RECT {

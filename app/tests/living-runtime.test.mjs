@@ -63,6 +63,8 @@ test("follow-up memory is scoped to a session and unsupported commands never sta
     },
   };
   const { livingSession } = compile("living-session", {
+    "./motion-score":compile("motion-score"),
+    "./living-perch":compile("living-perch"),
     "./living-commands": commands,
     "./studio-effects": { stopSound() {} },
     "./agent-bridge": { resetAgentContext() {}, controlAgent: () => false, agentCommand: async () => null },

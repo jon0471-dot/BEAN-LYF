@@ -10,7 +10,9 @@ import {
   stateAction,
   travel,
 } from "./living-commands";
-import { abilityRequest, describeAbility, triggerSteps } from "./living-abilities";
+import { abilityRequest, changeAbility, describeAbility, triggerSteps } from "./living-abilities";
+import { composedSteps, decodeMotion, designMotion, designRequest, motionName } from "./motion-score";
+import { isPerchRequest, startPerch } from "./living-perch";
 import { playSound, stopSound } from "./studio-effects";
 import { agentCommand, controlAgent, resetAgentContext } from "./agent-bridge";
 import type { PetProfile } from "./pet-types";
@@ -35,6 +37,7 @@ export function livingSession(
     iteration = 0;
   let timer: number | undefined;
   let work: AbortController | undefined;
+  let perch: AbortController | undefined;
   let generation = 0;
   const kind = () => runtimeKind(pet.config, !!pet.image);
   function draw(action: string) {
@@ -52,6 +55,8 @@ export function livingSession(
     if (!paused && !work) void draw(mood === "idle" ? pose : mood);
   }
   function endTravel() {
+    perch?.abort();
+    perch = undefined;
     moving++;
     clearTimeout(timer);
   }
@@ -125,6 +130,8 @@ export function livingSession(
       return "No animated runtime for this artwork. Choose an approved rig, sprite sheet or vector design in Studio.";
     if (c.staticRig === "yes")
       return "This companion was approved without movement. Enable motion in Studio first.";
+    if (plan.some(decodeMotion) && format === "sheet")
+      return "New joint motion requires a vector or 3D rig. Add an animated sprite sequence in Studio for this design.";
     if (!saving && !desktop && plan.some((a) => travel.has(a)))
       return "Open this pet’s floating chat to move it on the desktop.";
     if (plan.includes("glow") && !c.modelKey && c.tail !== "Fox" && c.tail !== "Devil" && c.studioDragon !== "yes")
@@ -143,11 +150,16 @@ export function livingSession(
     if (format === "3d" && c.modelKey) {
       const current = pet;
       const source = model || (await readModel(current));
-      const { supported3D } = await import("./live-3d");
+      const { supported3D, supportsScore } = await import("./live-3d");
       if (current !== pet) return "Pet changed. Please try again.";
       model = source;
       const supported = supported3D(source);
-      const missing = plan.find((a) => !supported.includes(a));
+      const missing = plan.find((a) => {
+        const motion = decodeMotion(a);
+        return motion ? !supportsScore(source, motion) : !supported.includes(a);
+      });
+      if (missing && decodeMotion(missing))
+        return "The imported rig needs a matching head or arm joint for this movement.";
       if (missing) return "This model has no verified " + missing + " clip.";
     }
   }
@@ -177,9 +189,10 @@ export function livingSession(
       for (const [i, action] of plan.entries()) {
         control.signal.throwIfAborted();
         endTravel();
-        if (desktop) desktop.dataset.runtimeControl = action;
+        const custom = !!decodeMotion(action);
+        if (desktop) desktop.dataset.runtimeControl = custom ? "custom" : action;
         pose = action;
-        report("Performing " + action + " · " + (i + 1) + "/" + plan.length);
+        report("Performing " + motionName(action) + " · " + (i + 1) + "/" + plan.length);
         const checked = await draw(action);
         control.signal.throwIfAborted();
         if (travel.has(action)) await move(action);
@@ -201,11 +214,11 @@ export function livingSession(
         control.signal.throwIfAborted();
         if (host.dataset.proven !== action) throw Error("The requested action did not render.");
         proof.push(checked);
-        host.dataset.lastAction = action;
+        host.dataset.lastAction = custom ? "custom" : action;
         host.dataset.actionSequence = String(++iteration);
-        if (automatic || i < plan.length - 1 || oneShots.has(action))
+        if (!custom && (automatic || i < plan.length - 1 || oneShots.has(action)))
           await wait(oneShots.has(action) ? 1600 : 1200, control.signal);
-        if (oneShots.has(action)) pose = "stop";
+        if (custom || oneShots.has(action)) pose = "stop";
       }
       control.signal.throwIfAborted();
       if (!automatic) last = behind ? [] : plan.slice();
@@ -230,28 +243,80 @@ export function livingSession(
     signal.throwIfAborted();
     if (closed || !host.isConnected) return "Companion closed.";
     const input = afterWake(text, pet.name) || text.trim();
-    if (/^(?:(?:please|now|let it|make it|make my (?:dragon|pet|companion))\s+)*fly behind (?:the |my )?(?:active |current |other )?windows?[.?!]?$/i.test(input)) {
+    if (isPerchRequest(input)) {
+      if (!desktop) return "Use this pet’s floating chat to stay beside a window.";
+      stop();
+      const run = (perch = new AbortController());
+      desktop.dataset.runtimeControl = "perch";
+      const abort = () => run.abort();
+      signal.addEventListener("abort", abort, { once: true });
+      try {
+        report("Choose a window after granting permission.");
+        return await startPerch(
+          pet.id,
+          run.signal,
+          () => paused,
+          (message) => {
+            if (perch === run) {
+              stop();
+              report(message);
+            }
+          },
+        );
+      } finally {
+        signal.removeEventListener("abort", abort);
+      }
+    }
+    if (
+      /^(?:(?:please|now|let it|make it|make my (?:dragon|pet|companion))\s+)*fly behind (?:the |my )?(?:active |current |other )?windows?[.?!]?$/i.test(
+        input,
+      )
+    ) {
       if (!desktop) return "Use the floating chat to fly behind other windows.";
       return perform(["fly"], signal, false, true);
     }
-    let plan = parseMoves(text, pet.name);
+    let plan = parseMoves(text, pet.name) ?? composedSteps(input, pet.name, parseMoves);
     if (plan && ["stop", "pause", "resume"].includes(plan[0])) {
       const action = plan[0] as "stop" | "pause" | "resume";
       const controlling = controlAgent(action);
       const result = action === "stop" ? stop() : pause(action === "pause");
       return controlling ? "Desktop control request sent." : result;
     }
-    const ticket = ++generation;
+    let ticket = ++generation;
     const current = () => !closed && host.isConnected && generation === ticket && !signal.aborted;
     const raw = pet.config.abilities;
+    const design = !plan ? designRequest(input) : undefined;
+    let proposed: string[] | null = null;
+    if (design) {
+      if (kind() !== "3d" && kind() !== "2d") return "Create a vector or 3D rig before designing new movements.";
+      proposed = composedSteps(design.brief, "", parseMoves);
+      if (!proposed) {
+        state("planning");
+        report("Designing a motion with local RIISHE…");
+        try {
+          const result = await designMotion(design.brief, signal);
+          if (result) proposed = [result];
+        } catch {
+          signal.throwIfAborted();
+        } finally {
+          if (current()) state("idle");
+        }
+        if (!current()) return "Interrupted.";
+      }
+      if (!proposed || !proposed.every(decodeMotion))
+        return "I couldn’t build that movement. This rig can slide, lift, lean, nod or raise a paw. Try “sway while nodding twice” or supply a matching clip in Studio.";
+      if (!design.name) return perform(proposed, signal);
+    }
     if (
       !plan &&
-      (raw !== undefined ||
+      (design ||
+        raw !== undefined ||
         /^(?:please )?(?:teach|learn|list|show|what are|forget|call|remember|save)\b|\b(?:whenever|when|every time)\b/i.test(
           input,
         ))
     ) {
-      const request = abilityRequest(input, raw, last);
+      const request =
+        design?.name && proposed ? changeAbility(raw, design.name, proposed) : abilityRequest(input, raw, last);
       if (request?.kind === "reply") return request.message;
       if (request?.kind === "play") return perform(request.steps, signal, request.automatic);
       if (request?.kind === "change") {
@@ -262,6 +327,15 @@ export function livingSession(
         if (issue) return issue;
         signal.throwIfAborted();
         if (!current() || original !== pet) return "Interrupted. Please try again.";
+        const preview = after?.steps.filter(decodeMotion);
+        if (preview?.length) {
+          const rendered = await perform(preview, signal, true);
+          if (!rendered.startsWith("Rendered.")) return rendered;
+          // A preview intentionally stops the old pose. Persist only if this
+          // is still the profile that was previewed and the user approves.
+          ticket = generation;
+          if (!current() || pet !== original) return "Interrupted. Please try again.";
+        }
         const change = after
           ? (before ? "Replace " + describeAbility(before) + " with " : "Save ") + describeAbility(after)
           : "Forget " + describeAbility(before!);
