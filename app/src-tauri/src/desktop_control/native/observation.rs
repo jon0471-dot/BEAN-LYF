@@ -12,7 +12,7 @@ use windows::{
 };
 
 const MAX_WINDOWS: usize = 40;
-const FAILED: &str = "Windows could not capture the primary display.";
+const FAILED: &str = "Windows could not capture the requested area.";
 
 pub(super) fn title(hwnd: HWND) -> String {
     let mut text = [0u16; 257];
@@ -123,8 +123,26 @@ fn preview_size(width: i32, height: i32) -> Result<(i32, i32), String> {
 
 // Keep GDI objects scoped to one thread. Re-select the original object before
 // GetDIBits, then release everything before encoding or handing data to IPC.
+struct Screen(HDC);
+impl Screen {
+    fn acquire(session: &Session<'_>) -> Result<Self, String> {
+        session.check()?;
+        let dc = unsafe { GetDC(None) };
+        if dc.is_invalid() {
+            return Err(FAILED.into());
+        }
+        Ok(Self(dc))
+    }
+}
+impl Drop for Screen {
+    fn drop(&mut self) {
+        unsafe {
+            ReleaseDC(None, self.0);
+        }
+    }
+}
+
 struct Surface {
-    screen: HDC,
     buffer: HDC,
     bitmap: HBITMAP,
 }
@@ -138,9 +156,6 @@ impl Drop for Surface {
             if !self.bitmap.is_invalid() {
                 let _ = DeleteObject(self.bitmap.into());
             }
-            if !self.screen.is_invalid() {
-                ReleaseDC(None, self.screen);
-            }
         }
     }
 }
@@ -151,17 +166,24 @@ fn capture(
     source: (i32, i32),
     size: (i32, i32),
 ) -> Result<Vec<u8>, String> {
+    let screen = Screen::acquire(session)?;
+    copy_pixels(screen.0, origin, source, size, || session.check())
+}
+
+// Borrow a source DC for one copy. Only Screen::acquire can supply the
+// desktop DC. The isolated fixture supplies a memory bitmap instead.
+fn copy_pixels(
+    dc: HDC,
+    origin: (i32, i32),
+    source: (i32, i32),
+    size: (i32, i32),
+    check: impl Fn() -> Result<(), String>,
+) -> Result<Vec<u8>, String> {
     let (width, height) = size;
-    let mut surface = Surface {
-        screen: unsafe { GetDC(None) },
-        buffer: HDC::default(),
-        bitmap: HBITMAP::default(),
+    let surface = Surface {
+        buffer: unsafe { CreateCompatibleDC(Some(dc)) },
+        bitmap: unsafe { CreateCompatibleBitmap(dc, width, height) },
     };
-    if surface.screen.is_invalid() {
-        return Err(FAILED.into());
-    }
-    surface.buffer = unsafe { CreateCompatibleDC(Some(surface.screen)) };
-    surface.bitmap = unsafe { CreateCompatibleBitmap(surface.screen, width, height) };
     if surface.buffer.is_invalid() || surface.bitmap.is_invalid() {
         return Err(FAILED.into());
     }
@@ -169,7 +191,7 @@ fn capture(
     if previous.is_invalid() {
         return Err(FAILED.into());
     }
-    session.check()?;
+    check()?;
     let copied = unsafe {
         StretchBlt(
             surface.buffer,
@@ -177,7 +199,7 @@ fn capture(
             0,
             width,
             height,
-            Some(surface.screen),
+            Some(dc),
             origin.0,
             origin.1,
             source.0,
@@ -188,7 +210,7 @@ fn capture(
     if unsafe { SelectObject(surface.buffer, previous) }.is_invalid() || !copied.as_bool() {
         return Err(FAILED.into());
     }
-    session.check()?;
+    check()?;
     let mut info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -284,16 +306,27 @@ pub(super) fn window_crop(hwnd: HWND) -> Result<RECT, String> {
 }
 
 pub(super) fn snapshot_crop(session: &Session<'_>, crop: RECT) -> Result<String, String> {
+    let screen = Screen::acquire(session)?;
+    encode_crop(screen.0, crop, || session.check())
+}
+
+fn encode_crop(
+    dc: HDC,
+    crop: RECT,
+    check: impl Fn() -> Result<(), String>,
+) -> Result<String, String> {
     let source = (
         crop.right.saturating_sub(crop.left),
         crop.bottom.saturating_sub(crop.top),
     );
     let size = preview_size(source.0, source.1)?;
-    session.check()?;
-    let pixels = capture(session, (crop.left, crop.top), source, size)?;
-    session.check()?;
+    let pixels = copy_pixels(dc, (crop.left, crop.top), source, size, &check)?;
+    check()?;
     png_preview(size, pixels)
 }
+
+#[cfg(test)]
+pub(super) mod fixture;
 
 fn changed_pixels(before: &[u8], after: &[u8]) -> Result<usize, String> {
     if before.len() != after.len() || before.is_empty() || !before.len().is_multiple_of(4) {

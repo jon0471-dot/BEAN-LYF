@@ -12,6 +12,10 @@ The native worker compares the target and accessible controls before and after c
 
 Open the floating pet's chat. After approval, switch to your intended window within three seconds. Leave the keyboard and pointer still while the step runs. Assist actions on named controls require a second native prompt showing the window title, process ID, control and operation. Review any text to be entered and the consequences of pressing a button before approving. A field edit replaces the entire value.
 
+After a verified single-field replacement, you can say “Undo the last action” to the same pet within one minute. This offers one request to undo the most recent edit in the named field. Confirm only if it is still your intended window and no intervening edits occurred. Check the title, process and field in the fresh Windows prompt. The app remembers the field label for the follow-up and relies on the control’s own undo support. Some controls clear their undo history on replacement. Undo cannot roll back a whole workflow.
+
+Use “Use Premiere Pro instead” or `Use "Project - Edit" instead` to switch to a matching open window. The full title must match exactly except for ASCII letter case, and the match must be unique. This neither launches an editor nor repeats a previous action. To redirect an active task, enter the new instruction in its task bar, then review and send the draft after the current step stops.
+
 | Mode | Try saying | Expected behavior |
 | --- | --- | --- |
 | Observe | “List visible controls” or “Inspect the Zoom slider” | Show accessible names and roles in the local preview. Password fields are excluded. |

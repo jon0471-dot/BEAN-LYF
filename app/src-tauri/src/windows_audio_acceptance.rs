@@ -148,8 +148,11 @@ const AUDIO_CHECK: &str = r#"(async()=>{
         const silent={sinkId:{type:'none'}};
         generator=new NativeContext(silent);
         await generator.resume();
-        const sample=await invoke('voice_synthesize',{text:'Hello, how are you today?',language:'en'});
-        const clip=await generator.decodeAudioData(Uint8Array.from(atob(sample.wav_base64),c=>c.charCodeAt(0)).buffer);
+        const phrase=async(text,language)=>{
+            const sample=await invoke('voice_synthesize',{text,language});
+            return generator.decodeAudioData(Uint8Array.from(atob(sample.wav_base64),c=>c.charCodeAt(0)).buffer);
+        };
+        let clip=await phrase('Hello, how are you today?','en');
         let epoch=0;
         const synthetic=async()=>{
             const input=generator.createMediaStreamDestination();
@@ -221,7 +224,9 @@ const AUDIO_CHECK: &str = r#"(async()=>{
 
         // The device checks must use the draft voice, bypass pet inference
         // and leave the only saved turn and the unsent message untouched.
-        q('textarea').value='unsent';
+        const draft=q('.bean-pet-chat .pet-composer textarea');
+        draft.value='unsent';
+        draft.dispatchEvent(new Event('input',{bubbles:true}));
         q('[data-options]').click();
         const result=q('[data-test-result]');
         q('[data-test-mic]').click();
@@ -246,11 +251,46 @@ const AUDIO_CHECK: &str = r#"(async()=>{
         await until(()=>q('[data-test-stop]').hidden && idle(),'preview completion');
         check(result.textContent==='Preview finished.','Preview did not complete');
         q('[data-options]').click();
-        check(!result.textContent && q('textarea').value==='unsent','Settings leaked into chat');
+        check(!result.textContent && draft.value==='unsent','Settings leaked into chat');
         check(document.querySelectorAll('.pc-user').length===1,'Device check sent a message');
         check(tracks.length===3 && tracks.every(t=>t.readyState==='ended'),'Leaked test capture');
         check(contexts.length===6 && contexts.every(c=>c.state==='closed'),'Leaked test audio context');
-        await report('ok '+elapsed+'ms endpoint, '+shapes.size+' mouth shapes, peak '+peak.toFixed(3)+', '+contexts.length+' closed contexts, input meter and Tamil preview');
+        // A short command may be transcribed directly or offered as an
+        // acoustic correction. Neither can move the pet before approval.
+        const root=q('#floating-creature');
+        draft.value='';
+        draft.dispatchEvent(new Event('input',{bubbles:true}));
+        const results=[];
+        for(const [lang,words,action] of [['ta','கை அசை','wave'],['hi','कूदो','jump']]){
+            q('[data-options]').click();
+            q('[name=language]').value=lang;
+            q('[name=voiceSend]').value='review';
+            q('.pet-preferences').requestSubmit();
+            await until(()=>q('.pet-preferences').hidden && !mic.disabled,'save '+lang);
+            clip=await phrase(words,lang);
+            const before=Number(root.dataset.actionSequence||0);
+            mic.click();
+            await until(()=>art()==='listening','listen '+lang);
+            await until(()=>stopped(),'recognize '+lang,130000);
+            const hint=q('[data-gesture-hint]');
+            check(!q('[data-discard-voice]').hidden,'Missing voice draft '+lang);
+            const raw=draft.value;
+            const direct=raw.trim().replace(/[.!?।]+$/u,'')===words;
+            if(!direct){
+                check(!hint.hidden && hint.textContent.includes(words),'No matching correction for '+lang+' '+raw);
+                hint.click();
+                check(draft.value===words,'Wrong draft for '+lang+' '+draft.value+' '+hint.textContent);
+            }
+            check(Number(root.dataset.actionSequence||0)===before,'Action ran before Send');
+            q('.bean-pet-chat [data-send]').click();
+            await until(()=>root.dataset.lastAction===action && art()==='speaking','animate and speak '+lang);
+            stop.click();
+            await until(()=>stopped() && idle(),'stop spoken response '+lang);
+            check(Number(root.dataset.actionSequence)===before+1,'Expected exactly one '+action);
+            check(tracks.every(t=>t.readyState==='ended') && contexts.every(c=>c.state==='closed'),'Leaked voice gesture device');
+            results.push(lang+' '+action+(direct?' direct':' reviewed correction'));
+        }
+        await report('ok '+elapsed+'ms endpoint, '+shapes.size+' mouth shapes, peak '+peak.toFixed(3)+', '+contexts.length+' closed contexts, input meter, Tamil preview, '+results.join(', '));
     }catch(error){
         await report(String(error)+' | '+status());
     }finally{

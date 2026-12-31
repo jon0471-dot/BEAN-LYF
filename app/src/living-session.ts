@@ -244,6 +244,7 @@ export function livingSession(
     if (closed || !host.isConnected) return "Companion closed.";
     const input = afterWake(text, pet.name) || text.trim();
     if (isPerchRequest(input)) {
+      resetAgentContext(false);
       if (!desktop) return "Use this pet’s floating chat to stay beside a window.";
       stop();
       const run = (perch = new AbortController());
@@ -272,10 +273,14 @@ export function livingSession(
         input,
       )
     ) {
+      resetAgentContext(false);
       if (!desktop) return "Use the floating chat to fly behind other windows.";
       return perform(["fly"], signal, false, true);
     }
     let plan = parseMoves(text, pet.name) ?? composedSteps(input, pet.name, parseMoves);
+    // A gesture consumes any previous desktop follow-up without stopping a
+    // running task that may be about to receive a pause or resume request.
+    if (plan) resetAgentContext(false);
     if (plan && ["stop", "pause", "resume"].includes(plan[0])) {
       const action = plan[0] as "stop" | "pause" | "resume";
       const controlling = controlAgent(action);
@@ -288,6 +293,7 @@ export function livingSession(
     const design = !plan ? designRequest(input) : undefined;
     let proposed: string[] | null = null;
     if (design) {
+      resetAgentContext(false);
       if (kind() !== "3d" && kind() !== "2d") return "Create a vector or 3D rig before designing new movements.";
       proposed = composedSteps(design.brief, "", parseMoves);
       if (!proposed) {
@@ -317,6 +323,7 @@ export function livingSession(
     ) {
       const request =
         design?.name && proposed ? changeAbility(raw, design.name, proposed) : abilityRequest(input, raw, last);
+      if (request) resetAgentContext(false);
       if (request?.kind === "reply") return request.message;
       if (request?.kind === "play") return perform(request.steps, signal, request.automatic);
       if (request?.kind === "change") {

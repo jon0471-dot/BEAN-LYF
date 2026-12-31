@@ -84,13 +84,68 @@ fn stop_matching(slot: &Slot, matches: impl FnOnce(Option<&str>) -> bool) -> boo
 pub(crate) fn export_stop(state: State<'_, Runtime>) -> bool {
     stop(&state.engine.export)
 }
+/// Raw words remain distinct from any candidate gesture. Only the final
+/// push-to-talk request in a pet chat asks for suggestions.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct VoiceDraft {
+    #[serde(flatten)]
+    transcript: Transcript,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gesture_suggestion: Option<String>,
+}
+
+fn voice_draft(
+    registry: &Registry,
+    pcm: &[u8],
+    language: &str,
+    suggestions: bool,
+    cancel: &AtomicBool,
+) -> Result<VoiceDraft, String> {
+    let recognized = registry.transcribe(pcm, language, cancel);
+    if cancel.load(Ordering::Acquire) {
+        return Err("Stopped by user".into());
+    }
+    let suggestion = if suggestions && matches!(language, "auto" | "ta" | "hi" | "en") {
+        // A missing voice runtime must never invalidate a usable transcript.
+        registry
+            .suggest_gesture(pcm, language, cancel)
+            .unwrap_or(None)
+    } else {
+        None
+    };
+    if cancel.load(Ordering::Acquire) {
+        return Err("Stopped by user".into());
+    }
+    let transcript = match recognized {
+        Ok(value) => value,
+        Err(reason)
+            if suggestion.is_some()
+                && (reason.starts_with("No spoken words detected")
+                    || reason == "Could not detect the spoken language"
+                    || reason == "Unsupported speech language") =>
+        {
+            Transcript {
+                text: String::new(),
+                language: language.to_string(),
+            }
+        }
+        Err(error) => return Err(error),
+    };
+    Ok(VoiceDraft {
+        transcript,
+        gesture_suggestion: suggestion,
+    })
+}
+
 #[tauri::command]
 pub(crate) async fn voice_transcribe(
     pcm_base64: String,
     language: String,
     request_id: Option<String>,
+    gesture_hints: Option<bool>,
     state: State<'_, Runtime>,
-) -> Result<Transcript, String> {
+) -> Result<VoiceDraft, String> {
     if pcm_base64.len() > 1_280_000 || language.len() > 8 {
         return Err("Speech exceeds the 30 second limit".into());
     }
@@ -102,10 +157,13 @@ pub(crate) async fn voice_transcribe(
         if !(3200..=960000).contains(&pcm.len()) || pcm.len() % 2 != 0 {
             return Err("Invalid PCM length".into());
         }
-        lease
-            .engine
-            .registry
-            .transcribe(&pcm, &language, &lease.cancel)
+        voice_draft(
+            &lease.engine.registry,
+            &pcm,
+            &language,
+            gesture_hints == Some(true),
+            &lease.cancel,
+        )
     })
     .await
     .map_err(|_| "Speech recognition interrupted")?

@@ -180,6 +180,18 @@ pub fn speak(
     settings: Option<&VoiceSettings>,
     cancel: &AtomicBool,
 ) -> Result<Speech> {
+    speak_parts(path, parts, settings, cancel, &mut Vec::new())
+}
+
+// Allow the fixed gesture vocabulary to share one verified dictionary load.
+// Each endpoint counts samples, relative to the start of the PCM payload.
+pub(super) fn speak_parts(
+    path: &Path,
+    parts: Vec<(&str, &str)>,
+    settings: Option<&VoiceSettings>,
+    cancel: &AtomicBool,
+    ends: &mut Vec<usize>,
+) -> Result<Speech> {
     static VOICE: Mutex<()> = Mutex::new(());
     let _guard = VOICE.try_lock().map_err(|_| "Speech synthesis is busy")?;
     let parent = path.parent().ok_or("Invalid eSpeak runtime path")?;
@@ -262,6 +274,7 @@ pub fn speak(
                 {
                     return Err("Speech synthesis failed or exceeded the duration limit".into());
                 }
+                ends.push(AUDIO.with(|pcm| pcm.borrow().len()));
             }
             checkpoint(cancel)
         })();

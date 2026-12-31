@@ -116,10 +116,25 @@ test("meter-only capture reports bounded peaks at 80 ms and uses only local paus
   assert.deepEqual(device.calls, ["voice_activity", "voice_activity"]);
 });
 
+test("only an opted-in final recording asks for an acoustic gesture correction", async t => {
+  const device = devices(t, (cmd, args) => {
+    assert.equal(cmd, "voice_transcribe");
+    assert.equal(args.gestureHints, true);
+    assert.equal(device.track.readyState, "ended");
+    return { language: "ta", text: "", gestureSuggestion: "குதி" };
+  });
+  const result = await device.record({
+    gestureHints: true, processing() {},
+    ready(finish) { device.packet(1280, 2560); finish(); },
+  });
+  assert.deepEqual(result, { language: "ta", text: "", gestureSuggestion: "குதி" });
+});
+
 test("the optional level callback leaves recognition samples unchanged and releases the mic first", async t => {
   const levels = [];
   const device = devices(t, (cmd, args) => {
     assert.equal(cmd, "voice_transcribe");
+    assert.equal("gestureHints" in args, false);
     assert.equal(device.track.readyState, "ended");
     const bytes = Buffer.from(args.pcmBase64, "base64");
     assert.equal(bytes.length, 5120);
