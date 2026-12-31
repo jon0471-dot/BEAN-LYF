@@ -319,7 +319,27 @@ test("a reviewed voice draft sends only the correction to this pet and protects 
   assert.equal(get("[data-discard-voice]").hidden, true);
 });
 
+test("incompatible recognition stays editable even in immediate mode and corrections wait for Send", async t => {
+  const accepted = [];
+  const live = { command: async text => { accepted.push(text); return "Rendered."; }, reset(){}, cancel(){} };
+  const audio = { async dictate() { return { language: "ta", text: "인게 ما" }; }, async speak() {} };
+  const {get} = await chat(t, { live, audio, voice:true, config:{voiceSend:"send"} });
+  get("[data-mic]").click();
+  await tick();
+  const picker=get("[data-voice-correction]");
+  assert.equal(picker.hidden,false);
+  picker.value="இங்கே வா";
+  picker.onchange();
+  assert.equal(get("textarea").value,"இங்கே வா");
+  assert.deepEqual(accepted,[]);
+  get("[data-send]").click();
+  await tick();
+  assert.deepEqual(accepted,["இங்கே வா"]);
+  assert.equal(picker.hidden,true);
+});
+
 for (const [label, config, language, text, expected] of [
+  ["Tanglish command", {}, "en", "Dance pannu", false],
   ["detected Telugu", {}, "te", "Namaskaram", false],
   ["detected Hindi", {}, "hi", "नमस्ते", false],
   ["mixed script", {}, "en", "Hello வணக்கம்", false],

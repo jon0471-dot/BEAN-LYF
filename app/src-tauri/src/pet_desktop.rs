@@ -250,6 +250,24 @@ pub(crate) fn pet_desktop_step() -> Result<(), String> {
 }
 
 #[tauri::command]
+pub(crate) async fn pet_desktop_perch(
+    window: tauri::WebviewWindow,
+    id: String,
+    token: String,
+    action: String,
+) -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        companion_window::perch::run(window, id, token, action).await
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, id, token, action);
+        Err("Window tracking requires the Windows desktop app.".into())
+    }
+}
+
+#[tauri::command]
 pub(crate) async fn pet_desktop_behind(
     window: tauri::WebviewWindow,
     stop: bool,

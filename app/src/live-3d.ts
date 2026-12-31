@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader, type GLTF } from "three/addons/loaders/GLTFLoader.js";
 import type { PetProfile } from "./pet-types";
+import type { PoseTrack, Score } from "./motion-score";
 import { riggedGltf } from "./studio-mesh";
 
 const maxBytes = 4 * 1024 * 1024;
@@ -65,6 +66,13 @@ function capabilities(doc: Metadata) {
 // This is a synchronous lookup for models that already passed validateModel.
 export function supported3D(uri: string): string[] {
   return capabilities(JSON.parse(container(uri).json));
+}
+
+export function supportsScore(uri:string, score:Score) {
+  const meta:Metadata=JSON.parse(container(uri).json);
+  const names=meta.nodes?.map(n=>normalized(n.name))??[];
+  return (!score.frames.some(f=>f[3]) || names.some(n=>n.endsWith("head"))) &&
+    (!score.frames.some(f=>f[4]) || names.some(n=>arm.test(n)));
 }
 
 function checkGraph(nodes: NonNullable<Metadata["nodes"]>) {
@@ -254,12 +262,12 @@ function openPortal(root: THREE.Group) {
   };
 }
 
-function animate(model: GLTF, root: THREE.Group, action: string, canvas: HTMLCanvasElement) {
+function animate(model: GLTF, root: THREE.Group, action: string, canvas: HTMLCanvasElement, track?: PoseTrack) {
   const portal = action === "portal" ? openPortal(root) : undefined;
   const mixer = new THREE.AnimationMixer(model.scene);
   const find = (name: string) => model.animations.find(clip => normalized(clip.name) === name);
   const idle = find("idle");
-  const requested = find(action) ?? find(mapClip[action]);
+  const requested = track ? undefined : find(action) ?? find(mapClip[action]);
   const rest = idle && mixer.clipAction(idle).play();
   if (requested && requested !== idle) {
     const target = mixer.clipAction(requested).play();
@@ -314,6 +322,15 @@ function animate(model: GLTF, root: THREE.Group, action: string, canvas: HTMLCan
       dance ? 0.38 * tilt : flame ? -0.39 * ramp : action === "think" ? 0.28 * tilt : 0,
       dance ? 0.11 * Math.sin(6 * t) : action === "curious" ? 0.22 * ramp : action === "react" ? 0.2 * tilt : 0,
     );
+    if (track) {
+      const [slide, lift, roll, nod, paw] = track(1000*t);
+      if ((nod && !head) || (paw && !hand)) throw Error("This character is missing a required joint.");
+      root.position.x = slide * 0.009;
+      root.position.y += lift * 0.009;
+      root.rotation.z -= THREE.MathUtils.degToRad(roll);
+      head?.rotateX(THREE.MathUtils.degToRad(nod));
+      hand?.rotateZ(THREE.MathUtils.degToRad(paw));
+    }
     if (action === "wave" && !requested) hand?.rotateZ((2.18 + 0.44 * Math.sin(11 * t)) * ramp);
     if (action === "listen" || action === "think") head?.rotateZ((0.16 + 0.06 * tilt) * ramp);
     if (flame || action === "roar") head?.rotateX(-0.24 * ramp);
@@ -350,6 +367,7 @@ function animate(model: GLTF, root: THREE.Group, action: string, canvas: HTMLCan
 
 export function mount3D(
   canvas: HTMLCanvasElement, pet: PetProfile, action: string, onError: (message: string) => void,
+  track?:PoseTrack,
 ): () => void {
   const scene = new THREE.Scene();
   const controller = new AbortController();
@@ -402,7 +420,7 @@ export function mount3D(
     shadow.visible = config.shadow !== "no";
     shadow.position.set(0, -size.y * scale / 2, -0.4);
     scene.add(shadow);
-    const animation = animate(model, root, action, canvas);
+    const animation = animate(model, root, action, canvas,track);
     mixer = animation.mixer;
     const context = canvas.getContext("webgl2", { alpha: true, antialias: true, premultipliedAlpha: true });
     if (context) {

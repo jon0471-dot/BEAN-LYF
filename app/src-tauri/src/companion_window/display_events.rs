@@ -77,7 +77,12 @@ unsafe extern "system" fn callback(
                         *slot = None;
                         return None;
                     }
-                    WM_ENTERSIZEMOVE => listener.moving = true,
+                    WM_ENTERSIZEMOVE => {
+                        if let Some(layout) = listener.app.try_state::<Layout>() {
+                            layout.manual_move.fetch_add(1, Ordering::AcqRel);
+                        }
+                        listener.moving = true;
+                    }
                     WM_EXITSIZEMOVE => listener.moving = false,
                     _ => listener.pending = true,
                 }

@@ -1,4 +1,5 @@
 import type { PetProfile } from "./pet-types";
+import type { PoseTrack } from "./motion-score";
 import "./live-2d.css";
 
 const tau = Math.PI * 2;
@@ -105,7 +106,7 @@ function openPortal(svg: SVGSVGElement, center: number) {
   };
 }
 
-export function mount2D(host: HTMLElement, pet: PetProfile, action: string): () => void {
+export function mount2D(host: HTMLElement, pet: PetProfile, action: string, track?: PoseTrack): () => void {
   mounted.get(host)?.();
   const art = host.matches(".pet-art") ? host : host.querySelector<HTMLElement>(".pet-art");
   const svg = art?.querySelector<SVGSVGElement>(".studio-body > svg:not(.studio-burst)");
@@ -132,7 +133,7 @@ export function mount2D(host: HTMLElement, pet: PetProfile, action: string): () 
   const still = motion === "Still" && action === "idle" && pose === "idle";
   const resting = action === "idle" || sleep;
   const ledge = svg.querySelector(".studio-ledge");
-  const leaving = fly || walk || flip || action === "jump" || action === "land" || action === "portal";
+  const leaving = !!track || fly || walk || flip || action === "jump" || action === "land" || action === "portal";
   const perched = !!ledge && !leaving;
   const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   const seed = Array.from(pet.id || pet.name || "").reduce((v, char) => (v * 31 + char.charCodeAt(0)) % 997, 0) / 997;
@@ -146,7 +147,7 @@ export function mount2D(host: HTMLElement, pet: PetProfile, action: string): () 
   body.append(...svg.childNodes);
   svg.append(body);
   const portal = action === "portal" ? openPortal(svg, dragon ? 110 : 130) : undefined;
-  const root = joint(body, "root", dragon ? 110 : 130, flip || portal ? (dragon ? 110 : 130) : (dragon ? 200 : 236));
+  const root = joint(body, "root", dragon ? 110 : 130, flip || portal || track ? (dragon ? 110 : 130) : (dragon ? 200 : 236));
   const head = joint(skull, "head", dragon ? 110 : 0, dragon ? 125 : 39);
   const brush = svg.querySelector(".pet-tail:not(:empty), .wyrm-tail");
   const tail = brush && joint(brush, "tail", dragon ? 125 : 23, dragon ? 174 : 110);
@@ -184,6 +185,7 @@ export function mount2D(host: HTMLElement, pet: PetProfile, action: string): () 
   };
 
   function draw(ms: number) {
+    const [slide,liftBy,roll,nod,paw] = track?.(ms) ?? [0,0,0,0,0];
     // One-shot timing follows the command clock. Idle and locomotion use the pet's own tempo.
     const u = unit(ms / 1600);
     const t = ms * pace / 1000;
@@ -214,13 +216,13 @@ export function mount2D(host: HTMLElement, pet: PetProfile, action: string): () 
     const tuck = portal ? 0.25 * pulse(u, 0.5, 0.46) : flip ? 0.19 * lift : 0;
     portal?.draw(u, active);
     const stretch = 0.01 * breath - 0.1 * squash - 0.07 * drowsy;
-    if (!perched) root(lean - (flip ? 360 * smooth(air) : 0), 5 * step + 8 * groove, y,
+    if (!perched) root(lean + roll - (flip ? 360 * smooth(air) : 0), 5 * step + 8 * groove + slide, y-liftBy,
       1 - tuck - stretch * 0.35, 1 - tuck + stretch);
 
     const tilt = listen ? 9 + 2 * sway : think ? -11 : sad ? 7 : action === "curious" ? 13 : 0;
-    head(tilt + 9 * drowsy + 2 * sway - 5 * groove - 4 * surprise - 3 * speech + 3 * pointerX,
+    head(tilt + nod*0.6 + 9 * drowsy + 2 * sway - 5 * groove - 4 * surprise - 3 * speech + 3 * pointerX,
       3 * pointerX + (angry ? 1.2 * Math.sin(phase * 5) : 0),
-      10 * drowsy + (sad ? 6 : 0) - 1.6 * breath + 2 * speech - 3 * bounce - (fire ? 4 * active : 0));
+      nod * 0.33 + 10 * drowsy + (sad ? 6 : 0) - 1.6 * breath + 2 * speech - 3 * bounce - (fire ? 4 * active : 0));
     const blink = action === "blink" ? pulse(u, 0.2, 0.09) : pulse(t % (3.4 + seed * 1.7), 2.25, 0.13);
     const lids = sleep && pose === "sleeping" && !dragon ? 1
       : Math.max(0.06, 1 - Math.max(blink, drowsy)) * (angry ? 0.65 : sad ? 0.82 : 1 + 0.18 * surprise);
@@ -246,7 +248,7 @@ export function mount2D(host: HTMLElement, pet: PetProfile, action: string): () 
       const raise = (joyful ? active : 0) + 0.4 * lift + 0.48 * surprise + stretchArms;
       const swing = direction * (22 * step + 23 * groove) - (dance ? 42 : 0) + (talk ? 8 * speech - 12 : 0);
       const reach = hello * ((dragon || fox ? 105 : 129) + 19 * Math.sin(u * tau * 3.5)) + raise * (pose === "excited" ? 44 : 83);
-      arm(mirror * (swing - reach + 2 * breath), mirror * hello * (fox ? 7 : 3),
+      arm(mirror * (swing - reach - (right ? paw : 0) + 2 * breath), mirror * hello * (fox ? 7 : 3),
         -5 * hello - (fox ? Math.max(0, direction * step) * 10 : 0));
     });
     feet.forEach((foot, i) => {
@@ -273,9 +275,9 @@ export function mount2D(host: HTMLElement, pet: PetProfile, action: string): () 
     if (!art?.isConnected) return dispose();
     const delta = now - (last ?? now);
     last = now;
-    if (!document.hidden && !art.closest(".studio-paused, .low-resource") && !reduced?.matches) {
+    if (!document.hidden && !art.closest(".studio-paused") && (track || !art.closest(".low-resource")) && !reduced?.matches) {
       elapsed += delta;
-      if (elapsed - painted >= (resting && !talk ? 60 : 16)) {
+      if (elapsed - painted >= (resting && !talk || art.closest(".low-resource") ? 60 : 16)) {
         draw(elapsed);
         painted = elapsed;
       }

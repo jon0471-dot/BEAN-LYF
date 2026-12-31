@@ -8,12 +8,39 @@ use std::sync::atomic::AtomicBool;
 struct Riishe<'a>(&'a Registry);
 struct Giftz<'a>(&'a Registry);
 struct Turn<'a, F> {
+    motion: bool,
     system: &'a str,
     prompt: &'a str,
     emit: F,
 }
 
+// Static GBNF only. No user text or model-supplied CLI arguments. Unsupported
+// gestures have a distinct refusal. The renderer also checks every bound.
+const MOTION_GRAMMAR: &str = r#"
+root ::= "{\"unsupported\":true}" | "{\"period\":" period ",\"count\":" [123] ",\"frames\":[" pose ("," pose){0,5} "]}"
+period ::= "800" | "1000" | "1200" | "1400" | "1600" | "1800" | "2000" | "2200" | "2400"
+pose ::= "[" slide "," lift "," lean "," nod "," paw "]"
+slide ::= "0" | "-"? ([1-9] | "1" [0-8])
+lift ::= "0" | "-"? [1-9] | "1" [0-9] | "2" [0-4]
+lean ::= "0" | "-"? ([1-9] | [12] [0-9] | "3" [0-6])
+nod ::= "0" | "-"? ([1-9] | [12] [0-9] | "30")
+paw ::= "0" | "-" ([1-9] | "1" [0-9] | "20") | [1-9] [0-9]? | "10" [0-9] | "11" [0-5]
+"#;
+
 impl Registry {
+    pub fn choreograph(
+        &self,
+        prompt: &str,
+        cancel: &AtomicBool,
+        emit: impl FnMut(&str),
+    ) -> Result<String> {
+        Riishe(self).infer(Turn{
+            motion:true,
+            system:"Create numeric keyframes for the user's requested pet motion. Output one JSON object only. No operating system or tool access.",
+            prompt, emit
+        },cancel)
+    }
+
     pub fn complete(
         &self,
         specialist: &str,
@@ -23,6 +50,7 @@ impl Registry {
         emit: impl FnMut(&str),
     ) -> Result<String> {
         let turn = Turn {
+            motion: false,
             system,
             prompt,
             emit,
@@ -100,6 +128,9 @@ fn generate<F: FnMut(&str)>(
         "-s",
         "272",
     ]);
+    if turn.motion {
+        cmd.arg("--grammar").arg(MOTION_GRAMMAR);
+    }
     if registry.low_memory {
         cmd.args(["-ngl", "0", "-t", "2", "-b", "128"]);
     }

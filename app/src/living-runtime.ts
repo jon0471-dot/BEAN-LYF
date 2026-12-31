@@ -3,6 +3,7 @@ import type { PetProfile } from "./pet-types";
 import { petArt, frameCount } from "./pet-art";
 import { face, runtimeKind, stateAction, clips, spritePose } from "./living-commands";
 import { mount2D } from "./live-2d";
+import { decodeMotion, motionName, poseTrack, type PoseTrack } from "./motion-score";
 import "./living-runtime.css";
 
 export interface Scene {
@@ -71,7 +72,8 @@ export function mountLiving(host: HTMLElement, pet: PetProfile, gesture = "idle"
     release = () => {};
   const c = pet.config;
   const kind = runtimeKind(c, !!pet.image);
-  const requested = stateAction[gesture] || gesture;
+  const score = decodeMotion(gesture);
+  const requested = score ? "custom" : stateAction[gesture] || gesture;
   const action = requested === "idle" && c.motion && clips.includes(c.motion) ? c.motion : requested;
   host.dataset.runtime = kind;
   host.dataset.pose = action;
@@ -80,6 +82,22 @@ export function mountLiving(host: HTMLElement, pet: PetProfile, gesture = "idle"
     if (ended || !host.isConnected) throw new DOMException("Scene closed", "AbortError");
   };
   async function draw() {
+    let complete = false,
+      changed = 0,
+      fault = "";
+    let track: PoseTrack | undefined;
+    if (score) {
+      if (kind === "sheet" || c.staticRig === "yes") throw Error("This action needs an articulated character.");
+      if (matchMedia("(prefers-reduced-motion: reduce)").matches)
+        throw Error("Custom gesture paused by reduced motion.");
+      const sample = poseTrack(score);
+      track = (ms) => {
+        const key = sample(ms);
+        if (key.some((x) => Math.abs(x) > 0.5)) changed++;
+        complete = ms >= score.period * score.count;
+        return key;
+      };
+    }
     if (kind === "missing") throw Error("No 3D rig is attached. Add a rigged model or select 2D.");
     if (kind === "reference")
       throw Error("Reference only. Choose a transparent sprite sheet, approved vector design or rigged model.");
@@ -91,16 +109,26 @@ export function mountLiving(host: HTMLElement, pet: PetProfile, gesture = "idle"
       const renderer = await import("./live-3d");
       const uri = c.modelKey ? model || (await readModel(pet)) : undefined;
       check();
-      if (uri && !renderer.supported3D(uri).includes(action) && action !== "idle")
+      if (
+        uri &&
+        (score
+          ? !renderer.supportsScore(uri, score)
+          : !renderer.supported3D(uri).includes(action) && action !== "idle")
+      )
         throw Error("The imported character has no verified " + action + " animation.");
-      let fault = "";
-      release = renderer.mount3D(canvas, uri ? { ...pet, config: { ...c, model3d: uri } } : pet, action, (msg) => {
-        fault = msg;
-        if (!ended) {
-          delete host.dataset.proven;
-          host.textContent = msg;
-        }
-      });
+      release = renderer.mount3D(
+        canvas,
+        uri ? { ...pet, config: { ...c, model3d: uri } } : pet,
+        action,
+        (msg) => {
+          fault = msg;
+          if (!ended) {
+            delete host.dataset.proven;
+            host.textContent = msg;
+          }
+        },
+        track,
+      );
       const limit = performance.now() + 15000;
       while (canvas.dataset.rendered !== "yes") {
         check();
@@ -143,7 +171,7 @@ export function mountLiving(host: HTMLElement, pet: PetProfile, gesture = "idle"
       );
       release = () => clearInterval(timer);
     } else {
-      const visual = face[action] || (action === "stop" ? "idle" : action);
+      const visual = face[action] || (action === "stop" || score ? "idle" : action);
       const config = { ...c, background: "None" };
       if (requested !== "idle") {
         Object.assign(config, {
@@ -154,12 +182,23 @@ export function mountLiving(host: HTMLElement, pet: PetProfile, gesture = "idle"
       }
       host.innerHTML = petArt({ ...pet, config, image: null }, visual);
       if (!host.querySelector("svg")) throw Error("No vector skeleton was found.");
-      if (c.staticRig !== "yes" && action !== "stop") release = mount2D(host, pet, action);
+      if (score?.frames.some((f) => f[4]) && !host.querySelector(".pet-arm,.fox-paw"))
+        throw Error("This character has no articulated paw.");
+      if (c.staticRig !== "yes" && action !== "stop") release = mount2D(host, pet, action, track);
+    }
+    if (score) {
+      let remaining = score.period * score.count * 3 + 2500;
+      while (!complete && !fault && remaining > 0) {
+        check();
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        if (!host.closest(".studio-paused")) remaining -= 40;
+      }
+      if (fault || !complete || changed < 2) throw Error(fault || "I couldn't verify the custom movement.");
     }
     check();
     if (!host.querySelector("svg,canvas")) throw Error("No runtime frame was produced.");
-    host.dataset.proven = action;
-    return kind + " · " + action;
+    host.dataset.proven = score ? gesture : action;
+    return kind + " · " + (score ? motionName(gesture) : action);
   }
   const ready = draw().catch((e) => {
     if (!ended) {

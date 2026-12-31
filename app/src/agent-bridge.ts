@@ -7,10 +7,20 @@ interface Preview {
 }
 interface Report {
   summary: string;
+  markers?: Marker[];
   deliveryOnly?: boolean;
   text?: string;
   path?: string;
   snapshot?: string;
+}
+interface Marker {
+  name: string;
+  role: string;
+  enabled: boolean;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 }
 interface Context {
   petId: string;
@@ -39,6 +49,10 @@ export function resetAgentContext() {
 // These are owner utterances only. Model replies, window titles and document
 // contents never pass through this interpreter or become permission decisions.
 const phrases: [RegExp, string][] = [
+  [
+    /^(?:(?:map|show|identify)(?: me)? (?:the )?(?:visible )?controls (?:on|in) (?:this|the|my) (?:app|application|window)|map (?:the )?(?:visible )?controls|show me (?:a |the )?(?:window|control) map|help me (?:with|edit|edit with|work on) (?:my |this |the )?(?:project|video|footage|clip|movie))$/i,
+    "map visible controls",
+  ],
   [
     /^(?:watch|observe|monitor|compare)(?: (?:my|the))? screen(?: for)? changes(?: for (?:five|5) seconds)?$/i,
     "compare screen changes",
@@ -218,7 +232,100 @@ function goalFor(value: string, inNotepad: boolean): string | null {
   return goals.length <= 5 ? goals.join(" then ") : null;
 }
 
-function localPreview(report: Report) {
+function validMarker(m: Marker) {
+  return (
+    !!m &&
+    typeof m.name === "string" &&
+    [...m.name].length <= 160 &&
+    !!m.name.trim() &&
+    typeof m.role === "string" &&
+    m.role.length <= 48 &&
+    typeof m.enabled === "boolean" &&
+    [m.x, m.y, m.w, m.h].every(Number.isFinite) &&
+    m.x >= 0 &&
+    m.y >= 0 &&
+    m.w > 0 &&
+    m.h > 0 &&
+    m.x + m.w <= 100.001 &&
+    m.y + m.h <= 100.001
+  );
+}
+
+function showMap(
+  dialog: HTMLDialogElement,
+  image: HTMLImageElement,
+  markers: Marker[],
+  video: boolean,
+  point: (name: string) => void,
+) {
+  const map = document.createElement("div");
+  map.className = "agent-map";
+  const picture = document.createElement("div"),
+    frame = document.createElement("span");
+  picture.className = "agent-map-picture";
+  frame.setAttribute("aria-hidden", "true");
+  picture.append(image, frame);
+  const hint = document.createElement("p");
+  hint.textContent =
+    "Select a control to see its location. Point asks Windows to highlight it in the app. It won’t click.";
+  const search = document.createElement("input");
+  search.type = "search";
+  search.setAttribute("aria-label", "Filter visible controls");
+  search.placeholder = video ? "Find a tool such as Split, Trim or Export" : "Find a button, field or menu";
+  const list = document.createElement("div");
+  list.className = "agent-map-list";
+  const pointButton = document.createElement("button");
+  pointButton.type = "button";
+  pointButton.className = "agent-map-point";
+  const empty = document.createElement("p");
+  empty.textContent = "No matching control. Try another name or open the panel in the app.";
+  let selection: Marker | undefined;
+  function filter() {
+    const q = search.value.toLowerCase().trim();
+    const visible = markers.filter((m) => (m.role + " " + m.name).toLowerCase().includes(q));
+    list.replaceChildren();
+    selection = undefined;
+    empty.hidden = !!visible.length;
+    frame.hidden = pointButton.hidden = !visible.length;
+    for (const m of visible) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.setAttribute("aria-pressed", "false");
+      button.dir = "auto";
+      button.textContent = m.name + " · " + m.role + (m.enabled ? "" : " · disabled");
+      button.onclick = () => {
+        selection = m;
+        for (const row of Array.from(list.children)) row.setAttribute("aria-pressed", String(row === button));
+        Object.assign(frame.style, { left: m.x + "%", top: m.y + "%", width: m.w + "%", height: m.h + "%" });
+        pointButton.disabled =
+          !m.enabled || markers.filter((c) => c.name.toLowerCase() === m.name.toLowerCase()).length !== 1;
+        pointButton.textContent = pointButton.disabled
+          ? "Choose a unique, enabled control"
+          : "Point to “" + m.name + "”";
+      };
+      list.append(button);
+      if (!selection) button.click();
+    }
+  }
+  // A guide carries a single literal name, never an instruction parsed from a window.
+  pointButton.onclick = () => {
+    if (selection && !pointButton.disabled && dialog.isConnected) point(selection.name);
+  };
+  search.oninput = filter;
+  if (video)
+    markers = markers
+      .slice()
+      .sort(
+        (a, b) =>
+          Number(/\b(trim|split|cut|export|timeline|clip|play)\b/i.test(b.name)) -
+          Number(/\b(trim|split|cut|export|timeline|clip|play)\b/i.test(a.name)),
+      );
+  map.append(picture, hint, search, list, empty, pointButton);
+  dialog.append(map);
+  filter();
+}
+
+function localPreview(report: Report, point?: (name: string) => void, video = false) {
   const { text, path, snapshot } = report;
   if (text === undefined && !path && !snapshot) return;
   clearPreview?.();
@@ -237,11 +344,16 @@ function localPreview(report: Report) {
   dialog.append(dismiss, title);
   if (snapshot) {
     const image = document.createElement("img");
-    image.alt = "Primary display at the time of capture";
+    image.alt = point ? "Selected window at the time of capture" : "Primary display at the time of capture";
     image.style.cssText = "display:block;width:100%;margin-top:12px";
     image.draggable = false;
     image.src = "data:image/png;base64," + snapshot;
-    dialog.append(image);
+    if (report.markers && point)
+      showMap(dialog, image, report.markers, video, (name) => {
+        clear();
+        point(name);
+      });
+    else dialog.append(image);
   }
   if (text !== undefined || path) {
     const content = document.createElement("pre");
@@ -252,6 +364,7 @@ function localPreview(report: Report) {
   function clear() {
     window.clearTimeout(timeout);
     document.removeEventListener("visibilitychange", hide);
+    dialog.querySelector("img")?.removeAttribute("src");
     dialog.replaceChildren();
     dialog.remove();
     if (clearPreview === clear) clearPreview = undefined;
@@ -338,6 +451,16 @@ export async function agentCommand(
     return null;
   }
   if (!isTauri()) return "Desktop actions require the installed Windows app.";
+  return executeGoal(goal, signal, petId, state, /\b(video|footage|clip|movie)\b/i.test(normalized));
+}
+
+async function executeGoal(
+  goal: string,
+  signal: AbortSignal,
+  petId: string,
+  state?: (value: string) => void,
+  video = false,
+): Promise<string> {
   if (control) return "Another desktop task is active. Pause or stop it first.";
   clearPreview?.();
   const { bar, status, pause, stop, redirect, draft } = taskBar();
@@ -414,7 +537,8 @@ export async function agentCommand(
     )
       return invalidPlan;
     details = preview.modes.join(" → ") + " · approve each step in Windows";
-    if (goal.startsWith("control ")) details += " · select the target app after approval";
+    if (goal.startsWith("control ") || goal === "map visible controls")
+      details += " · select the target app after approval";
     state?.(preview.modes[0] === "Observe" ? "observing" : preview.modes[0] === "Guide" ? "helping" : "executing");
     status.textContent = details;
     running = true;
@@ -423,7 +547,34 @@ export async function agentCommand(
     signal.throwIfAborted();
     if (stopped) return stoppedMessage();
     if (!report?.summary || typeof report.summary !== "string") return "I couldn't verify this task.";
-    localPreview(report);
+    if (goal === "map visible controls") {
+      if (
+        !report.snapshot ||
+        !Array.isArray(report.markers) ||
+        report.markers.length === 0 ||
+        report.markers.length > 48 ||
+        !report.markers.every(validMarker)
+      )
+        throw "I couldn’t verify this window map.";
+      localPreview(
+        report,
+        (name) => {
+          if (signal.aborted || control) return;
+          context = undefined;
+          const guide = "control " + JSON.stringify({ verb: "guide", name });
+          void executeGoal(guide, signal, petId, state)
+            .then((message) => {
+              if (!signal.aborted && context?.petId !== petId && !control && !clearPreview)
+                localPreview({ summary: message, text: message });
+            })
+            .catch(() => {})
+            .finally(() => {
+              if (!signal.aborted && !control) state?.("idle");
+            });
+        },
+        video,
+      );
+    } else localPreview(report);
     if (goal.startsWith("control ") && preview.steps.length === 1) {
       const entry = JSON.parse(goal.slice(8));
       if (entry.verb === "guide")

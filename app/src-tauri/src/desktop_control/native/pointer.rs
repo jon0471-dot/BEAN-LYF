@@ -407,6 +407,109 @@ mod tests {
     use windows::core::w;
 
     #[test]
+    fn hidden_receiver_observes_targeted_pointer_messages_and_interruption() {
+        use std::cell::RefCell;
+        use windows::Win32::{
+            Foundation::LRESULT,
+            UI::Shell::{DefSubclassProc, SetWindowSubclass},
+        };
+        thread_local! {
+            static MESSAGES: RefCell<Vec<(u32,usize,isize)>> = const { RefCell::new(Vec::new()) };
+        }
+        // Intercept every gesture before the static control's default handler
+        // could request focus or capture. No window becomes visible.
+        unsafe extern "system" fn receive(
+            hwnd: HWND,
+            msg: u32,
+            w: WPARAM,
+            l: LPARAM,
+            _id: usize,
+            _data: usize,
+        ) -> LRESULT {
+            if matches!(
+                msg,
+                WM_LBUTTONDOWN
+                    | WM_LBUTTONUP
+                    | WM_LBUTTONDBLCLK
+                    | WM_RBUTTONDOWN
+                    | WM_RBUTTONUP
+                    | WM_MOUSEMOVE
+            ) {
+                MESSAGES.with_borrow_mut(|log| log.push((msg, w.0, l.0)));
+                return LRESULT(77);
+            }
+            unsafe { DefSubclassProc(hwnd, msg, w, l) }
+        }
+        struct Hidden(HWND);
+        impl Drop for Hidden {
+            fn drop(&mut self) {
+                let _ = unsafe { DestroyWindow(self.0) };
+            }
+        }
+        let fixture = Hidden(
+            unsafe {
+                CreateWindowExW(
+                    WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                    w!("STATIC"),
+                    w!("Target"),
+                    WS_POPUP,
+                    0,
+                    0,
+                    180,
+                    96,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            }
+            .unwrap(),
+        );
+        let hwnd = fixture.0;
+        assert!(!unsafe { IsWindowVisible(hwnd) }.as_bool());
+        assert!(unsafe { SetWindowSubclass(hwnd, Some(receive), 1, 0) }.as_bool());
+        let start = POINT { x: 16, y: 24 };
+        let end = POINT { x: 80, y: 72 };
+        let deliver = |msg, buttons, point| {
+            assert_eq!(send(hwnd, msg, buttons, pack(point)?)?, 77);
+            Ok(())
+        };
+        let received = || MESSAGES.with_borrow_mut(std::mem::take);
+        sequence("rightClick", start, None, deliver).unwrap();
+        assert_eq!(
+            received(),
+            [(WM_RBUTTONDOWN, 2, 0x180010), (WM_RBUTTONUP, 0, 0x180010)]
+        );
+        sequence("doubleClick", start, None, deliver).unwrap();
+        assert_eq!(
+            received(),
+            [
+                (WM_LBUTTONDOWN, 1, 0x180010),
+                (WM_LBUTTONUP, 0, 0x180010),
+                (WM_LBUTTONDBLCLK, 1, 0x180010),
+                (WM_LBUTTONUP, 0, 0x180010),
+            ]
+        );
+        sequence("drag", start, Some(end), deliver).unwrap();
+        let drag = received();
+        assert_eq!(drag.len(), 10);
+        assert_eq!(drag[0], (WM_LBUTTONDOWN, 1, 0x180010));
+        assert_eq!(drag[4], (WM_MOUSEMOVE, 1, 0x300030));
+        assert_eq!(drag[9], (WM_LBUTTONUP, 0, 0x480050));
+        // Stop after the first down message. No final drop or second attempt.
+        let op = super::super::Operation(std::sync::Arc::default());
+        assert!(sequence("drag", start, Some(end), |msg, buttons, point| {
+            op.check()?;
+            deliver(msg, buttons, point)?;
+            op.0.stop.store(true, std::sync::atomic::Ordering::Release);
+            Ok(())
+        })
+        .is_err());
+        assert_eq!(received(), [(WM_LBUTTONDOWN, 1, 0x180010)]);
+        assert!(!unsafe { IsWindowVisible(hwnd) }.as_bool());
+    }
+
+    #[test]
     fn bounds_and_mouse_coordinates_cannot_wrap() {
         assert!(center(RECT::default()).is_err());
         assert_eq!(

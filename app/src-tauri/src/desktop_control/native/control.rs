@@ -1,6 +1,9 @@
 //! One foreground application, one exact accessible name, one approved action.
 //! Never search the desktop root, replay an action, or fall back to global input.
-use super::{super::selector::clean, editor, indicator, target, Report, Session};
+use super::{
+    super::{selector::clean, Marker},
+    editor, indicator, observation, target, Report, Session,
+};
 use std::time::{Duration, Instant};
 use windows::{
     core::{Owned, Result as WinResult, BSTR, PWSTR},
@@ -409,6 +412,85 @@ fn inspect(window: &Window, session: &Session<'_>, name: &str) -> Result<Report,
     })
 }
 
+// Positions are preview-only. They never become an input command or a handle.
+fn marker(
+    crop: RECT,
+    bounds: RECT,
+    name: &str,
+    role: &'static str,
+    enabled: bool,
+) -> Option<Marker> {
+    let area = observation::clip(crop, bounds)?;
+    let percent =
+        |v, lo, hi| 100.0 * (f64::from(v) - f64::from(lo)) / (f64::from(hi) - f64::from(lo));
+    let x = percent(area.left, crop.left, crop.right);
+    let y = percent(area.top, crop.top, crop.bottom);
+    Some(Marker {
+        name: name.to_owned(),
+        role,
+        enabled,
+        x,
+        y,
+        w: percent(area.right, crop.left, crop.right) - x,
+        h: percent(area.bottom, crop.top, crop.bottom) - y,
+    })
+}
+
+pub(super) fn map_window(session: &Session<'_>, title: &str) -> Result<Report, String> {
+    let window = Window::open(session)?;
+    let crop = observation::window_crop(window.hwnd)?;
+    let stable = || -> Result<(), String> {
+        window.check(session)?;
+        if observation::title(window.hwnd) != title
+            || observation::window_crop(window.hwnd)? != crop
+        {
+            return Err(CHANGED.into());
+        }
+        Ok(())
+    };
+    stable()?;
+    let controls = window.scan(session, "")?;
+    let measure = || -> Result<Vec<Marker>, String> {
+        let mut markers = Vec::new();
+        for control in &controls {
+            window.check(session)?;
+            let item = &control.element;
+            unsafe {
+                if uia(item.CurrentProcessId())? as u32 != window.pid
+                    || uia(item.CurrentIsPassword())?.as_bool()
+                    || uia(item.CurrentIsOffscreen())?.as_bool()
+                    || uia(item.CurrentControlType())? != control.kind
+                    || uia(item.CurrentName())? != control.name
+                {
+                    return Err(CHANGED.into());
+                }
+                if let Some(entry) = marker(
+                    crop,
+                    uia(item.CurrentBoundingRectangle())?,
+                    &control.name,
+                    role(control.kind).ok_or(UNAVAILABLE)?,
+                    uia(item.CurrentIsEnabled())?.as_bool(),
+                ) {
+                    markers.push(entry);
+                }
+            }
+        }
+        Ok(markers)
+    };
+    let markers = measure()?;
+    if markers.is_empty() {
+        return Err("No named controls were visible in the selected window.".into());
+    }
+    stable()?;
+    let snapshot = observation::snapshot_crop(session, crop)?;
+    stable()?;
+    if markers != measure()? {
+        return Err(CHANGED.into());
+    }
+    stable()?;
+    Ok(Report{markers,snapshot:Some(snapshot),..Report::verified("Mapped up to 48 controls on one local window preview. Overlapping windows may obscure them.")})
+}
+
 fn moved(before: f64, after: f64, down: bool) -> bool {
     (0.0..=100.0).contains(&before)
         && (0.0..=100.0).contains(&after)
@@ -595,6 +677,67 @@ pub(super) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn control_map_clips_cross_monitor_bounds_and_serializes_percentages() {
+        let rect = |left, top, right, bottom| RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let crop =
+            observation::clip(rect(-480, -220, 80, 100), rect(-320, -100, 1920, 1080)).unwrap();
+        assert_eq!(crop, rect(-320, -100, 80, 100));
+        let make = |bounds| marker(crop, bounds, "Zoom", "Button", false);
+        let entry = make(rect(-500, -50, -220, 180)).unwrap();
+        assert_eq!(
+            serde_json::to_value(entry).unwrap(),
+            serde_json::json!({"x":0.0,"y":25.0,"w":25.0,"h":75.0,"name":"Zoom","role":"Button","enabled":false})
+        );
+        assert!(make(rect(-360, -110, -320, -50)).is_none());
+        assert!(make(rect(0, 0, 0, 50)).is_none());
+        assert!(make(rect(80, 20, 110, 50)).is_none());
+    }
+
+    #[test]
+    fn hidden_button_has_verifiable_selector_but_no_foreground_authority() {
+        use super::super::{observation, Operation};
+        use editor::tests::{Fixture, UIA};
+        let _guard = UIA.lock().unwrap();
+        let popup = Fixture::button();
+        let _apartment = editor::Apartment::begin().unwrap();
+        let automation = editor::automation().unwrap();
+        let button = popup.element(&automation);
+        let name = unsafe { button.CurrentName() }.unwrap().to_string();
+        assert_eq!(name, "Export…");
+        assert_eq!(observation::title(popup.hwnd), name);
+        assert_eq!(
+            role(unsafe { button.CurrentControlType() }.unwrap()),
+            Some("Button")
+        );
+        assert!(!unsafe { button.CurrentIsPassword() }.unwrap().as_bool());
+        assert!(include_label("Export", &name, false).unwrap());
+        assert!(!include_label("Ex", &name, false).unwrap());
+        assert!(include_label("Export", &name, true).is_err());
+        // No real desktop window is enumerated, sampled or brought forward.
+        // Even valid accessibility metadata cannot turn this into a target.
+        assert!(eligible(popup.hwnd).is_err());
+        let operation = Operation(std::sync::Arc::default());
+        let session = Session {
+            selected: Some(popup.hwnd),
+            selected_pid: std::process::id(),
+            input: 0,
+            operation: &operation,
+            permission_epoch: 0,
+            until: Instant::now() + Duration::from_secs(1),
+        };
+        assert!(session
+            .check()
+            .unwrap_err()
+            .contains("foreground application changed"));
+        assert!(run("click", "Export", "", &session).is_err());
+    }
 
     #[test]
     fn exact_names_allow_menu_ellipses_but_never_partial_labels() {

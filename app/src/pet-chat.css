@@ -1,3 +1,38 @@
+.agent-map { display: grid; gap: 9px; clear: both; margin-top: 8px; }
+.agent-map [hidden] { display: none !important; }
+.agent-map .agent-map-picture { position: relative; margin: auto; width: fit-content; max-width: 100%; }
+.agent-map .agent-map-picture img { margin: 0 !important; max-height: 32vh; max-width: 100%; }
+.agent-map-picture span { position: absolute; outline: 2px solid #ffdb98; box-shadow: 0 0 0 3px #352616, 0 0 0 120vmax #0c13156b; }
+.agent-map-picture { overflow: hidden; border-radius: 6px; }
+.agent-map p { margin: 0; font-size: 12px; color: #c7cfcb; }
+.agent-map-list { display: grid; gap: 3px; max-height: 22vh; overflow: auto; scrollbar-width: thin; }
+.agent-map :is(button,input) { min-width: 0; border: 1px solid #ffffff20; border-radius: 8px; padding: 7px 10px; background: #ffffff08; color: inherit; font: inherit; text-align: start; overflow-wrap: anywhere; }
+.agent-map button[aria-pressed=true] { color: #ffde9c; background: #584329; border-color: #ffde9c75; }
+.agent-map button.agent-map-point { font-weight: 600; background: #edca8a; color: #231c11; text-align: center; }
+.agent-map button:disabled { opacity: .6; }
+
+.bean-pet-chat .companion-actions {
+  background: #191f1e; color: #f4f2ed; width: min(365px, 90vw); max-height: 90vh;
+  border: 1px solid #ffffff25; padding: 15px; border-radius: 17px; font: inherit;
+  overflow: auto; overflow-wrap: anywhere; scrollbar-width: thin; box-sizing: border-box;
+}
+.companion-actions::backdrop { background: #09100e80; }
+.companion-actions .ca-title,.companion-actions .ca-row,.companion-actions .ca-quick {
+  display:flex; align-items:center; gap:6px; flex-wrap:wrap;
+}
+.companion-actions .ca-title { justify-content: space-between; font-size: 15px; }
+.companion-actions p,.companion-actions small { font-size: 12px; color: var(--pc-muted); }
+.companion-actions h3 { color: var(--pc-gold); font-size: 13px; margin: 14px 0 4px; }
+.companion-actions .ca-row { padding: 6px 0; border-bottom: 1px solid var(--pc-border); }
+.companion-actions .ca-row span { flex: 1; min-width: 82px; }
+.companion-actions form { display: grid; gap: 9px; }
+.companion-actions label { display: grid; gap: 4px; font-size: 12px; }
+.bean-pet-chat .companion-actions :is(input,select) {
+  width: 100%; min-width: 0; box-sizing: border-box; padding: 8px; border-radius: 9px;
+  border: 1px solid #ffffff25; font: inherit; color: inherit; background: #242c29;
+}
+.bean-pet-chat [data-abilities] { color: var(--pc-gold); padding: 6px; }
+
 .bean-pet-chat {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;

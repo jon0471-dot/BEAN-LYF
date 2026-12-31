@@ -2,6 +2,14 @@
 
 ## Use the companion in another application
 
+### Visual control map
+
+Use **Window map** in the companion’s abilities dialog, or say “Map visible controls”. **Video tools** starts the same observation with editing terms prioritized in the local results. The first prompt explains the capture. Switch to the application within three seconds and review the title and process in the second prompt. The preview captures the visible rectangle on screen. This can include other windows, overlays or private details. Decline if anything sensitive is visible.
+
+The native worker compares the target and accessible controls before and after capture. It clips locations to the visible window area and returns up to 48 names with the reduced PNG. Filtering and highlighting stay local. The map expires after one minute and clears when the view is hidden. The **Point** button starts a new guide for a unique enabled name. It resolves the control again because the screen can change. The image and names are excluded from narration, model requests and the activity log.
+
+### Individual operations
+
 Open the floating pet's chat. After approval, switch to your intended window within three seconds. Leave the keyboard and pointer still while the step runs. Assist actions on named controls require a second native prompt showing the window title, process ID, control and operation. Review any text to be entered and the consequences of pressing a button before approving. A field edit replaces the entire value.
 
 | Mode | Try saying | Expected behavior |

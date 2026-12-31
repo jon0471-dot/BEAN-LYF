@@ -155,11 +155,11 @@ fn parse(bytes: &[u8], lang: &str) -> Result<Transcript> {
     let mut detected = None;
     for item in serde_json::Deserializer::from_slice(bytes).into_iter::<Segment>() {
         let segment = item.map_err(|_| "Whisper returned invalid output")?;
-        if detected.is_none() {
-            detected = segment.language;
-        }
         let s = segment.text.trim();
         if !s.is_empty() && !s.starts_with('[') && !s.starts_with('(') {
+            if detected.is_none() {
+                detected = segment.language.filter(|s| !s.is_empty() && s != "auto");
+            }
             segments.push(s.to_owned());
         }
     }
@@ -170,9 +170,13 @@ fn parse(bytes: &[u8], lang: &str) -> Result<Transcript> {
     let language_code = if lang != "auto" {
         lang
     } else {
-        detected
-            .as_deref()
-            .filter(|s| *s != "auto")
+        // A Latin wake name at the beginning is not evidence that the whole
+        // instruction is English. Keep mixed-script transcripts reviewable.
+        let mut regional = text.chars().filter_map(script).filter(|c| *c != "en");
+        let first = regional.next();
+        first
+            .filter(|code| regional.all(|c| c == *code))
+            .or(detected.as_deref())
             .or_else(|| text.chars().find_map(script))
             .ok_or("Could not detect the spoken language")?
     };
@@ -330,6 +334,15 @@ mod tests {
         assert!(settings.validate().is_err());
     }
 
+    #[test]
+    fn short_commands_do_not_inherit_a_noise_label_or_latin_wake_language() {
+        let phrase =
+            r#"{"text":"[Noise]","language":"fr"}{"text":"Hey Astro, இங்கே வா","language":"en"}"#;
+        assert_eq!(parse(phrase.as_bytes(), "auto").unwrap().language, "ta");
+        assert_eq!(parse(phrase.as_bytes(), "en").unwrap().language, "en");
+        let hindi = r#"{"text":"Astro, हाथ हिलाओ"}"#;
+        assert_eq!(parse(hindi.as_bytes(), "auto").unwrap().language, "hi");
+    }
     #[test]
     fn scripts_switch_and_languages_are_closed() {
         let chunks = segments("hello हिन्दी வணக்கம் తెలుగు ಕನ್ನಡ മലയാളം", "auto");

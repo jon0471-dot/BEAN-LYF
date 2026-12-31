@@ -18,6 +18,8 @@ function setup(api = async () => {}, image = async () => ({ uri: "concept" })) {
   }
   load("pet-art");
   load("living-commands");
+  load("motion-score");
+  load("living-abilities");
   load("studio-effects");
   load("studio-mesh");
   load("studio-intent");
@@ -281,6 +283,21 @@ test("project export materializes the chosen revision and preserves private hist
   assert.equal(parsed("sources.json")["reaction.wav"].engine, "GANGZII");
   assert.equal(zip.strFromU8(files["reaction.wav"].slice(0, 4)), "RIFF");
   assert.deepEqual([...files["concept.png"]], [65]);
+});
+
+test("runtime export preserves the selected pet's named clips and editable pose data", async () => {
+  const { p, run, bundle } = setup();
+  await run("Make a purple dragon that flies");
+  p.versions[p.cursor].config.abilities = JSON.stringify({
+    version: 1, items: [{name:"sunrise",steps:["wave","@1/1400,2,0,12,-7,0,60"]}],
+  });
+  const files = zip.unzipSync(new Uint8Array(await (await bundle(p)).arrayBuffer()));
+  const manifest = JSON.parse(zip.strFromU8(files["runtime.json"]));
+  const library = JSON.parse(zip.strFromU8(files[manifest.abilities]));
+  assert.equal(library.revision,manifest.revision);
+  assert.deepEqual(library.routines,[{name:"sunrise",steps:[{clip:"wave"},{period:1400,count:2,frames:[[0,12,-7,0,60]]}]}]);
+  p.versions[p.cursor].config.abilities = JSON.stringify({ version:1,items:[{name:"bad",steps:["open Notepad"]}] });
+  await assert.rejects(bundle(p),/unreadable/);
 });
 
 const fox =

@@ -456,4 +456,4 @@ pub(super) fn guide_export(session: &Session<'_>) -> Result<super::Report, Strin
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

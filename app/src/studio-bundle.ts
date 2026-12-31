@@ -5,6 +5,8 @@ import { makeSound } from "./studio-effects";
 import { motionFile } from "./studio-verify";
 import { petArt } from "./pet-art";
 import { clips, face, runtimeKind } from "./living-commands";
+import { readAbilities } from "./living-abilities";
+import { decodeMotion } from "./motion-score";
 
 export { motionFile };
 
@@ -31,6 +33,29 @@ export async function bundle(project: Project) {
   };
   if (intent) entries["requirements.json"] = strToU8(json(intent));
   const format = runtimeKind(config, !!imageKey);
+  if (config.abilities !== undefined) {
+    const saved = readAbilities(config.abilities);
+    if (!saved) throw Error("The selected revision contains unreadable companion abilities.");
+    entries["abilities.json"] = strToU8(
+      json({
+        schema: 1,
+        source: "companion.json",
+        revision: project.cursor + 1,
+        playback: "BEAN LYF",
+        approvalRequiredForAnotherPet: true,
+        keyframes: {
+          channels: ["slide", "lift", "leanDegrees", "headDegrees", "pawDegrees"],
+          periodUnit: "ms",
+          timing: "Equally spaced interior poses with neutral endpoints and smoothstep interpolation",
+          requires: "Articulated vector or 3D rig with the requested joints",
+        },
+        routines: saved.map(({ name, steps }) => ({
+          name,
+          steps: steps.map((step) => decodeMotion(step) ?? { clip: step }),
+        })),
+      }),
+    );
+  }
   const supplied = config.modelKey && project.images[config.modelKey];
   if (config.modelKey && !supplied) throw Error("Selected model is unavailable.");
   let asset = "";
@@ -74,6 +99,7 @@ export async function bundle(project: Project) {
             : [],
       importedRig: !!supplied,
       behavior: "behavior.json",
+      abilities: entries["abilities.json"] ? "abilities.json" : undefined,
       motion: "motion.json",
       sound: config.sound || "none",
       sources: "sources.json",

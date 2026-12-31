@@ -161,12 +161,13 @@ export function editBehavior(source: Snapshot, raw: string, version: number): Sn
   return next;
 }
 const ask = (method: string, params: object) => invoke<Response>("riishe_request", { method, params });
-export async function reason(engine: "RIISHE" | "GIFTZ", prompt: string, signal: AbortSignal) {
+export async function reason(engine: "RIISHE" | "GIFTZ", prompt: string, signal: AbortSignal, motion = false) {
   const start = await ask("specialist.chat.start", {
     specialist_id: engine,
     conversation_id: crypto.randomUUID(),
     prompt,
     creation_mode: engine === "RIISHE",
+    ...(motion ? {motion_mode:true} : {}),
     proposal_mode: false,
     history_consent: false,
   });

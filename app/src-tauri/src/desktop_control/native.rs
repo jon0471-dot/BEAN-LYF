@@ -47,6 +47,7 @@ impl Report {
             text: None,
             path: None,
             snapshot: None,
+            markers: vec![],
         }
     }
 }
@@ -191,7 +192,11 @@ pub(super) fn run(
     let _indicator = indicator::Indicator::show(operation.0.stop.clone(), request.action)?;
     let targeted = matches!(
         request.action,
-        Action::GuideExport | Action::UseControl | Action::ShowControl | Action::InspectControl
+        Action::GuideExport
+            | Action::UseControl
+            | Action::ShowControl
+            | Action::InspectControl
+            | Action::MapWindow
     );
     if targeted {
         // Only this preparation period permits input so the user can pick the
@@ -207,18 +212,23 @@ pub(super) fn run(
     }
     let selected = targeted.then(|| unsafe { GetForegroundWindow() });
     let selected_pid = selected.map(process_of).unwrap_or_default();
+    let mut map_title = None;
     if let Some(handle) = selected {
         control::eligible(handle)?;
         if selected_pid == 0 {
             return Err("Cannot verify the selected application.".into());
         }
-        if request.action == Action::UseControl {
+        if matches!(request.action, Action::UseControl | Action::MapWindow) {
             let title = observation::title(handle);
             if title.trim().is_empty() || title.chars().count() >= 256 {
                 return Err("Choose a window with a clear title.".into());
             }
-            let selector = Selector::parse(request.text.as_deref().unwrap_or_default())?;
-            let message=format!("Assist · Selected application (PID {selected_pid})\nWindow: {title:?}\n\n{}\n\nThis can change the application's data. Review the window and control before approving. Allow this action once?",selector.describe());
+            let message = if request.action == Action::MapWindow {
+                format!("Observe · Selected application (PID {selected_pid})\nWindow: {title:?}\n\nCapture the visible rectangle of this window once and locate up to 48 accessible controls. The image can include sensitive text and overlapping windows. Review what is visible first. The preview stays local. No image or names are saved or sent to AI. Allow once?")
+            } else {
+                let selector = Selector::parse(request.text.as_deref().unwrap_or_default())?;
+                format!("Assist · Selected application (PID {selected_pid})\nWindow: {title:?}\n\n{}\n\nThis can change the application's data. Review the window and control before approving. Allow this action once?",selector.describe())
+            };
             let confirmed = approve(&message, operation)?;
             if confirmed != permission_epoch
                 || title != observation::title(handle)
@@ -228,6 +238,9 @@ pub(super) fn run(
             }
             permission_epoch = confirmed;
             control::eligible(handle)?;
+            if request.action == Action::MapWindow {
+                map_title = Some(title);
+            }
         }
     }
     let session = Session {
@@ -241,6 +254,12 @@ pub(super) fn run(
     session.check()?;
     match request.action {
         Action::WatchScreen => return observation::watch(&session),
+        Action::MapWindow => {
+            return control::map_window(
+                &session,
+                map_title.as_deref().ok_or("Window approval missing.")?,
+            )
+        }
         Action::UseControl
         | Action::ShowControl
         | Action::InspectControl
@@ -366,6 +385,32 @@ fn save_copy(data_dir: &Path, text: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resumed_session_invalidates_previous_permission_and_stop_prevents_prompt() {
+        let operation = Operation(std::sync::Arc::default());
+        let session = Session {
+            selected: None,
+            selected_pid: 0,
+            input: 0,
+            operation: &operation,
+            permission_epoch: operation.permission_epoch().unwrap(),
+            until: Instant::now() + Duration::from_secs(1),
+        };
+        operation.0.set_paused(true);
+        operation.0.set_paused(false);
+        assert_ne!(
+            operation.permission_epoch().unwrap(),
+            session.permission_epoch
+        );
+        assert!(session
+            .check()
+            .unwrap_err()
+            .contains("Interrupted during an approved action"));
+        operation.0.stop.store(true, Ordering::Release);
+        assert!(operation.permission_epoch().is_err());
+        assert!(session.check().is_err());
+    }
 
     #[test]
     fn manual_input_or_timeout_ends_an_approved_session() {
